@@ -1,0 +1,104 @@
+// 시계 되감기 막기(PROTOCOL 9장, S3).
+
+import 'dart:io';
+
+import 'package:contact/src/core/clock.dart';
+import 'package:contact/src/data/repos/settings_repo.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import 'storage_helpers.dart';
+
+DateTime _at(int ms) => DateTime.fromMillisecondsSinceEpoch(ms, isUtc: true);
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  test('clock_rollback_uses_high_water', () async {
+    // 앞 실행에서 저장한 최고 시각이 있으면, 기기 시계를 뒤로 돌린 채 켜도 그 시각부터.
+    final env = await TestEnv.create();
+    addTearDown(env.dispose);
+    final first = await env.boot();
+    env.advance(5 * hourMs);
+    await first.highWater.save();
+    final saved = first.clock.highWaterMs;
+    await env.shutdown(first);
+
+    env.device.set(_at(base - dayMsT)); // 하루 뒤로 돌림
+    final second = await env.boot();
+    expect(second.clock.nowMs(), saved);
+    expect(second.storage.nowMs(), saved);
+  });
+
+  test('clock_rollback_while_running_blocked', () {
+    // 저장하지 않아도 메모리의 최고 시각으로 바로 막힌다.
+    final device = FakeClock(_at(base));
+    final clock = MonotonicClock(device);
+    device.advance(const Duration(hours: 3));
+    final late = clock.nowMs();
+    device.set(_at(base - 10 * dayMsT));
+    expect(clock.nowMs(), late);
+    expect(clock.highWaterMs, late);
+  });
+
+  test('clock_forward_ok', () {
+    final device = FakeClock(_at(base));
+    final clock = MonotonicClock(device, highWaterMs: base - 1000);
+    expect(clock.nowMs(), base);
+    device.advance(const Duration(minutes: 7));
+    expect(clock.nowMs(), base + 7 * 60000);
+    expect(clock.now().isUtc, isTrue);
+  });
+
+  test('clock_high_water_saved_on_pause', () async {
+    final env = await TestEnv.create();
+    addTearDown(env.dispose);
+    final r = await env.boot();
+    env.advance(2 * hourMs);
+    r.clock.now();
+    r.highWater.didChangeAppLifecycleState(AppLifecycleState.paused);
+    // 저장은 비동기: 끝날 때까지 기다린다.
+    for (var i = 0; i < 50; i++) {
+      final v = await r.storage.settings.getInt(SettingKeys.clockHighWater);
+      if (v == base + 2 * hourMs) break;
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+    }
+    expect(
+      await r.storage.settings.getInt(SettingKeys.clockHighWater),
+      base + 2 * hourMs,
+    );
+    // detached 도 저장한다.
+    env.advance(hourMs);
+    r.highWater.didChangeAppLifecycleState(AppLifecycleState.detached);
+    for (var i = 0; i < 50; i++) {
+      final v = await r.storage.settings.getInt(SettingKeys.clockHighWater);
+      if (v == base + 3 * hourMs) break;
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+    }
+    expect(
+      await r.storage.settings.getInt(SettingKeys.clockHighWater),
+      base + 3 * hourMs,
+    );
+  });
+
+  test('clock_lower_high_water_explicit_only', () {
+    final device = FakeClock(_at(base + dayMsT));
+    final clock = MonotonicClock(device);
+    clock.now();
+    device.set(_at(base));
+    expect(clock.nowMs(), base + dayMsT); // 그냥은 내려가지 않는다
+    clock.lowerHighWaterTo(base + hourMs);
+    expect(clock.nowMs(), base + hourMs);
+    clock.lowerHighWaterTo(base + 2 * hourMs); // 올리는 데는 쓰지 않는다
+    expect(clock.highWaterMs, base + hourMs);
+    // S3 앱 코드는 lowerHighWaterTo 를 부르지 않는다(S4 가 서버 시각 확인 뒤에만).
+    final callers = Directory('lib')
+        .listSync(recursive: true)
+        .whereType<File>()
+        .where((f) => f.path.endsWith('.dart'))
+        .where((f) => !f.path.endsWith('clock.dart'))
+        .where((f) => f.readAsStringSync().contains('lowerHighWaterTo'))
+        .toList();
+    expect(callers, isEmpty);
+  });
+}

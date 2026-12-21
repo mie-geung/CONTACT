@@ -1,0 +1,180 @@
+// rooms 표: 친구마다 방 하나. 방 시간(ttl)·판(ep)·시간 바꾸기 요청(pending, PROTOCOL 10장).
+//
+// 요청 줄도 메시지처럼 ttl 뒤 사라진다: pending_expires_at 이 지나면 읽을 때 없는 것으로 보고
+// (SQL·Dart 양쪽), sweep 이 열을 비운다.
+
+import 'package:sqflite/sqflite.dart';
+
+import '../field_cipher.dart';
+import '../storage.dart';
+import 'message_repo.dart';
+
+/// 시간 바꾸기 요청(10장).
+class PendingRequest {
+  const PendingRequest({
+    required this.req,
+    required this.to,
+    required this.fromMe,
+    required this.expiresAt,
+  });
+
+  final String req;
+  final int to;
+  final bool fromMe;
+  final int expiresAt;
+}
+
+/// 방.
+class Room {
+  const Room({
+    required this.id,
+    required this.contactId,
+    required this.ttl,
+    required this.ep,
+    required this.pending,
+  });
+
+  final String id;
+  final String contactId;
+  final int ttl;
+  final int ep;
+
+  /// 지금 살아 있는 요청(만료된 것은 null).
+  final PendingRequest? pending;
+}
+
+/// 방 시간으로 쓸 수 있는 값(초, PROTOCOL 14장).
+const List<int> allowedTtls = [3600, 86400, 604800];
+
+class RoomRepo {
+  RoomRepo(this._s);
+
+  final Storage _s;
+
+  Future<String> insert(
+    String contactId,
+    int ttl, {
+    DatabaseExecutor? ex,
+  }) async {
+    if (!allowedTtls.contains(ttl)) throw const StorageException('bad_ttl');
+    final id = newRowId();
+    await (ex ?? _s.db).insert('rooms', {
+      'id': id,
+      'contact_id': contactId,
+      'ttl': ttl,
+      'ep': 0,
+      'created': _s.nowMs(),
+    });
+    return id;
+  }
+
+  Room _row(Map<String, Object?> r, int now) {
+    final pExp = r['pending_expires_at'] as int?;
+    final alive = r['pending_req'] != null && pExp != null && pExp > now;
+    return Room(
+      id: r['id'] as String,
+      contactId: r['contact_id'] as String,
+      ttl: r['ttl'] as int,
+      ep: r['ep'] as int,
+      pending: alive
+          ? PendingRequest(
+              req: r['pending_req'] as String,
+              to: r['pending_to'] as int,
+              fromMe: r['pending_from_me'] == 1,
+              expiresAt: pExp,
+            )
+          : null,
+    );
+  }
+
+  Future<Room?> get(String id, {DatabaseExecutor? ex}) async {
+    final rows = await (ex ?? _s.db).query(
+      'rooms',
+      where: 'id = ?',
+      whereArgs: [id],
+    );
+    return rows.isEmpty ? null : _row(rows.first, _s.nowMs());
+  }
+
+  Future<Room?> byContact(String contactId, {DatabaseExecutor? ex}) async {
+    final rows = await (ex ?? _s.db).query(
+      'rooms',
+      where: 'contact_id = ?',
+      whereArgs: [contactId],
+    );
+    return rows.isEmpty ? null : _row(rows.first, _s.nowMs());
+  }
+
+  Future<List<Room>> list() async {
+    final now = _s.nowMs();
+    final rows = await _s.db.query('rooms', orderBy: 'created');
+    return [for (final r in rows) _row(r, now)];
+  }
+
+  /// 방 시간을 바꾼다(수락 보내기·받기, 10장). 요청도 함께 지운다.
+  Future<void> setTtl(
+    String id, {
+    required int ttl,
+    required int ep,
+    DatabaseExecutor? ex,
+  }) async {
+    if (!allowedTtls.contains(ttl) || ep < 0) {
+      throw const StorageException('bad_ttl');
+    }
+    await (ex ?? _s.db).update(
+      'rooms',
+      {'ttl': ttl, 'ep': ep, ..._noPending},
+      where: 'id = ?',
+      whereArgs: [id],
+    );
+  }
+
+  /// 요청을 둔다. 이미 만료된 요청은 넣지 않는다.
+  Future<void> setPending(
+    String id,
+    PendingRequest p, {
+    DatabaseExecutor? ex,
+  }) async {
+    if (p.expiresAt <= _s.nowMs()) {
+      throw const StorageException('already_expired');
+    }
+    if (!allowedTtls.contains(p.to)) throw const StorageException('bad_ttl');
+    await (ex ?? _s.db).update(
+      'rooms',
+      {
+        'pending_req': p.req,
+        'pending_to': p.to,
+        'pending_from_me': p.fromMe ? 1 : 0,
+        'pending_expires_at': p.expiresAt,
+      },
+      where: 'id = ?',
+      whereArgs: [id],
+    );
+  }
+
+  Future<void> clearPending(String id, {DatabaseExecutor? ex}) async {
+    await (ex ?? _s.db).update(
+      'rooms',
+      _noPending,
+      where: 'id = ?',
+      whereArgs: [id],
+    );
+  }
+
+  static const Map<String, Object?> _noPending = {
+    'pending_req': null,
+    'pending_to': null,
+    'pending_from_me': null,
+    'pending_expires_at': null,
+  };
+
+  /// 방을 지운다. 메시지·outbox 는 함께 지워지고(CASCADE), 사진 파일은 같은 트랜잭션에서
+  /// file_trash 로 옮긴 뒤 커밋 뒤에 지운다.
+  Future<void> delete(String id) async {
+    await _s.db.transaction((txn) async {
+      await moveMessagePhotosToTrash(txn, 'room_id = ?', [id]);
+      await txn.delete('rooms', where: 'id = ?', whereArgs: [id]);
+    });
+    await _s.fileTrash.retry();
+  }
+}

@@ -1,0 +1,66 @@
+// settings 표: 비밀이 아닌 작은 값(최고 시각, 마지막 VACUUM 시각, 세션 복원 실패 개수 등).
+
+import 'package:sqflite/sqflite.dart';
+
+import '../storage.dart';
+
+/// settings 이름들.
+abstract final class SettingKeys {
+  /// 시계 최고 시각(ms) — 되감기 막기(PROTOCOL 9장).
+  static const String clockHighWater = 'clock_high_water';
+
+  /// 마지막 VACUUM 시각(ms).
+  static const String lastVacuum = 'last_vacuum';
+
+  /// 세션을 DB 에서 되살리지 못한 횟수(내용 없이 개수만).
+  static const String sessionRestoreFailures = 'session_restore_failures';
+}
+
+class SettingsRepo {
+  SettingsRepo(this._s);
+
+  final Storage _s;
+
+  Future<String?> getString(String key, {DatabaseExecutor? ex}) async {
+    final rows = await (ex ?? _s.db).query(
+      'settings',
+      columns: ['value'],
+      where: 'key = ?',
+      whereArgs: [key],
+    );
+    return rows.isEmpty ? null : rows.first['value'] as String;
+  }
+
+  Future<void> setString(
+    String key,
+    String value, {
+    DatabaseExecutor? ex,
+  }) async {
+    await (ex ?? _s.db).insert('settings', {
+      'key': key,
+      'value': value,
+    }, conflictAlgorithm: ConflictAlgorithm.replace);
+  }
+
+  /// 정수 값. 없거나 숫자가 아니면 null.
+  Future<int?> getInt(String key, {DatabaseExecutor? ex}) async {
+    final v = await getString(key, ex: ex);
+    return v == null ? null : int.tryParse(v);
+  }
+
+  Future<void> setInt(String key, int value, {DatabaseExecutor? ex}) =>
+      setString(key, '$value', ex: ex);
+
+  /// 정수 값을 1 올린다(없으면 1).
+  Future<void> increment(String key, {DatabaseExecutor? ex}) async {
+    await (ex ?? _s.db).rawInsert(
+      "INSERT INTO settings(key, value) VALUES(?, '1') "
+      'ON CONFLICT(key) DO UPDATE SET value = CAST(value AS INTEGER) + 1',
+      [key],
+    );
+  }
+
+  Future<void> delete(String key, {DatabaseExecutor? ex}) async {
+    await (ex ?? _s.db).delete('settings', where: 'key = ?', whereArgs: [key]);
+  }
+}

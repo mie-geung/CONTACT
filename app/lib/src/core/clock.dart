@@ -3,7 +3,7 @@
 // 시간이 지나면 사라지는 앱이라 시간을 다루는 코드가 많다. 코드 곳곳에서
 // DateTime.now() 를 바로 부르면 테스트에서 "24시간 뒤"를 흉내 낼 수 없다.
 // 그래서 모든 코드는 Clock 을 받아서 쓰고, 테스트는 FakeClock 을 넣는다.
-// (시계를 뒤로 돌리는 것을 막는 일은 S3에서 한다.)
+// 시계를 뒤로 돌려 메시지를 되살리는 것은 [MonotonicClock] 이 막는다(PLAN 2.5, PROTOCOL 9장).
 
 /// 지금 시각을 알려 주는 시계.
 abstract interface class Clock {
@@ -40,5 +40,46 @@ class FakeClock implements Clock {
   /// 시계를 [to] 로 맞춘다(되감기 상황을 일부러 만들 때도 쓴다).
   void set(DateTime to) {
     _now = to.toUtc();
+  }
+}
+
+/// 시계 되감기를 막는 시계(PROTOCOL 9장).
+///
+/// `now() = max(기기 시계, 최고 시각)`. 돌려준 값으로 메모리의 최고 시각을 **매번** 올린다.
+/// 그래서 앱이 켜져 있는 동안 사용자가 기기 시계를 뒤로 돌려도 바로 막힌다(저장 전에도).
+/// 최고 시각은 앱이 꺼져도 이어지도록 [HighWaterKeeper](S3 저장)가 DB settings 에 저장하고,
+/// 다음 실행 때 Bootstrap 이 읽어 [highWaterMs] 로 넣어 준다.
+class MonotonicClock implements Clock {
+  /// [device] 는 기기 시계(테스트는 FakeClock), [highWaterMs] 는 저장해 둔 최고 시각(ms).
+  MonotonicClock(this._device, {int highWaterMs = 0})
+    : _highWaterMs = highWaterMs;
+
+  final Clock _device;
+  int _highWaterMs;
+
+  /// 지금까지 돌려준 가장 늦은 시각(ms, UTC 기준 epoch).
+  int get highWaterMs => _highWaterMs;
+
+  @override
+  DateTime now() {
+    final device = _device.now().millisecondsSinceEpoch;
+    if (device > _highWaterMs) {
+      _highWaterMs = device;
+    }
+    return DateTime.fromMillisecondsSinceEpoch(_highWaterMs, isUtc: true);
+  }
+
+  /// 지금 시각(ms).
+  int nowMs() => now().millisecondsSinceEpoch;
+
+  /// 최고 시각을 [ms] 로 **낮춘다**(더 낮을 때만).
+  ///
+  /// (제안) 기기 시계가 한 번 크게 앞으로 잘못 갔다 돌아오면 최고 시각이 미래에 묶여 모든
+  /// 메시지가 바로 사라진다. 그럴 때 **서버 시각으로 확인된 경우에만** 부른다(S4 가 부름).
+  /// S3 안에서는 부르지 않는다.
+  void lowerHighWaterTo(int ms) {
+    if (ms < _highWaterMs) {
+      _highWaterMs = ms;
+    }
   }
 }

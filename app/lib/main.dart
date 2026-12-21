@@ -9,10 +9,11 @@ import 'src/ui/orientation.dart';
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
 
-  // 암호 연산의 기기 네이티브 가속(Android·iOS)은 `cryptography_flutter` 플러그인이 앱 시작 때
-  // 스스로 켠다(2.3 부터 `FlutterCryptography.enable()` 은 필요 없어 deprecated). 지원하지 않는
-  // 연산은 순수 Dart 로 돈다. 테스트(flutter test)에서는 플러그인이 등록되지 않아 순수 Dart 로
-  // 돈다(S2: 시험 벡터가 순수 Dart 구현을 확인).
+  // 암호 연산의 기기 네이티브 가속은 `cryptography_flutter` 플러그인이 앱 시작 때 스스로 켠다
+  // (2.3 부터 `FlutterCryptography.enable()` 은 필요 없어 deprecated). PROTOCOL 6.5 대로
+  // iOS 는 일부 가속(X25519·Ed25519 에 CryptoKit), Android 는 대부분 순수 Dart 로 돈다.
+  // 테스트(flutter test)에서는 플러그인이 등록되지 않아 순수 Dart 로 돈다(S2: 시험 벡터가 순수
+  // Dart 구현을 확인).
 
   // 글꼴 Inter 의 라이선스(SIL OFL)를 앱의 라이선스 목록에 올린다.
   LicenseRegistry.addLicense(() async* {

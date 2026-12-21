@@ -469,6 +469,13 @@ I는 R에게서 무엇이든 한 통 받기 전까지 모든 봉투를 type 0x02
   - ratchet: `ver(0x01) | flags(bit0 DHr, bit1 CKs, bit2 CKr) | DHs 비밀 32 | DHs 공개 32 | [DHr 32] | RK 32 | [CKs 32] | [CKr 32] | Ns u32 | Nr u32 | PN u32 | 개수 u16(≤1000) | 개수 × (dh_pub 32 | n u32 | mk 32 | 저장 시각 u64)`. 해석할 때 판·flags·길이·개수(≤1000)·중복 (dh_pub, n)·시각 부호를 검사하고 틀리면 거부. flags는 0(R의 처음: 번호 0·건너뛴 열쇠 없음), 3(I가 답을 받기 전), 7(양쪽 체인)만 받는다(S2 넓은 검정 10번).
   - 세션: `ver(0x01) | flags(bit0 시작자, bit1 prekey 대기) | AD 138 | 시작자 device_id 16 | [type 0x02 시작 정보 176] | ratchet 길이 u32 | ratchet 바이트`. AD 앞머리는 `CONTACT-v1`, 시작 정보의 보낸 이 열쇠는 AD 안의 시작자 열쇠와 같아야 한다. DB에서 읽을 때는 `restoreSession`으로 시작자 device_id = SHA-256(AD 안 시작자 sign_pub)[0:16]과 DHs 공개 열쇠 = X25519(DHs 비밀)까지 확인한다.
 - DB: `journal_mode=TRUNCATE`, `secure_delete=ON`, 하루 한 번(앱이 앞에 있을 때) `VACUUM`. DB·사진 폴더는 iOS "백업 제외", Android 백업 끔.
+- 저장 위치·구현 메모 (S3 개발, (제안)):
+  - `<Application Support>/first_run`, `db/contact.db`, `media/`. 사진 파일 이름은 무작위 b64u 22글자이고 DB(`messages.photo_path`, `file_trash.path`)에는 **이름만** 둔다(iOS는 앱을 고칠 때마다 앱 폴더 절대 경로가 바뀜). 이 모양이 아닌 이름은 지우지도 열지도 않는다(폴더 밖 파일 보호).
+  - 이미 만료된 행(`expires_at <= now`)은 저장하지 않는다. 그래서 이미 지운 지난 칸에 새 열쇠가 생기지 않는다.
+  - 세션 줄 세우기 단위는 상대 기기(device_id)다. DB는 `sessions(contact_id, initiator_device_id) WHERE send_candidate = 1` 고유 색인으로 "같은 시작자의 보내기 후보 둘"을 직접 막는다. 새 세션을 넣을 때 같은 시작자의 옛 후보는 같은 트랜잭션에서 받기 전용이 된다.
+  - 차단한 상대의 봉투는 세션 상태와 처리한 봉투 ID만 저장한다(메시지·추가 처리 없음, ratchet은 계속 맞춰 둠).
+  - Android `flutter_secure_storage`는 `resetOnError` 를 끈다(켜면 읽기 오류 때 플러그인이 모든 값을 스스로 지움 — 위 "읽기 오류면 아무것도 지우지 않음"과 어긋남). iOS는 `first_unlock_this_device`, `synchronizable` 끔.
+  - 열쇠가 없는 칸의 행 지우기는 앱 시작 때 맞추기에서 한다. 만료 타이머는 시계 변화를 놓치지 않도록 최대 1시간마다 깬다.
 
 ## 14. 제한 값 한눈에
 
