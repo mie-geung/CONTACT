@@ -14,7 +14,17 @@
   - 사라지는 시간 3가지(1시간/24시간/7일), 기본 24시간
   - 봉투 크기 칸 누출을 받아들임(S2 최종 검정 제안, **S4 전에** 확인 권장 — 출시 뒤 바꾸면 옛 앱과 호환이 깨짐): 패딩 규칙(PROTOCOL 7장, 봉투 안쪽 길이를 256바이트 단위로 맞춤)은 그대로 두고, 서버가 "가장 작은 크기(329바이트) 봉투 = 새 연결이 아님"만은 알 수 있는 것을 받아들임. 막으려면 모든 짧은 글 봉투가 두 배(585바이트 이상)로 커지고 패딩 규칙을 바꿔야 함. 내용·보낸 사람은 어느 쪽이든 드러나지 않음.
 - ☐ Figma에 없는 (제안) 화면·문구 확인:
-  - 빈 대화 목록 문구(S4): "Add a friend with +" / "+ 를 눌러 친구를 연결하세요". S4 동안은 + 버튼이 숨어 있어 가리키는 버튼이 없음 — S5에서 + 와 함께 확인
+  - 빈 대화 목록 문구(S4): "Add a friend with +" / "+ 를 눌러 친구를 연결하세요". S5부터 + 버튼이 보임 — 함께 확인
+  - 친구 연결(S5):
+    - 화면 4 영어 문구(디자인은 한국어만): "Add a friend", "Your friend scans this code to connect.", "Scan friend's QR", "Send invite link"
+    - 친구 QR 찍기 화면(디자인 없음): 뒤로 + 둥근 모서리 카메라 미리보기 + 아래 회색 한 줄 "Point the camera at your friend's QR code." / "친구의 QR 코드를 비춰 주세요". 결과·오류는 같은 자리 한 줄("This code can't be used." / "쓸 수 없는 코드예요", "This is your code." / "내 코드예요", "이 링크는 이미 쓰였거나 만료됐어요")
+    - 카메라 거부 한 줄: "Allow camera access in Settings." / "설정에서 카메라를 허용해 주세요"(설정 바로 열기 버튼은 넣지 않음)
+    - 카메라를 쓸 수 없을 때 한 줄(권한 거부 말고 카메라 없음·사용 중 등, S5 넓은 검정 8번): "Can't use the camera. Connect with an invite link instead." / "카메라를 쓸 수 없어요. 초대 링크로 연결해 주세요"
+    - iOS 카메라 권한 문구(OS 창): "The camera is used only to scan a friend's QR code. Nothing is recorded or saved." / "카메라는 친구의 QR 코드를 찍을 때만 써요. 찍은 화면은 저장하지 않아요."
+    - QR·초대 링크 만들기 실패 한 줄: "Couldn't make your code. Try again." / "코드를 만들지 못했어요. 다시 시도해 주세요.", "Couldn't make a link. Try again." / "링크를 만들지 못했어요. 다시 시도해 주세요."
+    - 초대 웹 페이지: 카드를 읽지 못할 때 "Someone wants to talk with you" / "친구가 대화하자고 해요", 스토어 주소 전 버튼 "Coming soon" / "곧 나와요"(비활성)(스토어 주소가 생기면 iPhone은 App Store, Android는 Google Play 문구로 바꿈 — 그때 확인)
+    - 이미 친구인 사람의 코드를 찍거나 링크를 열면 확인 없이 그 방으로 감
+    - 방 화면(I4)의 머리 링은 S5에서는 빈 링(메시지 기능은 S6)
   - 등록 실패 한 줄(S4): 시작하기 버튼 아래 작은 회색 "Couldn't connect. Try again." / "연결하지 못했어요. 다시 시도해 주세요."
   - 등록 실패 한 줄의 종류 구분(S4 넓은 검정 9번): 요청이 너무 많을 때(429, 기다리는 동안 버튼 꺼짐) "Too many tries. Wait a moment, then try again." / "시도가 너무 많아요. 잠시 뒤에 다시 시도해 주세요.", 기기 안 저장 실패 "Couldn't save on this phone. Try again." / "이 기기에 저장하지 못했어요. 다시 시도해 주세요."
   - 오류 한 줄 색(S4 넓은 검정 6번): 등록 실패·지우기 실패 한 줄을 연한 회색 #ADADAD(대비 2.3:1) 대신 디자인의 진한 회색 #757575(대비 4.6:1, 접근성 권장 4.5:1 이상)로 바꿈. 크기는 그대로 11. 디자인 회색 안의 바꿈이지만 확인 부탁
@@ -43,10 +53,15 @@
 ## 3. 웹 페이지 (GitHub Pages 또는 서버 직접 제공)
 - ☐ 방법 고르기: A. GitHub Pages(아래 순서, 라즈베리파이가 꺼져도 안내가 보임) / B. 라즈베리파이 서버가 `-web-dir`로 `web/`을 직접 제공(공개 저장소 불필요, 웹 주소 = 서버 도메인). **S5부터 B가 기본**: 앱 빌드의 `CONTACT_WEB_BASE`를 비워 두면 `<서버 주소>/contact`. A면 `--dart-define=CONTACT_WEB_BASE=https://mie-geung.github.io/contact`. AASA·assetlinks는 고른 도메인 기준. 아래는 A의 순서.
 - ☐ iOS `app/ios/Flutter/ContactLinks.xcconfig`의 `CONTACT_LINK_HOST`를 고른 웹 주소의 호스트로(S5, iOS entitlements는 빌드 값을 읽지 못함). Android는 빌드 값에서 자동.
-- ☐ (S5) Android QR 찍기(mobile_scanner)가 쓰는 Google ML Kit의 사용 통계 전송 — Play 데이터 보안 양식·처리방침에 반영할지 확인.
+- ☐ (S5) Android QR 찍기(mobile_scanner)가 쓰는 Google ML Kit의 사용 통계 전송:
+  - 사실: ML Kit는 사진·QR 내용은 보내지 않지만 "진단·사용 통계"(기기 정보, 앱 정보, 처리 시간 등)를 Google로 보낸다고 공식 문서에 적혀 있고, 끄는 공식 설정은 없다(https://developers.google.com/ml-kit/android-data-disclosure).
+  - (제안) 적용함: `app/android/app/src/main/AndroidManifest.xml`에서 통계를 내보내는 Google datatransport의 전송 통로(cct) 등록 한 줄을 빼서 보낼 곳을 없앴다. **비공식 방법**이라 Google 라이브러리가 바뀌면 효과가 없어질 수 있다. CI가 빌드된 매니페스트에 그 줄이 없는지 검사한다.
+  - 할 일: 실제 Android 기기에서 QR을 몇 번 찍은 뒤 `firebaselogging.googleapis.com`·`firebaselogging-pa.googleapis.com` 으로 나가는 연결이 없는지 확인(예: 공유기·Pi-hole 로그, PCAPdroid 앱). 연결이 보이면 Play 데이터 보안 양식에 "앱 상호작용·진단(Google ML Kit)"을 적고 처리방침(S11)에 한 줄 넣기. 안 보여도 안전하게 적어 둘지 결정.
+  - 다른 길(채택 안 함): Google 서비스가 없는 zxing 기반 스캐너로 바꾸기 — 인식이 느리고 패키지 유지가 불확실해 보류.
 - ☐ 공개 저장소 `mie-geung/mie-geung.github.io`(없으면 만들기)에 `web/contact/`를 `/contact/`로, `web/.well-known/`을 루트 `/.well-known/`으로 복사. (비공개 저장소 CONTACT는 무료 Pages를 못 씀. 공개 저장소 이름을 `contact`로 하면 비공개 `CONTACT`와 이름이 겹쳐 만들 수 없음.)
 - ☐ `.nojekyll` 파일을 저장소 루트에 둬야 `.well-known` 폴더가 올라감.
-- ☐ AASA에 Apple Team ID, assetlinks에 Play 앱 서명 인증서 SHA-256 넣기.
+- ☐ AASA에 Apple Team ID, assetlinks에 Play 앱 서명 인증서 SHA-256 넣기(`web/.well-known/apple-app-site-association`의 `TEAMID`, `assetlinks.json`의 0으로 채운 지문). A·B 어느 쪽이든 필요.
+- ☐ (B를 고르면) 서버에 `web/` 복사 + config.json `"web_dir"`(`server/deploy/README.md` 4절).
 - ☐ App Store·Play 주소가 생기면 초대 페이지 버튼에 넣기.
 
 ## 4. Apple
@@ -70,5 +85,6 @@
 - ☐ GitHub 브랜치 보호: main에 `ci-ok` 필수 검사 걸기.
 
 ## 8. CI 복구 후 확인
-GitHub Actions 가 결제 문제로 일부 작업을 시작하지 못한 동안(2026-12-21~) 머지된 PR 은 로컬 검사만 통과했다. CI 가 돌아오면 확인한다.
-- ☐ PR #7(S9a 캡처 막기) Android 빌드(android-build) 미확인. iOS 빌드는 cbdebb5 에서 통과했으나 넓은 검정 고침(dd948f4)으로 `ScreenGuard.swift` 가 바뀌어 iOS 빌드(ios-build)도 다시 확인 필요.
+GitHub Actions가 결제 문제로 멈춘 동안(2026-12-21~) 로컬에서 할 수 없는 확인을 모아 둔다. CI가 돌아오면 해당 PR(또는 그 뒤 main)의 CI 결과로 확인한다.
+- ☐ PR #8(S5 친구 연결) Android/iOS 빌드 미확인: 매니페스트(앱 링크 `contactLinkHost`·miecontact·CAMERA·ML Kit 통계 통로 빼기)·`build.gradle.kts`(dart-defines 해석, 호스트 소문자 — 넓은 검정 4번)·앱 링크 경로 `android:path="/contact/i/"`(넓은 검정 5번), iOS entitlements·Info.plist·InfoPlist.strings·pbxproj 변경. CI `android-build`(합쳐진 매니페스트 검사 포함)·`ios-build` 초록인지.
+- ☐ PR #7(S9a 캡처 막기) Android/iOS 빌드 미확인. Android 빌드(android-build)는 한 번도 못 돌았고, iOS 빌드는 cbdebb5 에서 통과했으나 넓은 검정 고침(dd948f4)으로 `ScreenGuard.swift` 가 바뀌었고 S5(PR #8)와 합치며 Info.plist·pbxproj·매니페스트가 함께 바뀌어 iOS 빌드(ios-build)도 다시 확인 필요.

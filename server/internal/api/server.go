@@ -20,6 +20,7 @@ import (
 	"github.com/mie-geung/contact/server/internal/ratelimit"
 	"github.com/mie-geung/contact/server/internal/store"
 	"github.com/mie-geung/contact/server/internal/strict"
+	"github.com/mie-geung/contact/server/internal/web"
 	"github.com/mie-geung/contact/server/internal/ws"
 )
 
@@ -138,6 +139,12 @@ type Config struct {
 	BlobIOTimeout time.Duration
 	// Notifier 는 실시간 연결이 없는 기기에 알림을 보낸다. nil 이면 아무것도 안 함(S10 전).
 	Notifier push.Notifier
+
+	// --- S5 ---
+	// Web 은 -web-dir 정적 처리기다(호스팅 B). nil 이면 꺼짐(그 밖 경로는 모두 JSON 404).
+	// `/contact/`·`/.well-known/` 로 시작하는 경로만 넘긴다(web.Handles). /v1/·/healthz 는 위에서 먼저
+	// 등록되므로 web 폴더에 같은 이름 파일이 있어도 가려지지 않는다.
+	Web http.Handler
 	// WS 는 실시간 연결 설정이다(MaxTotal = 설정 max_ws_total).
 	WS ws.Options
 	// DispatchQueue 는 OnEnvelope 배달 대기열 크기다. 0 이면 1,024.
@@ -315,10 +322,15 @@ func New(cfg Config) *Server {
 			http.MethodGet: s.signed(0, false, nil, s.handleWS),
 		}))
 	}
-	// 나중에 붙일 자리: mux.Handle("/", …) — -web-dir 정적 페이지 (S5, 켰을 때만)
-
-	// 그 밖의 모든 경로는 404.
-	mux.Handle("/", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	// 그 밖의 모든 경로는 404. 단 -web-dir 을 켰으면 `/contact/…`·`/.well-known/…` 은 정적 처리기로(S5).
+	// 정적 처리기도 바깥 미들웨어(절대 주소·정리 안 된 경로 거절, 동시 처리 수, 공통 헤더, panic 받기)를
+	// 그대로 거친다.
+	webH := cfg.Web
+	mux.Handle("/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if webH != nil && web.Handles(r.URL.Path) {
+			webH.ServeHTTP(w, r)
+			return
+		}
 		WriteError(w, http.StatusNotFound, "not_found")
 	}))
 

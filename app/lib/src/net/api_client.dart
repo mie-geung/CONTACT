@@ -47,6 +47,15 @@ enum ApiErrorKind {
   unknownRecipient,
   internal,
 
+  /// 초대가 없음·만료·이미 쓰임(claim 404, S5).
+  inviteUnavailable,
+
+  /// 초대 ID 충돌(다른 기기의 ID, 409, S5).
+  conflict,
+
+  /// 살아 있는 초대가 너무 많음(429, S5).
+  tooManyInvites,
+
   /// 연결 실패·시간 초과 등.
   network,
 
@@ -69,6 +78,9 @@ const Map<String, ApiErrorKind> _codes = {
   'not_found': ApiErrorKind.notFound,
   'unknown_recipient': ApiErrorKind.unknownRecipient,
   'internal': ApiErrorKind.internal,
+  'invite_unavailable': ApiErrorKind.inviteUnavailable,
+  'conflict': ApiErrorKind.conflict,
+  'too_many_invites': ApiErrorKind.tooManyInvites,
 };
 
 /// 서버 요청 실패. 내용·ID 는 담지 않는다.
@@ -147,6 +159,19 @@ class FetchedEnvelope {
   String toString() => 'FetchedEnvelope(…)';
 }
 
+/// 봉투 보내기 결과(`POST /v1/envelopes` 201).
+class SentEnvelopeInfo {
+  const SentEnvelopeInfo({
+    required this.id,
+    required this.serverTs,
+    required this.expiresAt,
+  });
+
+  final String id;
+  final int serverTs;
+  final int expiresAt;
+}
+
 /// 가져오기 한 페이지.
 class EnvelopePage {
   const EnvelopePage({required this.envelopes, required this.more});
@@ -172,6 +197,23 @@ abstract interface class ApiClient {
 
   /// `POST /v1/envelopes/ack`. 지운 개수.
   Future<int> ack(DeviceAuth auth, List<String> ids);
+
+  /// `POST /v1/invites {"id"}`(서명, S5). 서버가 정한 만료 시각(`expires_at`, 서버 시계 ms).
+  /// 다른 기기의 ID 면 [ApiErrorKind.conflict], 살아 있는 초대가 20개 넘으면
+  /// [ApiErrorKind.tooManyInvites].
+  Future<int> createInvite(DeviceAuth auth, String id);
+
+  /// `POST /v1/invites/claim {"id"}`(인증 없음, S5). 없음·만료·이미 쓰임은
+  /// [ApiErrorKind.inviteUnavailable].
+  Future<void> claimInvite(String id);
+
+  /// `POST /v1/envelopes`(배달 토큰 헤더, S5). [token] 은 받는 사람의 배달 토큰 32바이트.
+  Future<SentEnvelopeInfo> sendEnvelope({
+    required List<int> token,
+    required String to,
+    required int ttl,
+    required List<int> body,
+  });
 
   /// 연결을 닫는다(앱이 끝날 때). 그 뒤로는 쓰지 않는다.
   void close();
@@ -345,6 +387,59 @@ class HttpApiClient implements ApiClient {
     return n;
   }
 
+  @override
+  Future<int> createInvite(DeviceAuth auth, String id) async {
+    if (!isB64u(id, 16)) throw ArgumentError('id 모양');
+    final r = await _signed(auth, 'POST', '/v1/invites', _json({'id': id}));
+    if (r.status != 200 && r.status != 201) {
+      throw const ApiException(ApiErrorKind.badResponse);
+    }
+    final v = _decodeObject(r.body)['expires_at'];
+    if (v is! int || !isPlausibleServerNow(v)) {
+      throw const ApiException(ApiErrorKind.badResponse);
+    }
+    return v;
+  }
+
+  @override
+  Future<void> claimInvite(String id) async {
+    if (!isB64u(id, 16)) throw ArgumentError('id 모양');
+    final r = await _plain(
+      'POST',
+      '/v1/invites/claim',
+      _json({'id': id}),
+      const {},
+    );
+    if (r.status != 200) throw _errorOf(r);
+  }
+
+  @override
+  Future<SentEnvelopeInfo> sendEnvelope({
+    required List<int> token,
+    required String to,
+    required int ttl,
+    required List<int> body,
+  }) async {
+    if (token.length != 32 || !isB64u(to, 16) || body.isEmpty) {
+      throw ArgumentError('봉투 모양');
+    }
+    final r = await _plain(
+      'POST',
+      '/v1/envelopes',
+      _json({'to': to, 'ttl': ttl, 'body': b64uEncode(body)}),
+      {'X-Contact-Delivery': b64uEncode(token)},
+    );
+    if (r.status != 201) throw _errorOf(r);
+    final m = _decodeObject(r.body);
+    final id = m['id'];
+    final ts = m['server_ts'];
+    final exp = m['expires_at'];
+    if (id is! String || !isB64u(id, 16) || ts is! int || exp is! int) {
+      throw const ApiException(ApiErrorKind.badResponse);
+    }
+    return SentEnvelopeInfo(id: id, serverTs: ts, expiresAt: exp);
+  }
+
   // ------------------------------------------------------------ 보내기
 
   Uint8List _json(Object value) =>
@@ -444,6 +539,24 @@ class HttpApiClient implements ApiClient {
       tsMs: _time.serverNowMs(),
       body: body,
     );
+    return _send(method, requestUri, body, headers);
+  }
+
+  /// 서명 없는 요청(초대 claim·봉투 보내기)을 한 번 보낸다. `clock_skew`·재등록이 없는 경로다.
+  /// 2xx 가 아니어도 응답을 돌려준다(부르는 쪽이 [_errorOf] 로 바꿈).
+  Future<_Resp> _plain(
+    String method,
+    String requestUri,
+    Uint8List body,
+    Map<String, String> headers,
+  ) => _send(method, requestUri, body, headers);
+
+  Future<_Resp> _send(
+    String method,
+    String requestUri,
+    Uint8List body,
+    Map<String, String> headers,
+  ) async {
     final abort = Completer<void>();
     final req = http.AbortableRequest(
       method,

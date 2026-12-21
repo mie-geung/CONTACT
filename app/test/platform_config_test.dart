@@ -56,4 +56,79 @@ void main() {
     ).readAsStringSync();
     expect(profile, isNot(contains('usesCleartextTraffic')));
   });
+
+  test('manifest_app_links_camera_and_deeplinking_off (S5)', () {
+    final m = File(
+      'android/app/src/main/AndroidManifest.xml',
+    ).readAsStringSync();
+    expect(m, contains('android.permission.CAMERA'));
+    expect(
+      m,
+      contains(
+        '<uses-feature android:name="android.hardware.camera" '
+        'android:required="false"/>',
+      ),
+    );
+    expect(m, contains('android:autoVerify="true"'));
+    expect(m, contains(r'android:host="${contactLinkHost}"'));
+    // 경로는 정확히 /contact/i/ (비슷한 주소로 앱이 열리지 않게, 넓은 검정 5번).
+    expect(m, contains('android:path="/contact/i/"'));
+    expect(m, isNot(contains('android:pathPrefix=')));
+    expect(m, contains('<data android:scheme="miecontact" android:host="i"/>'));
+    expect(
+      m,
+      contains(
+        '<meta-data android:name="flutter_deeplinking_enabled" '
+        'android:value="false"/>',
+      ),
+    );
+    // (제안) ML Kit 사용 통계 전송 통로를 뺀다.
+    expect(
+      RegExp(
+        r'backend:com\.google\.android\.datatransport\.cct\.CctBackendFactory"'
+        r'\s*tools:node="remove"',
+      ).hasMatch(m),
+      isTrue,
+    );
+    final gradle = File('android/app/build.gradle.kts').readAsStringSync();
+    expect(gradle, contains('manifestPlaceholders["contactLinkHost"]'));
+    // 호스트는 소문자로(앱이 만드는 링크와 같게, 넓은 검정 4번).
+    expect(
+      RegExp(r'fun hostOf[^\n]*\n[^\n]*\.lowercase\(\)').hasMatch(gradle),
+      isTrue,
+    );
+  });
+
+  test('ios_entitlements_url_scheme_camera_text (S5)', () {
+    final plist = File('ios/Runner/Info.plist').readAsStringSync();
+    expect(_plistArray(plist, 'CFBundleURLSchemes'), ['miecontact']);
+    expect(plist, contains('<key>FlutterDeepLinkingEnabled</key>\n\t<false/>'));
+    expect(plist, contains('<key>NSCameraUsageDescription</key>'));
+    final ent = File('ios/Runner/Runner.entitlements').readAsStringSync();
+    expect(_plistArray(ent, 'com.apple.developer.associated-domains'), [
+      r'applinks:$(CONTACT_LINK_HOST)',
+    ]);
+    final links = File('ios/Flutter/ContactLinks.xcconfig').readAsStringSync();
+    expect(links, contains('CONTACT_LINK_HOST = '));
+    for (final c in ['Debug', 'Release']) {
+      expect(
+        File('ios/Flutter/$c.xcconfig').readAsStringSync(),
+        contains('#include "ContactLinks.xcconfig"'),
+      );
+    }
+    final proj = File(
+      'ios/Runner.xcodeproj/project.pbxproj',
+    ).readAsStringSync();
+    expect(
+      'CODE_SIGN_ENTITLEMENTS = Runner/Runner.entitlements;'
+          .allMatches(proj)
+          .length,
+      3,
+    );
+    for (final lang in ['en', 'ko']) {
+      final f = File('ios/Runner/$lang.lproj/InfoPlist.strings');
+      expect(f.readAsStringSync(), contains('"NSCameraUsageDescription" = "'));
+      expect(proj, contains('path = $lang.lproj/InfoPlist.strings;'));
+    }
+  });
 }

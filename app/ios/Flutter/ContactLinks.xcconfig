@@ -1,0 +1,6 @@
+// 앱 링크(유니버설 링크)를 받을 웹 주소의 호스트 이름(S5).
+// 서버 -web-dir 로 웹 페이지를 함께 내보내면(B, 기본) 서버 주소의 호스트, GitHub Pages(A)면 그 호스트.
+// 예: CONTACT_LINK_HOST = contact.example.com
+// 실제 값은 사용자가 정한다(docs/USER_TODO.md). 아직 정하지 않았으면 어디에도 닿지 않는 example.invalid.
+// Apple 개발자 계정에서 Associated Domains 기능을 켜고, 웹의 apple-app-site-association 에 Team ID 를 넣어야 동작한다.
+CONTACT_LINK_HOST = example.invalid

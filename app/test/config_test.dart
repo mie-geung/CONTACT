@@ -61,21 +61,44 @@ void main() {
     );
   });
 
-  test('CONTACT_WEB_BASE: 읽고 검사만(경로 허용, 쿼리·# 금지)', () {
-    expect(_p('https://a.example').config!.webBase, isNull);
+  test('config_web_base_defaults_to_server_contact', () {
+    expect(
+      _p('https://a.example').config!.webBase,
+      'https://a.example/contact',
+    );
+    expect(
+      _p('http://127.0.0.1:8080', release: false).config!.webBase,
+      'http://127.0.0.1:8080/contact',
+    );
     expect(
       _p(
         'https://a.example',
-        web: 'https://mie.github.io/CONTACT/',
-      ).config!.webBase.toString(),
-      'https://mie.github.io/CONTACT/',
+        web: 'https://mie-geung.github.io/contact/',
+      ).config!.webBase,
+      'https://mie-geung.github.io/contact',
     );
+    expect(
+      _p(
+        'https://a.example',
+        web: 'https://Mie-Geung.GitHub.io/contact',
+      ).config!.webBase,
+      'https://mie-geung.github.io/contact',
+    );
+  });
+
+  test('config_web_base_path_must_be_contact', () {
     for (final bad in [
-      'http://mie.github.io/',
-      'https://mie.github.io/?a=1',
-      'https://mie.github.io/#x',
-      'https://u@mie.github.io/',
-      'mie.github.io',
+      'https://mie.github.io/',
+      'https://mie.github.io',
+      'https://mie.github.io/CONTACT/',
+      'https://mie.github.io/contact/i',
+      'https://mie.github.io/contact//',
+      'https://mie.github.io/x/contact',
+      'http://mie.github.io/contact',
+      'https://mie.github.io/contact?a=1',
+      'https://mie.github.io/contact#x',
+      'https://u@mie.github.io/contact',
+      'mie.github.io/contact',
     ]) {
       expect(
         _p('https://a.example', web: bad).error,
@@ -86,10 +109,10 @@ void main() {
     expect(
       _p(
         'https://a.example',
-        web: 'http://localhost:8000/',
+        web: 'http://localhost:8000/contact/',
         release: false,
-      ).isOk,
-      isTrue,
+      ).config!.webBase,
+      'http://localhost:8000/contact',
     );
   });
 

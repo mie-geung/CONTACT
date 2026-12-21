@@ -5,6 +5,7 @@ credentials-file: /etc/cloudflared/<TUNNEL_ID>.json
 
 ingress:
   # 서버 config.json 의 "addr"(127.0.0.1:8080)와 같은 주소여야 한다.
+  # 서버가 web_dir(-web-dir)로 웹 페이지도 내보내면 같은 호스트의 /contact/·/.well-known/ 도 이 줄로 간다(S5).
   - hostname: contact.example.com
     service: http://127.0.0.1:8080
   # 그 밖의 호스트 이름은 모두 404.

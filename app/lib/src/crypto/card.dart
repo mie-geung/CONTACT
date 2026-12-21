@@ -234,12 +234,18 @@ Future<ContactCard> parseCard(List<int> bytes) async {
 
 // ---------------------------------------------------------------- 주소 (PROTOCOL 5.2)
 
+const Set<String> _devHosts = {'127.0.0.1', 'localhost', '::1', '10.0.2.2'};
+
 String _normalizedBase(String webBase) {
   final base = webBase.endsWith('/')
       ? webBase.substring(0, webBase.length - 1)
       : webBase;
   final uri = Uri.parse(base);
-  if (uri.scheme != 'https' ||
+  // https 만. 단 개발용 내 컴퓨터 주소(루프백·Android 에뮬레이터의 10.0.2.2)는 http 도 받는다 —
+  // 디버그 앱이 http 서버(기본 `http://127.0.0.1:8080`)로 돌 때 웹 주소도 그 서버를 따르기 때문(S5).
+  // 릴리스 앱은 설정 검사(config.dart)가 이미 https 만 받는다.
+  final devHttp = uri.scheme == 'http' && _devHosts.contains(uri.host);
+  if ((uri.scheme != 'https' && !devHttp) ||
       uri.host.isEmpty ||
       uri.userInfo.isNotEmpty ||
       uri.hasQuery ||

@@ -1,0 +1,23 @@
+/* 초대 웹 페이지(I1). 앱과 같은 Figma v2 스타일: 흰 바탕, #2C2C2C, 회색만, 장식 없음. 외부 글꼴 없음. */
+* { box-sizing: border-box; }
+html, body { margin: 0; padding: 0; background: #ffffff; color: #2c2c2c; }
+body {
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Apple SD Gothic Neo", "Noto Sans KR", sans-serif;
+  -webkit-text-size-adjust: 100%;
+}
+.page { min-height: 100vh; display: flex; flex-direction: column; padding: 0 24px; max-width: 480px; margin: 0 auto; }
+.center { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; }
+.logo { font-size: 17px; font-weight: 600; letter-spacing: 0.5px; margin: 0 0 32px; padding-bottom: 4px; border-bottom: 2px solid #2c2c2c; }
+.title { font-size: 22px; font-weight: 700; line-height: 1.35; margin: 0 0 12px; word-break: keep-all; overflow-wrap: anywhere; }
+.sub { font-size: 13px; line-height: 1.5; color: #757575; margin: 0 0 32px; }
+.primary {
+  width: 100%; height: 54px; border: 0; border-radius: 27px; background: #2c2c2c; color: #ffffff;
+  font: inherit; font-size: 15px; font-weight: 600;
+}
+.primary:disabled { background: #adadad; color: #ffffff; }
+.plain {
+  display: inline-flex; align-items: center; justify-content: center; min-height: 48px; padding: 0 12px; margin-top: 8px;
+  color: #2c2c2c; font-size: 15px; font-weight: 600; text-decoration: none;
+}
+.plain[hidden], .footer[hidden] { display: none; }
+.footer { font-size: 11px; color: #adadad; text-align: center; margin: 0 0 24px; }

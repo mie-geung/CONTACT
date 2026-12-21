@@ -4,7 +4,8 @@
 //   서명·시각·재등록·페이지 넘기기를 실제처럼 확인한다. PROTOCOL 규칙 중 최소한만 구현한다:
 //   서명 확인(4.2, 등록은 4.3), 시각 차이 5분(`clock_skew` + `now`), nonce 다시 쓰기(`replay`),
 //   등록 201/200, 없는 기기 `unknown_device`, 가져오기의 1MiB 상한과 `more`, ack, 기기 지우기.
-//   모든 응답에 `X-Contact-Now`.
+//   모든 응답에 `X-Contact-Now`. S5: 초대 만들기(201/200 멱등·409·20개 한도)·claim(한 번만, 인증 없음)·
+//   봉투 보내기(배달 토큰 해시 비교, `unknown_recipient`).
 // - [FakeApiClient]: [ApiClient] 를 바로 흉내 내는 아주 작은 가짜(화면 테스트용). 실패를 차례로
 //   넣어 둘 수 있고, 등록 요청을 기록한다.
 
@@ -58,6 +59,27 @@ class FakeContactServer extends http.BaseClient {
   Future<void> Function()? beforeResponse;
 
   final Map<String, _Device> _devices = {};
+
+  // 초대: id → (만든 기기, 만료 ms).
+  final Map<String, (String, int)> _invites = {};
+
+  /// 살아 있는 초대 수(시험 확인용).
+  int get liveInvites => _invites.values.where((v) => v.$2 > _nowMs()).length;
+
+  /// 다음 봉투 보내기 요청들이 차례로 받을 (상태, 오류 코드). 비면 정상 처리.
+  final List<(int, String)> sendFailures = [];
+
+  /// 다음 claim 요청들이 차례로 받을 (상태, 오류 코드).
+  final List<(int, String)> claimFailures = [];
+
+  /// 다음 초대 만들기 요청들이 차례로 받을 (상태, 오류 코드).
+  final List<(int, String)> inviteFailures = [];
+
+  /// 받은 봉투 보내기 요청의 body(b64u 를 푼 것) — 같은 바이트로 다시 보냈는지 확인용.
+  final List<Uint8List> sentBodies = [];
+
+  /// [deviceId] 의 받은 편지함 봉투들(시험이 순서를 바꿔 넣을 때).
+  List<FetchedEnvelope> inboxOf(String deviceId) => _devices[deviceId]!.inbox;
   final Set<String> _nonces = {};
   int _seqStart = 1000;
 
@@ -136,6 +158,48 @@ class FakeContactServer extends http.BaseClient {
     List<int> body,
   ) async {
     String? h(String name) => headers[name] ?? headers[name.toLowerCase()];
+    // 서명 없는 경로(S5).
+    if (method == 'POST' && requestUri == '/v1/invites/claim') {
+      if (claimFailures.isNotEmpty) {
+        final f = claimFailures.removeAt(0);
+        return _err(f.$1, f.$2);
+      }
+      final id = (jsonDecode(utf8.decode(body)) as Map)['id'] as String;
+      final inv = _invites.remove(id);
+      if (inv == null || inv.$2 <= _nowMs()) {
+        return _err(404, 'invite_unavailable');
+      }
+      return (200, <String, Object>{});
+    }
+    if (method == 'POST' && requestUri == '/v1/envelopes') {
+      if (sendFailures.isNotEmpty) {
+        final f = sendFailures.removeAt(0);
+        return _err(f.$1, f.$2);
+      }
+      final m = jsonDecode(utf8.decode(body)) as Map<String, dynamic>;
+      final token = h('X-Contact-Delivery');
+      final to = m['to'] as String;
+      final ttl = m['ttl'] as int;
+      if (token == null ||
+          !isB64u(token, 32) ||
+          ![3600, 86400, 604800].contains(ttl)) {
+        return _err(400, 'bad_request');
+      }
+      final d = _devices[to];
+      if (d == null ||
+          b64uEncode(await sha256(b64uDecode(token))) !=
+              b64uEncode(d.deliveryHash)) {
+        return _err(404, 'unknown_recipient');
+      }
+      final bytes = b64uDecode(m['body'] as String);
+      sentBodies.add(bytes);
+      deliver(to, bytes, ttlMs: ttl * 1000);
+      final e = d.inbox.last;
+      return (
+        201,
+        {'id': e.id, 'server_ts': e.serverTs, 'expires_at': e.expiresAt},
+      );
+    }
     final dev = h(SigHeaders.device);
     final ts = h(SigHeaders.ts);
     final nonce = h(SigHeaders.nonce);
@@ -228,6 +292,25 @@ class FakeContactServer extends http.BaseClient {
       }
       return (200, {'now': now, 'envelopes': list, 'more': more});
     }
+    if (method == 'POST' && requestUri == '/v1/invites') {
+      if (inviteFailures.isNotEmpty) {
+        final f = inviteFailures.removeAt(0);
+        return _err(f.$1, f.$2);
+      }
+      final id = (jsonDecode(utf8.decode(body)) as Map)['id'] as String;
+      final existing = _invites[id];
+      if (existing != null && existing.$2 > now) {
+        if (existing.$1 != dev) return _err(409, 'conflict');
+        return (200, {'expires_at': existing.$2});
+      }
+      final live = _invites.values
+          .where((v) => v.$1 == dev && v.$2 > now)
+          .length;
+      if (live >= 20) return _err(429, 'too_many_invites');
+      final exp = now + 24 * 3600 * 1000;
+      _invites[id] = (dev, exp);
+      return (201, {'expires_at': exp});
+    }
     if (method == 'POST' && requestUri == '/v1/envelopes/ack') {
       final ids = (jsonDecode(utf8.decode(body))['ids'] as List).toSet();
       final before = d.inbox.length;
@@ -283,6 +366,25 @@ class FakeApiClient implements ApiClient {
 
   @override
   Future<int> ack(DeviceAuth auth, List<String> ids) async => 0;
+
+  @override
+  Future<int> createInvite(DeviceAuth auth, String id) async =>
+      DateTime.utc(2026, 12, 22).millisecondsSinceEpoch;
+
+  @override
+  Future<void> claimInvite(String id) async {}
+
+  @override
+  Future<SentEnvelopeInfo> sendEnvelope({
+    required List<int> token,
+    required String to,
+    required int ttl,
+    required List<int> body,
+  }) async => SentEnvelopeInfo(
+    id: b64uEncode(randomBytes(16)),
+    serverTs: DateTime.utc(2026, 12, 21).millisecondsSinceEpoch,
+    expiresAt: DateTime.utc(2026, 12, 22).millisecondsSinceEpoch,
+  );
 
   /// close() 를 부른 횟수.
   int closes = 0;

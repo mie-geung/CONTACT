@@ -236,6 +236,150 @@ abstract class AppLocalizations {
   /// **'This version of CONTACT can\'t connect. Please update the app.'**
   String get configError;
 
+  /// (제안 영어) 화면 4(친구 연결) 큰 제목. 한국어는 디자인 그대로.
+  ///
+  /// In en, this message translates to:
+  /// **'Add a friend'**
+  String get pairTitle;
+
+  /// (제안 영어) 화면 4 제목 아래 회색 한 줄.
+  ///
+  /// In en, this message translates to:
+  /// **'Your friend scans this code to connect.'**
+  String get pairSubtitle;
+
+  /// (제안 영어) 화면 4 강조 버튼. 누르면 카메라 찍기 화면.
+  ///
+  /// In en, this message translates to:
+  /// **'Scan friend\'s QR'**
+  String get scanFriendQr;
+
+  /// 화면 4 의 QR 그림 이름표. 화면에는 보이지 않고 화면 읽기(접근성)에서만 읽힌다.
+  ///
+  /// In en, this message translates to:
+  /// **'My QR code'**
+  String get myQrCode;
+
+  /// (제안) 화면 4 에서 내 QR 을 만들지 못했을 때(기기 안 저장 실패) QR 자리의 한 줄.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t make your code. Try again.'**
+  String get qrFailed;
+
+  /// (제안) 초대 링크를 만들지 못했을 때(연결 실패·서버 거절·저장 실패) 버튼 아래 작은 한 줄. 링크는 보여 주지 않는다.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t make a link. Try again.'**
+  String get inviteFailed;
+
+  /// (제안) 찍기 화면 아래 회색 한 줄.
+  ///
+  /// In en, this message translates to:
+  /// **'Point the camera at your friend\'s QR code.'**
+  String get scanHint;
+
+  /// (제안) 카메라 권한이 없을 때 찍기 화면의 한 줄.
+  ///
+  /// In en, this message translates to:
+  /// **'Allow camera access in Settings.'**
+  String get cameraDenied;
+
+  /// (제안) 카메라를 쓸 수 없을 때(권한 거부 말고: 카메라 없음·사용 중·지원 안 함 등) 찍기 화면의 한 줄.
+  ///
+  /// In en, this message translates to:
+  /// **'Can\'t use the camera. Connect with an invite link instead.'**
+  String get cameraUnavailable;
+
+  /// (제안) 찍은 코드·연 링크가 CONTACT 코드가 아니거나 틀렸을 때 작은 한 줄.
+  ///
+  /// In en, this message translates to:
+  /// **'This code can\'t be used.'**
+  String get codeInvalid;
+
+  /// (제안) 내 QR·링크를 찍었을 때 작은 한 줄. 아무것도 보내지 않는다.
+  ///
+  /// In en, this message translates to:
+  /// **'This is your code.'**
+  String get codeOwn;
+
+  /// 초대 흐름 I2: 제목 위 작은 칩(링크 아이콘 옆). name = 초대한 사람 이름.
+  ///
+  /// In en, this message translates to:
+  /// **'Invited by {name}'**
+  String invitedBy(String name);
+
+  /// 초대 흐름 I2: 이름 화면 제목 아래 회색 한 줄.
+  ///
+  /// In en, this message translates to:
+  /// **'{name} will see this name.'**
+  String inviteNameSubtitle(String name);
+
+  /// 초대 흐름 I2 의 강조 버튼(이름 정하고 다음으로).
+  ///
+  /// In en, this message translates to:
+  /// **'Next'**
+  String get next;
+
+  /// 초대 흐름 I3 큰 글.
+  ///
+  /// In en, this message translates to:
+  /// **'Connect with {name}?'**
+  String connectTitle(String name);
+
+  /// 초대 흐름 I3 회색 두 줄(\n 자리에서 줄바꿈).
+  ///
+  /// In en, this message translates to:
+  /// **'Once connected, only you two\ncan message each other.'**
+  String get connectBody;
+
+  /// 초대 흐름 I3 강조 버튼.
+  ///
+  /// In en, this message translates to:
+  /// **'Connect'**
+  String get connect;
+
+  /// 초대 흐름 I3 글자 버튼. 아무것도 보내지 않고 대화 목록으로.
+  ///
+  /// In en, this message translates to:
+  /// **'Not now'**
+  String get notNow;
+
+  /// 초대 링크 claim 이 거절됐을 때(이미 쓰였거나 24시간 지남) 버튼 아래 한 줄.
+  ///
+  /// In en, this message translates to:
+  /// **'This link was already used or has expired.'**
+  String get linkUsed;
+
+  /// 방 머리 이름 아래 작은 회색 한 줄. ttl = hour(1시간)·day(24시간)·week(7일).
+  ///
+  /// In en, this message translates to:
+  /// **'Disappears after {ttl, select, hour{1 hour} week{7 days} other{24 hours}}'**
+  String roomDisappears(String ttl);
+
+  /// 빈 방 가운데 첫 줄(저장하지 않는 표시).
+  ///
+  /// In en, this message translates to:
+  /// **'You\'re connected with {name}'**
+  String roomConnected(String name);
+
+  /// 빈 방 가운데 둘째 줄(회색). ttl 은 roomDisappears 와 같음.
+  ///
+  /// In en, this message translates to:
+  /// **'Messages here disappear after {ttl, select, hour{1 hour} week{7 days} other{24 hours}}.'**
+  String roomEmptyBody(String ttl);
+
+  /// 뒤로 가기 버튼 이름표(화면 읽기용).
+  ///
+  /// In en, this message translates to:
+  /// **'Back'**
+  String get back;
+
+  /// 대화 목록 + 버튼 이름표(화면 읽기용).
+  ///
+  /// In en, this message translates to:
+  /// **'Add a friend'**
+  String get addFriend;
+
   /// (제안) 화면 녹화·미러링·AirPlay 중 앱 전체를 가리는 흰 화면 가운데의 회색 작은 한 줄(S9a).
   ///
   /// In en, this message translates to:

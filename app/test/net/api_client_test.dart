@@ -81,7 +81,10 @@ void main() {
       'not_found': ApiErrorKind.notFound,
       'unknown_recipient': ApiErrorKind.unknownRecipient,
       'internal': ApiErrorKind.internal,
-      'invite_unavailable': ApiErrorKind.other,
+      'invite_unavailable': ApiErrorKind.inviteUnavailable,
+      'conflict': ApiErrorKind.conflict,
+      'too_many_invites': ApiErrorKind.tooManyInvites,
+      'some_future_code': ApiErrorKind.other,
     };
     final auth = await newAuth();
     for (final e in table.entries) {
@@ -639,6 +642,83 @@ void main() {
     expect(env.time.serverNowMs(), t0);
     expect(await env.api.ack(auth, ['AAAAAAAAAAAAAAAAAAAAAA']), 0);
     expect(env.time.measured, isTrue);
+  });
+
+  test('s5_invite_claim_send_requests', () async {
+    final seen = <http.Request>[];
+    final env = Env(
+      client: MockClient((req) async {
+        seen.add(req);
+        final now = {'x-contact-now': '$t0'};
+        switch (req.url.path) {
+          case '/v1/invites':
+            return _json(201, {'expires_at': t0 + 86400000}, headers: now);
+          case '/v1/invites/claim':
+            return _json(200, <String, Object>{}, headers: now);
+          case '/v1/envelopes':
+            return _json(201, {
+              'id': 'AAAAAAAAAAAAAAAAAAAAAA',
+              'server_ts': t0,
+              'expires_at': t0 + 3600000,
+            }, headers: now);
+        }
+        return _json(404, {'error': 'not_found'});
+      }),
+    );
+    final auth = await newAuth();
+    expect(
+      await env.api.createInvite(auth, 'BBBBBBBBBBBBBBBBBBBBBA'),
+      t0 + 86400000,
+    );
+    expect(
+      seen.last.headers.keys.map((k) => k.toLowerCase()),
+      contains('x-contact-sig'),
+    );
+    await env.api.claimInvite('BBBBBBBBBBBBBBBBBBBBBA');
+    // claim 은 인증 없음(서명 헤더를 붙이지 않음).
+    expect(
+      seen.last.headers.keys.map((k) => k.toLowerCase()),
+      isNot(contains('x-contact-sig')),
+    );
+    expect(jsonDecode(seen.last.body), {'id': 'BBBBBBBBBBBBBBBBBBBBBA'});
+    final token = List<int>.filled(32, 7);
+    final r = await env.api.sendEnvelope(
+      token: token,
+      to: 'CCCCCCCCCCCCCCCCCCCCCA',
+      ttl: 3600,
+      body: [1, 2, 3],
+    );
+    expect(r.expiresAt, t0 + 3600000);
+    final req = seen.last;
+    expect(req.headers['X-Contact-Delivery'], b64uEncode(token));
+    expect(
+      req.headers.keys.map((k) => k.toLowerCase()),
+      isNot(contains('x-contact-sig')),
+    );
+    expect(jsonDecode(req.body), {
+      'to': 'CCCCCCCCCCCCCCCCCCCCCA',
+      'ttl': 3600,
+      'body': b64uEncode([1, 2, 3]),
+    });
+  });
+
+  test('s5_claim_404_maps_invite_unavailable', () async {
+    final env = Env(
+      client: MockClient(
+        (_) async => _json(404, {'error': 'invite_unavailable'}),
+      ),
+    );
+    await expectLater(
+      env.api.claimInvite('BBBBBBBBBBBBBBBBBBBBBA'),
+      throwsApi(ApiErrorKind.inviteUnavailable),
+    );
+    final env2 = Env(
+      client: MockClient((_) async => _json(409, {'error': 'conflict'})),
+    );
+    await expectLater(
+      env2.api.createInvite(await newAuth(), 'BBBBBBBBBBBBBBBBBBBBBA'),
+      throwsApi(ApiErrorKind.conflict),
+    );
   });
 }
 

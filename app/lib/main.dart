@@ -5,6 +5,7 @@ import 'package:flutter/widgets.dart';
 
 import 'src/app.dart';
 import 'src/core/clock.dart';
+import 'src/features/pairing/plugins.dart';
 import 'src/platform/screen_guard.dart';
 import 'src/wiring.dart';
 import 'src/ui/orientation.dart';
@@ -36,6 +37,7 @@ void main() {
     ContactApp(
       controller: controller,
       clock: deviceClock,
+      plugins: PairingPlugins.platform(),
       screenGuard: MethodChannelScreenGuard(),
     ),
   );
