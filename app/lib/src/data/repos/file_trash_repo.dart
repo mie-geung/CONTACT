@@ -1,8 +1,10 @@
 // file_trash 표: 지우지 못한 사진 파일 이름. 다음 sweep 에서 다시 지운다.
+// 시작 때 고아 파일 정리(S7): 사진 폴더에서 어느 메시지 행도 가리키지 않는 파일(쓰기 직후 앱이 꺼진 경우)을 지운다.
 
 import 'dart:io';
 
 import 'package:meta/meta.dart';
+import 'package:path/path.dart' as p;
 import 'package:sqflite/sqflite.dart';
 
 import '../storage.dart';
@@ -55,6 +57,33 @@ class FileTrashRepo {
         removed++;
       } on FileSystemException {
         // 다음 sweep 에서 다시(오류 내용은 남기지 않음).
+      }
+    }
+    return removed;
+  }
+
+  /// 사진 폴더에서 어느 메시지 행(`messages.photo_path`)도 가리키지 않는 사진 파일을 지운다(S7). 사진을 쓰고
+  /// 메시지 행을 저장하기 전·내려받는 중에 앱이 꺼지면 남는 파일이다. **앱 시작 때**(아무것도 쓰기 전) 부른다.
+  /// 사진 이름 모양(b64u 22글자)이 아닌 항목과 폴더는 건드리지 않는다. 지운 개수.
+  Future<int> removeUnreferencedMedia() async {
+    final dir = Directory(_s.mediaDir);
+    if (!dir.existsSync()) return 0;
+    final used = {
+      for (final r in await _s.db.rawQuery(
+        'SELECT photo_path AS p FROM messages WHERE photo_path IS NOT NULL',
+      ))
+        r['p'] as String,
+    };
+    var removed = 0;
+    for (final e in dir.listSync(followLinks: false)) {
+      final name = p.basename(e.path);
+      if (!Storage.isMediaName(name) || used.contains(name)) continue;
+      if (e is! File && e is! Link) continue;
+      try {
+        e.deleteSync();
+        removed++;
+      } on FileSystemException {
+        // 다음 시작 때 다시.
       }
     }
     return removed;

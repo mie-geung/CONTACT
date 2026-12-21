@@ -1,2 +1,4 @@
 /* iOS 가 카메라 권한을 물을 때 띄우는 문구(S5 친구 QR 찍기). OS 가 직접 띄우는 글자라 arb 대신 여기에 둔다. */
 "NSCameraUsageDescription" = "The camera is used only to scan a friend's QR code. Nothing is recorded or saved.";
+/* 사진 보관함 권한 문구(S7 사진 고르기). 실제로는 PHPicker 라 권한을 묻지 않지만, 심사·옛 iOS 대비로 둔다. */
+"NSPhotoLibraryUsageDescription" = "Photos you pick are sent only to your friend and disappear after the chat's time. The app doesn't read your other photos.";

@@ -35,6 +35,7 @@ import '../../net/realtime.dart';
 import '../../net/server_time.dart';
 import '../../net/signer.dart';
 import '../../net/sync_service.dart';
+import '../photo/photo_service.dart';
 import '../room/chat_service.dart';
 
 export '../../net/envelope_receiver.dart' show RoomChange;
@@ -181,6 +182,9 @@ abstract interface class PairingBackend {
   /// 대화 주고받기(S6a). 없으면(화면 시험의 가짜) null.
   ChatService? get chat;
 
+  /// 사진 보내기·열기(S7). 없으면(화면 시험의 가짜) null — 방 화면이 + 버튼을 숨긴다.
+  PhotoService? get photos;
+
   /// 앱이 앞/뒤로 갈 때(가져오기·실시간 연결·다시 보내기를 켜고 끔).
   void setForeground(bool foreground);
 
@@ -248,6 +252,14 @@ class StoragePairingBackend implements PairingBackend {
       roomChanges: _changes.stream,
       expiryChanges: expiryChanges,
     );
+    _photos = StoragePhotoService(
+      storage: storage,
+      store: _store,
+      profile: profile,
+      api: api,
+      flush: _sender.flush,
+      onChange: _emit,
+    );
     if (startPolling) _sync.setReady(true);
   }
 
@@ -265,6 +277,7 @@ class StoragePairingBackend implements PairingBackend {
   late final EnvelopeReceiver _receiver;
   late final SyncService _sync;
   late final StorageChatService _chat;
+  late final StoragePhotoService _photos;
   final StreamController<RoomChange> _changes =
       StreamController<RoomChange>.broadcast();
 
@@ -283,6 +296,9 @@ class StoragePairingBackend implements PairingBackend {
 
   @override
   ChatService get chat => _chat;
+
+  @override
+  StoragePhotoService get photos => _photos;
 
   // 실시간 연결 업그레이드 요청 서명(GET /v1/ws, 빈 본문). 열쇠는 쓰고 바로 지운다.
   Future<Map<String, String>> _signRealtime() async {
@@ -603,7 +619,12 @@ class StoragePairingBackend implements PairingBackend {
     final token = SecretBytes.adopt(me.deliveryToken!);
     try {
       final auth = await DeviceAuth.fromToken(keys, token);
-      return await _receiver.fetchOnce(_api, auth);
+      final n = await _receiver.fetchOnce(_api, auth);
+      // 받은 사진의 blob 은 ack 까지 끝난 뒤 내려받는다(S7). 실패해도 가져오기는 성공(다음 가져오기 때 다시).
+      try {
+        await _photos.downloadPending(auth);
+      } catch (_) {}
+      return n;
     } finally {
       token.destroy();
       keys.destroy();

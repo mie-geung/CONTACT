@@ -261,4 +261,26 @@ class AppLocalizationsKo extends AppLocalizations {
     );
     return '$_temp0';
   }
+
+  @override
+  String photoSendNotice(String ttl) {
+    String _temp0 = intl.Intl.selectLogic(ttl, {
+      'hour': '1시간',
+      'week': '7일',
+      'other': '24시간',
+    });
+    return '$_temp0 뒤 사라지고, 받은 사람은 저장할 수 없어요.';
+  }
+
+  @override
+  String get photoSend => '보내기';
+
+  @override
+  String get photoClose => '닫기';
+
+  @override
+  String get photoViewNotice => '저장하거나 공유할 수 없어요';
+
+  @override
+  String get photoUnsupported => '이 사진은 보낼 수 없어요';
 }

@@ -7,6 +7,7 @@ import 'package:provider/provider.dart';
 
 import '../../l10n/app_localizations.dart';
 import '../../ui/widgets/back_button_plain.dart';
+import '../photo/photo_service.dart';
 import '../room/chat_service.dart';
 import '../room/room_screen.dart';
 import 'connect_confirm_screen.dart';
@@ -22,6 +23,9 @@ class PairingScope {
 
   /// 대화 주고받기(S6a, 대화 화면 S6b 가 씀). 가짜 백엔드면 null 일 수 있다.
   ChatService? get chat => backend.chat;
+
+  /// 사진 보내기·열기(S7). 가짜 백엔드면 null — 방 화면이 + 버튼을 숨긴다.
+  PhotoService? get photos => backend.photos;
 
   static PairingScope of(BuildContext context) =>
       Provider.of<PairingScope>(context, listen: false);

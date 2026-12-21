@@ -8,6 +8,8 @@ import 'package:flutter/widgets.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 import 'package:share_plus/share_plus.dart';
 
+import '../photo/photo_picker.dart';
+
 /// 앱 링크로 들어온 주소(원문 문자열). `Uri` 로 바꾸지 않는다 — S2 해석기는 글자 그대로 앞부분을
 /// 비교하므로 정규화(대소문자·퍼센트 인코딩)가 끼면 어긋날 수 있다.
 abstract interface class AppLinkSource {
@@ -41,6 +43,7 @@ class PairingPlugins {
     required this.scanner,
     required this.share,
     required this.links,
+    this.photos,
   });
 
   /// 실제 기기용.
@@ -48,11 +51,15 @@ class PairingPlugins {
     scanner: const MobileQrScanner(),
     share: const SharePlusSheet(),
     links: AppLinksSource(),
+    photos: ImagePickerPhotoPicker(),
   );
 
   final QrScannerFactory scanner;
   final ShareSheet share;
   final AppLinkSource links;
+
+  /// 사진 고르기(S7). 없으면 방 화면이 + 버튼을 숨긴다.
+  final PhotoPicker? photos;
 }
 
 // ---------------------------------------------------------------- 실제 구현

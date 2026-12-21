@@ -7,6 +7,8 @@
 // ("보내지 못했어요. 눌러서 다시"), 내 말풍선을 길게 누르면 (제안) 지우기 메뉴.
 // 메시지가 하나도 없으면 S5 의 빈 방 두 줄("○○님과 연결됐어요" + 회색 한 줄). 이 두 줄은 저장하지 않는 표시다.
 // 아래: 입력 줄(입력 칸 + 보내기 원). 상대가 서버에서 사라졌으면 입력 줄 대신 "더 보낼 수 없어요" 한 줄.
+// 사진(S7): 입력 줄 왼쪽 + → 고르기 → 준비(EXIF 제거·줄이기) → 화면 6(보내기). 사진 말풍선을 누르면 화면 7(보기).
+// 고른 사진을 읽을 수 없으면 입력 줄 위 한 줄. 사진 기능([PairingScope.photos]·사진 플러그인)이 없으면 + 를 숨긴다.
 // 대화 기능([PairingScope.chat])이 없으면(친구 연결 화면 시험의 가짜) 머리와 빈 방 두 줄만 보인다.
 
 import 'dart:async';
@@ -17,11 +19,16 @@ import '../../l10n/app_localizations.dart';
 import '../../ui/tokens.dart';
 import '../../ui/widgets/back_button_plain.dart';
 import '../../ui/widgets/remaining_ring.dart';
+import '../../crypto/bytes.dart';
 import '../pairing/pairing_scope.dart';
+import '../photo/photo_prepare.dart';
+import '../photo/photo_send_screen.dart';
+import '../photo/photo_view_screen.dart';
 import 'chat_service.dart';
 import 'composer.dart';
 import 'delete_menu.dart';
 import 'message_bubble.dart';
+import 'photo_bubble.dart';
 import 'room_controller.dart';
 import 'system_line.dart';
 import 'time_label.dart';
@@ -34,7 +41,7 @@ String ttlKey(int ttl) => switch (ttl) {
 };
 
 /// 입력 줄 위 안내 한 줄의 종류.
-enum _Notice { tooLong, unavailable }
+enum _Notice { tooLong, unavailable, photoUnsupported }
 
 class RoomScreen extends StatefulWidget {
   const RoomScreen({super.key, required this.roomId});
@@ -345,6 +352,72 @@ class _RoomScreenState extends State<RoomScreen> with WidgetsBindingObserver {
     }
   }
 
+  // 사진 고르기 → 준비 → 화면 6(S7). 한 번에 하나.
+  bool _picking = false;
+
+  Future<void> _pickPhoto() async {
+    final scope = PairingScope.of(context);
+    final picker = scope.plugins.photos;
+    final photos = scope.photos;
+    final c = _c;
+    if (picker == null || photos == null || c == null || _picking) return;
+    _picking = true;
+    try {
+      final picked = await picker.pick();
+      if (picked == null || !mounted) {
+        if (picked != null) wipe(picked);
+        return;
+      }
+      final PreparedPhoto prepared;
+      try {
+        prepared = await preparePhoto(picked);
+      } finally {
+        wipe(picked);
+      }
+      if (!mounted) {
+        wipe(prepared.jpeg);
+        return;
+      }
+      setState(() => _notice = null);
+      final sent = await Navigator.of(context).push<bool>(
+        MaterialPageRoute(
+          builder: (_) => PhotoSendScreen(
+            photo: prepared,
+            ttl: c.roomTtl,
+            send: () => photos.sendPhoto(widget.roomId, prepared),
+          ),
+        ),
+      );
+      if (sent == true && mounted) {
+        unawaited(c.reload());
+        _toBottom();
+      }
+    } on PhotoPrepareException {
+      if (mounted) {
+        setState(() {
+          _notice = _Notice.photoUnsupported;
+          _noticeFor = _text.text;
+        });
+      }
+    } finally {
+      _picking = false;
+    }
+  }
+
+  void _openPhoto(ChatMessage m) {
+    final c = _c;
+    final photos = PairingScope.of(context).photos;
+    if (c == null || photos == null) return;
+    unawaited(
+      Navigator.of(context).push<void>(
+        MaterialPageRoute(
+          builder: (_) =>
+              PhotoViewScreen(room: c, messageId: m.id, photos: photos),
+        ),
+      ),
+    );
+  }
+
   Future<void> _openMenu(ChatMessage m, Rect anchor) async {
     final c = _c;
     if (c == null) return;
@@ -542,18 +615,35 @@ class _RoomScreenState extends State<RoomScreen> with WidgetsBindingObserver {
                 SizedBox(
                   height: prev!.fromMe == m.fromMe ? AppSpace.s8 : AppSpace.s12,
                 ),
-              MessageBubble(
-                key: ValueKey('room.msg.${m.id}'),
-                text: m.body ?? '',
-                fromMe: m.fromMe,
-                opacity: c.opacityOf(m),
-                onLongPress: m.fromMe ? (r) => _openMenu(m, r) : null,
-                longPressHint: m.fromMe
-                    ? (c.peerGone
-                          ? l10n.roomDeleteThisDevice
-                          : l10n.roomDeleteForEveryone)
-                    : null,
-              ),
+              if (m.kind == 'photo')
+                PhotoBubble(
+                  key: ValueKey('room.msg.${m.id}'),
+                  messageId: m.id,
+                  photo: m.photo,
+                  service: PairingScope.of(context).photos,
+                  label: l10n.previewPhoto,
+                  opacity: c.opacityOf(m),
+                  onTap: () => _openPhoto(m),
+                  onLongPress: m.fromMe ? (r) => _openMenu(m, r) : null,
+                  longPressHint: m.fromMe
+                      ? (c.peerGone
+                            ? l10n.roomDeleteThisDevice
+                            : l10n.roomDeleteForEveryone)
+                      : null,
+                )
+              else
+                MessageBubble(
+                  key: ValueKey('room.msg.${m.id}'),
+                  text: m.body ?? '',
+                  fromMe: m.fromMe,
+                  opacity: c.opacityOf(m),
+                  onLongPress: m.fromMe ? (r) => _openMenu(m, r) : null,
+                  longPressHint: m.fromMe
+                      ? (c.peerGone
+                            ? l10n.roomDeleteThisDevice
+                            : l10n.roomDeleteForEveryone)
+                      : null,
+                ),
               if (c.failLineFor(m))
                 Semantics(
                   button: true,
@@ -582,6 +672,12 @@ class _RoomScreenState extends State<RoomScreen> with WidgetsBindingObserver {
     );
   }
 
+  // + 버튼을 보일지(S7): 사진 플러그인과 사진 기능이 다 있을 때.
+  bool get _canPhoto {
+    final scope = PairingScope.of(context);
+    return scope.plugins.photos != null && scope.photos != null;
+  }
+
   List<Widget> _bottom(AppLocalizations l10n) {
     final c = _c;
     if (c == null || !c.loaded || c.room == null) return const [];
@@ -600,9 +696,11 @@ class _RoomScreenState extends State<RoomScreen> with WidgetsBindingObserver {
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: AppSpace.screenH),
           child: SystemLine(
-            notice == _Notice.tooLong
-                ? l10n.roomTooLong
-                : l10n.roomSendUnavailable,
+            switch (notice) {
+              _Notice.tooLong => l10n.roomTooLong,
+              _Notice.unavailable => l10n.roomSendUnavailable,
+              _Notice.photoUnsupported => l10n.photoUnsupported,
+            },
             key: const Key('room.notice'),
             style: AppText.error,
             vertical: AppSpace.s4,
@@ -614,6 +712,8 @@ class _RoomScreenState extends State<RoomScreen> with WidgetsBindingObserver {
         hint: l10n.roomInputHint,
         sendLabel: l10n.roomSend,
         onSend: () => unawaited(_send()),
+        onPhoto: _canPhoto ? () => unawaited(_pickPhoto()) : null,
+        photoLabel: l10n.previewPhoto,
       ),
     ];
   }

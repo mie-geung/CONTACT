@@ -67,5 +67,10 @@
   "ringLessThanMinute": "1분 미만",
   "ringMinutes": "{n, plural, =1{1분} other{{n}분}}",
   "ringHours": "{n, plural, =1{1시간} other{{n}시간}}",
-  "ringDays": "{n, plural, =1{1일} other{{n}일}}"
+  "ringDays": "{n, plural, =1{1일} other{{n}일}}",
+  "photoSendNotice": "{ttl, select, hour{1시간} week{7일} other{24시간}} 뒤 사라지고, 받은 사람은 저장할 수 없어요.",
+  "photoSend": "보내기",
+  "photoClose": "닫기",
+  "photoViewNotice": "저장하거나 공유할 수 없어요",
+  "photoUnsupported": "이 사진은 보낼 수 없어요"
 }

@@ -1,6 +1,7 @@
 // 대화 엔진(S6a) 시험 도우미: 두 기기를 연결해 두고(S5 흐름), 서버 요청을 엿보거나 바꾸는 클라이언트.
 
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:contact/src/crypto/bytes.dart';
 import 'package:contact/src/features/pairing/pairing_service.dart';
@@ -131,6 +132,25 @@ class ProbeApi implements ApiClient {
       expiresAt: r.expiresAt,
     );
   }
+
+  @override
+  Future<UploadedBlob> uploadBlob({
+    required List<int> token,
+    required String to,
+    required int ttl,
+    required List<int> blob,
+  }) => inner.uploadBlob(token: token, to: to, ttl: ttl, blob: blob);
+
+  @override
+  Future<Uint8List> getBlob(
+    DeviceAuth auth,
+    String id, {
+    required int maxBytes,
+  }) => inner.getBlob(auth, id, maxBytes: maxBytes);
+
+  @override
+  Future<void> deleteBlob(DeviceAuth auth, String id) =>
+      inner.deleteBlob(auth, id);
 
   @override
   void close() {}

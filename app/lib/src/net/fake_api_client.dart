@@ -5,7 +5,8 @@
 //   서명 확인(4.2, 등록은 4.3), 시각 차이 5분(`clock_skew` + `now`), nonce 다시 쓰기(`replay`),
 //   등록 201/200, 없는 기기 `unknown_device`, 가져오기의 1MiB 상한과 `more`, ack, 기기 지우기.
 //   모든 응답에 `X-Contact-Now`. S5: 초대 만들기(201/200 멱등·409·20개 한도)·claim(한 번만, 인증 없음)·
-//   봉투 보내기(배달 토큰 해시 비교, `unknown_recipient`).
+//   봉투 보내기(배달 토큰 해시 비교, `unknown_recipient`). S7: 사진 blob 올리기(배달 토큰·octet-stream·10MiB)·
+//   받기(받는 사람만, 바이트 그대로)·지우기(없어도 204).
 // - [FakeApiClient]: [ApiClient] 를 바로 흉내 내는 아주 작은 가짜(화면 테스트용). 실패를 차례로
 //   넣어 둘 수 있고, 등록 요청을 기록한다.
 
@@ -85,6 +86,18 @@ class FakeContactServer extends http.BaseClient {
   /// [deviceId] 에 들어 있는 알림 (kind, token)(S10b). 없으면 null.
   (String, String)? pushOf(String deviceId) => _devices[deviceId]?.push;
 
+  /// 사진 blob: id → (받는 기기, 바이트, 만료 ms)(S7).
+  final Map<String, (String, Uint8List, int)> blobs = {};
+
+  /// 다음 blob 올리기 요청들이 차례로 받을 (상태, 오류 코드).
+  final List<(int, String)> blobUploadFailures = [];
+
+  /// 다음 blob 받기 요청들이 차례로 받을 (상태, 오류 코드).
+  final List<(int, String)> blobGetFailures = [];
+
+  /// blob 받기 응답 바이트를 바꾼다(변조 시험).
+  Uint8List Function(Uint8List bytes)? mapBlobDownload;
+
   /// 받은 봉투 보내기 요청의 body(b64u 를 푼 것) — 같은 바이트로 다시 보냈는지 확인용.
   final List<Uint8List> sentBodies = [];
 
@@ -145,7 +158,12 @@ class FakeContactServer extends http.BaseClient {
       request.headers,
       body,
     );
-    final bytes = json == null ? <int>[] : utf8.encode(jsonEncode(json));
+    final raw = json is Uint8List;
+    final bytes = json == null
+        ? <int>[]
+        : raw
+        ? json
+        : utf8.encode(jsonEncode(json));
     return http.StreamedResponse(
       Stream.value(bytes),
       status,
@@ -153,7 +171,8 @@ class FakeContactServer extends http.BaseClient {
       request: request,
       headers: {
         'x-contact-now': _nowMs().toString(),
-        if (json != null) 'content-type': 'application/json',
+        if (json != null)
+          'content-type': raw ? 'application/octet-stream' : 'application/json',
       },
     );
   }
@@ -209,6 +228,41 @@ class FakeContactServer extends http.BaseClient {
         201,
         {'id': e.id, 'server_ts': e.serverTs, 'expires_at': e.expiresAt},
       );
+    }
+    if (method == 'POST' && requestUri.startsWith('/v1/blobs?')) {
+      if (blobUploadFailures.isNotEmpty) {
+        final f = blobUploadFailures.removeAt(0);
+        return _err(f.$1, f.$2);
+      }
+      if ((h('Content-Type') ?? '').toLowerCase() !=
+          'application/octet-stream') {
+        return _err(415, 'unsupported_media_type');
+      }
+      if (body.isEmpty) return _err(400, 'bad_request');
+      if (body.length > 10 * 1024 * 1024) return _err(413, 'too_large');
+      final q = Uri.splitQueryString(requestUri.substring(10));
+      final to = q['to'];
+      final ttl = int.tryParse(q['ttl'] ?? '');
+      final token = h('X-Contact-Delivery');
+      if (to == null ||
+          !isB64u(to, 16) ||
+          ttl == null ||
+          ![3600, 86400, 604800].contains(ttl) ||
+          q.length != 2 ||
+          token == null ||
+          !isB64u(token, 32)) {
+        return _err(400, 'bad_request');
+      }
+      final d = _devices[to];
+      if (d == null ||
+          b64uEncode(await sha256(b64uDecode(token))) !=
+              b64uEncode(d.deliveryHash)) {
+        return _err(404, 'unknown_recipient');
+      }
+      final id = b64uEncode(randomBytes(16));
+      final exp = _nowMs() + ttl * 1000;
+      blobs[id] = (to, Uint8List.fromList(body), exp);
+      return (201, {'id': id, 'expires_at': exp});
     }
     final dev = h(SigHeaders.device);
     final ts = h(SigHeaders.ts);
@@ -354,6 +408,23 @@ class FakeContactServer extends http.BaseClient {
       _invites[id] = (dev, exp);
       return (201, {'expires_at': exp});
     }
+    if (requestUri.startsWith('/v1/blobs/') &&
+        (method == 'GET' || method == 'DELETE')) {
+      final id = requestUri.substring(10);
+      final b = blobs[id];
+      final mine = b != null && b.$1 == dev && b.$3 > now;
+      if (method == 'DELETE') {
+        if (mine) blobs.remove(id);
+        return (204, null);
+      }
+      if (blobGetFailures.isNotEmpty) {
+        final f = blobGetFailures.removeAt(0);
+        return _err(f.$1, f.$2);
+      }
+      if (!mine) return _err(404, 'not_found');
+      final m = mapBlobDownload;
+      return (200, m == null ? Uint8List.fromList(b.$2) : m(b.$2));
+    }
     if (method == 'POST' && requestUri == '/v1/envelopes/ack') {
       final ids = (jsonDecode(utf8.decode(body))['ids'] as List).toSet();
       final before = d.inbox.length;
@@ -465,6 +536,49 @@ class FakeApiClient implements ApiClient {
     serverTs: DateTime.utc(2026, 12, 21).millisecondsSinceEpoch,
     expiresAt: DateTime.utc(2026, 12, 22).millisecondsSinceEpoch,
   );
+
+  /// 올린 blob(S7, 화면 시험용): id → 바이트.
+  final Map<String, Uint8List> blobs = {};
+
+  /// 다음 blob 올리기들이 차례로 던질 오류(비면 성공).
+  final List<Object> uploadFailures = [];
+
+  /// blob 올리기가 끝나기 전에 기다릴 것(보내는 중 화면 시험).
+  Completer<void>? uploadGate;
+
+  @override
+  Future<UploadedBlob> uploadBlob({
+    required List<int> token,
+    required String to,
+    required int ttl,
+    required List<int> blob,
+  }) async {
+    final gate = uploadGate;
+    if (gate != null) await gate.future;
+    if (uploadFailures.isNotEmpty) throw uploadFailures.removeAt(0);
+    final id = b64uEncode(randomBytes(16));
+    blobs[id] = Uint8List.fromList(blob);
+    return UploadedBlob(
+      id: id,
+      expiresAt: DateTime.utc(2026, 12, 22).millisecondsSinceEpoch,
+    );
+  }
+
+  @override
+  Future<Uint8List> getBlob(
+    DeviceAuth auth,
+    String id, {
+    required int maxBytes,
+  }) async {
+    final b = blobs[id];
+    if (b == null) throw const ApiException(ApiErrorKind.notFound);
+    return Uint8List.fromList(b);
+  }
+
+  @override
+  Future<void> deleteBlob(DeviceAuth auth, String id) async {
+    blobs.remove(id);
+  }
 
   /// close() 를 부른 횟수.
   int closes = 0;

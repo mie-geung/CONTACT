@@ -16,7 +16,8 @@
 //      ack 한다 — 단 그 가져오기에 일시 실패(DB 오류 등)가 하나라도 있었으면 버리지 않는다. 일시 실패가 바로
 //      그 hello 였을 수 있기 때문이다(S5 최종 검정 F2).
 //   6. 그 밖의 실패는 버리고 ack. 저장 실패(DB 오류)는 ack 하지 않는다(다음에 다시).
-// 종류별 저장(S6a): `text` 는 메시지 행(ttl·sort_at 포함), `delete` 는 보낸 사람 자신의 메시지만 같은 트랜잭션에서
+// 종류별 저장(S6a): `text` 는 메시지 행(ttl·sort_at 포함), `photo`(S7)는 메타·열쇠·파일 이름을 가진 메시지 행(blob 은
+// 가져오기가 끝난 뒤 PhotoService 가 내려받음), `delete` 는 보낸 사람 자신의 메시지만 같은 트랜잭션에서
 // 지움(남의 것·없는 ID 는 무시, 흔적 없음). 차단한 상대는 세션 상태·처리한 ID 만. 그 밖 종류는 상태·처리한 ID 만.
 // 저장은 상대 잠금 안에서 한 트랜잭션(EnvelopeStore.saveReceivedEnvelope). 오류 내용·봉투는 로그에 남기지 않는다.
 
@@ -38,6 +39,7 @@ import '../data/repos/contact_repo.dart';
 import '../data/repos/message_repo.dart';
 import '../data/repos/session_repo.dart';
 import '../data/storage.dart';
+import '../features/photo/photo_meta.dart';
 import 'api_client.dart';
 
 /// 방이 바뀌었다는 알림(대화 목록 다시 그리기, 화면 4 의 QR 이 쓰였을 때 그 방으로 가기).
@@ -486,7 +488,7 @@ class EnvelopeReceiver {
       var deleted = false;
       var revived = false;
       final now = _s.nowMs();
-      if (payload is TextPayload) {
+      if (payload is TextPayload || payload is PhotoPayload) {
         final ttlMs = payload.ttl * 1000;
         // 만료 = min(server_ts − offset + ttl, 처리한 때 + ttl). 보낸 쪽 시계(`at`)는 쓰지 않는다.
         final local = _localMs(e);
@@ -500,18 +502,34 @@ class EnvelopeReceiver {
             await _s.messages.idByMsgId(room.id, payload.id, fromMe: false) !=
                 null;
         if (exp > now && !dup) {
-          message = (roomId) => MessageDraft(
-            roomId: roomId,
-            msgId: payload.id,
-            fromMe: false,
-            kind: 'text',
-            expiresAt: exp,
-            status: 'received',
-            body: utf8.encode(payload.body),
-            serverTs: e.serverTs,
-            ttl: payload.ttl,
-            sortAt: sortAt,
-          );
+          message = payload is PhotoPayload
+              // 사진(S7): 메타는 body, 열쇠는 photo_key, 파일 이름만 정해 둔다(파일은 내려받은 뒤 생김).
+              ? (roomId) => MessageDraft(
+                  roomId: roomId,
+                  msgId: payload.id,
+                  fromMe: false,
+                  kind: 'photo',
+                  expiresAt: exp,
+                  status: 'received',
+                  body: PhotoMeta.of(payload).encode(),
+                  photoKey: b64uDecode(payload.key, length: 32),
+                  photoName: _s.newMediaName(),
+                  serverTs: e.serverTs,
+                  ttl: payload.ttl,
+                  sortAt: sortAt,
+                )
+              : (roomId) => MessageDraft(
+                  roomId: roomId,
+                  msgId: payload.id,
+                  fromMe: false,
+                  kind: 'text',
+                  expiresAt: exp,
+                  status: 'received',
+                  body: utf8.encode((payload as TextPayload).body),
+                  serverTs: e.serverTs,
+                  ttl: payload.ttl,
+                  sortAt: sortAt,
+                );
         }
       } else if (payload is DeletePayload) {
         // 보낸 사람 자신의 메시지(그 방에서 from_me = 0)만. 남의 메시지·없는 ID 는 무시(묘비 없음).

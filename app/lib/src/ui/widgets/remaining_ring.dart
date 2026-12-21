@@ -16,6 +16,7 @@ class RemainingRing extends StatelessWidget {
     this.size = AppShape.ringSize,
     this.semanticsLabel,
     this.semanticsValue,
+    this.onDark = false,
   });
 
   /// 남은 비율. 0(다 지남) ~ 1(가득). 범위 밖·숫자 아님은 잘라서 쓴다.
@@ -30,11 +31,16 @@ class RemainingRing extends StatelessWidget {
   /// 화면 읽기 값(남은 시간 글자, 예: "3시간"). null 이면 링을 읽지 않는다.
   final String? semanticsValue;
 
+  /// 검정 바탕(사진 보기, S7) 위: 흰 선과 어두운 회색 바탕 원.
+  final bool onDark;
+
   @override
   Widget build(BuildContext context) {
     final ring = SizedBox.square(
       dimension: size,
-      child: CustomPaint(painter: RemainingRingPainter(fraction: fraction)),
+      child: CustomPaint(
+        painter: RemainingRingPainter(fraction: fraction, onDark: onDark),
+      ),
     );
     final value = semanticsValue;
     if (value == null) return ExcludeSemantics(child: ring);
@@ -50,8 +56,15 @@ class RemainingRing extends StatelessWidget {
 
 /// 링을 그리는 화가. 테스트에서 값을 확인할 수 있게 공개한다.
 class RemainingRingPainter extends CustomPainter {
-  RemainingRingPainter({required double fraction})
+  RemainingRingPainter({required double fraction, this.onDark = false})
     : fraction = _clamp(fraction);
+
+  /// 검정 바탕 위 색(S7 사진 보기).
+  final bool onDark;
+
+  /// 검정 바탕일 때 바탕 원 색(진한 회색)·선 색(흰색).
+  static const Color trackColorOnDark = AppColors.gray1;
+  static const Color valueColorOnDark = AppColors.onInk;
 
   /// 0~1 로 잘린 남은 비율.
   final double fraction;
@@ -84,7 +97,7 @@ class RemainingRingPainter extends CustomPainter {
     final track = Paint()
       ..style = PaintingStyle.stroke
       ..strokeWidth = strokeWidth
-      ..color = trackColor
+      ..color = onDark ? trackColorOnDark : trackColor
       ..isAntiAlias = true;
     canvas.drawCircle(center, radius, track);
 
@@ -93,7 +106,7 @@ class RemainingRingPainter extends CustomPainter {
       ..style = PaintingStyle.stroke
       ..strokeWidth = strokeWidth
       ..strokeCap = StrokeCap.butt
-      ..color = valueColor
+      ..color = onDark ? valueColorOnDark : valueColor
       ..isAntiAlias = true;
     final rect = Rect.fromCircle(center: center, radius: radius);
     canvas.drawArc(rect, startAngle, sweepAngle, false, value);
@@ -101,5 +114,5 @@ class RemainingRingPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(RemainingRingPainter oldDelegate) =>
-      oldDelegate.fraction != fraction;
+      oldDelegate.fraction != fraction || oldDelegate.onDark != onDark;
 }

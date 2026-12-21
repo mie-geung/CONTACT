@@ -17,6 +17,9 @@ import '../../core/clock.dart';
 import '../../expiry/expiry_engine.dart' show DeadlineTimer;
 import 'chat_service.dart';
 
+/// 방에 말풍선으로 보이는 종류(글, S7 사진).
+const Set<String> _shown = {'text', 'photo'};
+
 /// 1분마다 링·흐림을 다시 그린다.
 const int redrawEveryMs = 60 * 1000;
 
@@ -130,7 +133,7 @@ class RoomController extends ChangeNotifier {
     final now = clock.now().millisecondsSinceEpoch;
     return [
       for (final m in _alive)
-        if (m.kind == 'text' && m.expiresAt > now) m,
+        if (_shown.contains(m.kind) && m.expiresAt > now) m,
     ];
   }
 

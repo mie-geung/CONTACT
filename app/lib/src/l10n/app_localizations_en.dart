@@ -268,4 +268,26 @@ class AppLocalizationsEn extends AppLocalizations {
     );
     return '$_temp0';
   }
+
+  @override
+  String photoSendNotice(String ttl) {
+    String _temp0 = intl.Intl.selectLogic(ttl, {
+      'hour': '1 hour',
+      'week': '7 days',
+      'other': '24 hours',
+    });
+    return 'Disappears after $_temp0. It can\'t be saved.';
+  }
+
+  @override
+  String get photoSend => 'Send';
+
+  @override
+  String get photoClose => 'Close';
+
+  @override
+  String get photoViewNotice => 'Can\'t be saved or shared';
+
+  @override
+  String get photoUnsupported => 'This photo can\'t be sent.';
 }
