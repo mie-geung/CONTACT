@@ -12,6 +12,8 @@
 //   글로 **새로 암호화**(받는 쪽은 같은 ID 를 무시하므로 두 번 보이지 않음). 내 쪽 만료는 늘리지 않는다.
 // - 모두에게서 지우기(제안): 내가 보낸 메시지만. 로컬 행 삭제 + 아직 안 나간 outbox 삭제 + `delete` 를 outbox 에
 //   (한 트랜잭션). 대상이 이미 날아가는 중일 수 있으므로 `delete` 는 늘 보낸다(같은 방 순서상 대상 뒤에 도착).
+//   `delete` 를 저장하지 못하면 내 기기에서도 지우지 않는다([DeleteResult.failed]). 더 보낼 수 없는 방은
+//   내 기기에서만([DeleteResult.thisDeviceOnly]).
 // - 목록·메시지는 살아 있는 것만(`expires_at > now`, SQL·Dart 양쪽). 모든 시각은 저장소의 Clock(되감기 막기).
 // - 글·열쇠·토큰은 로그에 찍지 않는다. 쓰고 난 비밀 바이트는 0으로 덮는다(최선 노력).
 
@@ -48,6 +50,19 @@ enum SendResult {
 
   /// 방·세션이 없거나 기기 안 저장이 실패함.
   unavailable,
+}
+
+/// 모두에게서 지우기 결과.
+enum DeleteResult {
+  /// 내 기기에서 지웠고 상대에게 지우기 신호를 보내는 중.
+  everyone,
+
+  /// 상대가 서버에서 사라진 방이라 내 기기에서만 지웠음.
+  thisDeviceOnly,
+
+  /// 아무것도 지우지 않음(내 메시지가 아님·없음, 또는 지우기 신호를 저장하지 못함 — 상대에게 남는데 지운 줄
+  /// 알게 하지 않으려고 내 기기에서도 지우지 않는다, S6a 넓은 검정 11번).
+  failed,
 }
 
 /// 메시지 상태(`messages.status`).
@@ -136,6 +151,7 @@ class ChatMessage {
     required this.ttl,
     required this.status,
     this.body,
+    this.sendingSince,
   });
 
   /// 행 ID(다시 보내기·지우기에 씀).
@@ -149,8 +165,12 @@ class ChatMessage {
   /// 화면 순서·시각(내 시계 ms).
   final int sortAt;
 
-  /// 이 기기에 저장한 때(보낸 것의 "30초 넘게 sending" 판단).
+  /// 이 기기에 저장한 때.
   final int createdAt;
+
+  /// 내가 보낸 것을 마지막으로 보내기 시작한 때(처음 보낼 때·다시 보내기를 누를 때마다 새로). "30초 넘게
+  /// sending 이면 실패 한 줄"은 이것으로 잰다. 받은 것은 null.
+  final int? sendingSince;
   final int expiresAt;
 
   /// 사라지는 시간(초). 모르면 null.
@@ -178,8 +198,8 @@ abstract interface class ChatService {
   /// 다시 보내기.
   Future<SendResult> retry(String messageId);
 
-  /// 모두에게서 지우기(내 메시지만). 지웠으면 true.
-  Future<bool> deleteForEveryone(String messageId);
+  /// 모두에게서 지우기(내 메시지만).
+  Future<DeleteResult> deleteForEveryone(String messageId);
 }
 
 /// 실제 구현.
@@ -314,6 +334,7 @@ class StorageChatService implements ChatService {
           expiresAt: m.expiresAt,
           ttl: m.ttl,
           status: m.status,
+          sendingSince: m.fromMe ? (m.sendStarted ?? m.created) : null,
         ),
       );
     }
@@ -387,6 +408,8 @@ class StorageChatService implements ChatService {
           if (await _s.outbox.hasMsgId(m.roomId, m.msgId)) {
             // 아직 outbox 에 있다: 기다림 없이 같은 바이트로 다시.
             await _s.outbox.resetRoom(m.roomId);
+            await _s.messages.touchSendStarted(m.id);
+            _emit(ChatChange(roomId: m.roomId));
             _send();
             return SendResult.queued;
           }
@@ -404,6 +427,9 @@ class StorageChatService implements ChatService {
   }
 
   // 실패한 글을 같은 ID·같은 글로 새로 암호화해 outbox 에(지금 방 ttl·ep, 새 ratchet 열쇠).
+  // 읽은 뒤 그사이 보내기가 끝나 `sent` 가 됐거나 같은 글이 이미 outbox 에 다시 들어갔으면(다른 다시 보내기),
+  // 저장 트랜잭션 안에서 알아채 모두 되돌리고 새로 보내지 않는다(S6a 넓은 검정 3번) — 이때는 이미 보냈거나
+  // 보내는 중이므로 [SendResult.queued].
   Future<SendResult> _reencrypt(Message m) async {
     if (m.kind != 'text' || m.body == null) return SendResult.unavailable;
     final room = await _s.rooms.get(m.roomId);
@@ -429,6 +455,7 @@ class StorageChatService implements ChatService {
       return SendResult.tooLong;
     }
     final resendExpires = now + room.ttl * 1000;
+    var raced = false;
     // 내 쪽 만료는 늘리지 않는다: outbox 도 원래 만료를 넘지 않게.
     final outboxExpires = resendExpires < m.expiresAt
         ? resendExpires
@@ -441,14 +468,30 @@ class StorageChatService implements ChatService {
         msgId: m.msgId,
         ttl: room.ttl,
         expiresAt: outboxExpires,
-        extra: (txn) => _s.messages.markResending(
-          m.id,
-          resendExpiresAt: resendExpires,
-          ttl: room.ttl,
-          ex: txn,
-        ),
+        extra: (txn) async {
+          final cur = await _s.messages.sentByMsgId(m.roomId, m.msgId, ex: txn);
+          final queuedAgain =
+              cur != null &&
+              cur.status == MessageStatus.sending &&
+              await _s.outbox.hasMsgId(m.roomId, m.msgId, ex: txn);
+          if (cur == null ||
+              queuedAgain ||
+              !await _s.messages.markResending(
+                m.id,
+                resendExpiresAt: resendExpires,
+                ttl: room.ttl,
+                ex: txn,
+              )) {
+            // 이미 나갔거나(sent) 다시 줄에 섰으면 할 일이 없다. 사라짐(gone) 등은 아래에서 그대로 실패.
+            raced =
+                cur != null &&
+                (cur.status == MessageStatus.sent || queuedAgain);
+            throw const StorageException('not_resendable');
+          }
+        },
       ),
     );
+    if (raced) return SendResult.queued;
     if (!ok) return SendResult.unavailable;
     _emit(ChatChange(roomId: m.roomId));
     _send();
@@ -458,19 +501,19 @@ class StorageChatService implements ChatService {
   // ------------------------------------------------------------ 지우기
 
   @override
-  Future<bool> deleteForEveryone(String messageId) async {
+  Future<DeleteResult> deleteForEveryone(String messageId) async {
     final m = await _s.messages.get(messageId);
     _wipeMessage(m);
-    if (m == null || !m.fromMe) return false;
+    if (m == null || !m.fromMe) return DeleteResult.failed;
     final room = await _s.rooms.get(m.roomId);
-    if (room == null) return false;
+    if (room == null) return DeleteResult.failed;
     Future<void> localDelete(DatabaseExecutor txn) async {
       await _s.messages.deleteByIds([m.id], ex: txn);
       await _s.outbox.deleteByMsgId(m.roomId, m.msgId, ex: txn);
     }
 
-    var sent = false;
-    if (!room.peerGone) {
+    final sent = !room.peerGone;
+    if (sent) {
       final now = _s.nowMs();
       final payload = DeletePayload(
         id: _newId(),
@@ -479,7 +522,7 @@ class StorageChatService implements ChatService {
         ep: room.ep,
         targets: [m.msgId],
       );
-      sent = await _encryptAndSave(
+      final ok = await _encryptAndSave(
         room.contactId,
         payload,
         SendRequest(
@@ -490,13 +533,14 @@ class StorageChatService implements ChatService {
           extra: localDelete,
         ),
       );
-    }
-    if (!sent) {
-      // 더 보낼 수 없는 방이거나 보내기 저장이 실패: 내 기기에서만 지운다.
+      // 지우기 신호를 저장하지 못함(세션 없음·저장 오류): 로컬도 지우지 않는다(지운 줄 알지만 상대에게 남는 일 막기).
+      if (!ok) return DeleteResult.failed;
+    } else {
+      // 더 보낼 수 없는 방: 내 기기에서만 지운다.
       try {
         await _s.db.transaction(localDelete);
       } catch (_) {
-        return false;
+        return DeleteResult.failed;
       }
     }
     try {
@@ -504,7 +548,7 @@ class StorageChatService implements ChatService {
     } catch (_) {}
     _emit(ChatChange(roomId: m.roomId));
     if (sent) _send();
-    return true;
+    return sent ? DeleteResult.everyone : DeleteResult.thisDeviceOnly;
   }
 
   // ------------------------------------------------------------ 도우미

@@ -1,6 +1,7 @@
 // 대화 주고받기 엔진(S6a) 단위 시험: 실제 저장소 두 벌 + 메모리 가짜 서버.
 // 보내기 상태(sending·sent·failed·gone)·다시 보내기·모두에게서 지우기·받기 규칙(만료·순서·차단·중복)·F1·F2.
 
+import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:contact/src/crypto/b64u.dart';
@@ -8,6 +9,7 @@ import 'package:contact/src/crypto/payload.dart';
 import 'package:contact/src/crypto/primitives.dart';
 import 'package:contact/src/data/envelope_store.dart';
 import 'package:contact/src/data/repos/outbox_repo.dart';
+import 'package:contact/src/features/pairing/pairing_service.dart';
 import 'package:contact/src/features/room/chat_service.dart';
 import 'package:contact/src/net/api_client.dart';
 import 'package:contact/src/net/envelope_receiver.dart';
@@ -411,7 +413,7 @@ void main() {
       await settle(p.b);
       // 지우기: 적용하지 않고 ack.
       final mine = (await p.chatB.messages(p.roomB)).first;
-      expect(await p.chatB.deleteForEveryone(mine.id), isTrue);
+      expect(await p.chatB.deleteForEveryone(mine.id), DeleteResult.everyone);
       await settle(p.b);
       await p.a.fetch();
       expect(await bodies(p.a, p.roomA), ['보임']);
@@ -434,14 +436,14 @@ void main() {
       await p.a.fetch();
       expect(await bodies(p.a, p.roomA), ['지울 것', '남길 것']);
       final target = (await p.chatB.messages(p.roomB)).first;
-      expect(await p.chatB.deleteForEveryone(target.id), isTrue);
+      expect(await p.chatB.deleteForEveryone(target.id), DeleteResult.everyone);
       expect(await bodies(p.b, p.roomB), ['남길 것']);
       await settle(p.b);
       await p.a.fetch();
       expect(await bodies(p.a, p.roomA), ['남길 것']);
       // 받은 메시지는 지울 수 없다.
       final received = (await p.chatA.messages(p.roomA)).single;
-      expect(await p.chatA.deleteForEveryone(received.id), isFalse);
+      expect(await p.chatA.deleteForEveryone(received.id), DeleteResult.failed);
       expect(await bodies(p.a, p.roomA), ['남길 것']);
     });
 
@@ -453,7 +455,7 @@ void main() {
         await p.chatB.sendText(p.roomB, '아직 안 나감');
         await settle(p.b);
         final m = await onlyMessage(p.b, p.roomB);
-        expect(await p.chatB.deleteForEveryone(m.id), isTrue);
+        expect(await p.chatB.deleteForEveryone(m.id), DeleteResult.everyone);
         final items = await p.b.boot.storage.outbox.all();
         expect(items, hasLength(1), reason: '글은 빠지고 delete 만 남음');
         expect(items.single.msgId, isNot(m.id));
@@ -582,6 +584,263 @@ void main() {
       await Future<void>.delayed(Duration.zero);
       expect(seen, contains(null), reason: '만료 sweep 은 모든 방');
       await sub.cancel();
+    });
+  });
+
+  group('S6a 넓은 검정 고침', () {
+    // 1번: 오프라인에서 한 방에 두 통이 쌓여 앞 통이 다시 보내기를 기다리는 동안, 실제 시간이 흘러도 보내기 예약이
+    // 0ms 로 헛돌지 않는다(시계는 멈춰 있으니 고치기 전에는 0.7초에 수천 번 돌았다).
+    test('sender_no_busy_loop_when_room_head_backing_off', () async {
+      final p = await pair(net);
+      final sender = p.b.backend.sender;
+      net.server.sendFailures.add((503, 'internal'));
+      await p.chatB.sendText(p.roomB, '하나');
+      await settle(p.b);
+      await p.chatB.sendText(p.roomB, '둘');
+      await settle(p.b);
+      final items = await p.b.boot.storage.outbox.all();
+      expect(items, hasLength(2));
+      expect(items.first.nextTry, greaterThan(p.b.boot.storage.nowMs()));
+      expect(items.last.nextTry, lessThanOrEqualTo(p.b.boot.storage.nowMs()));
+      final sentBefore = net.server.sentBodies.length;
+      final rounds = sender.flushRounds;
+      sender.start();
+      await Future<void>.delayed(const Duration(milliseconds: 700));
+      expect(
+        sender.flushRounds - rounds,
+        lessThanOrEqualTo(2),
+        reason: '앞 통의 차례(1초 뒤) 전에는 다시 훑지 않음',
+      );
+      expect(sender.retryScheduled, isTrue);
+      expect(net.server.sentBodies.length, sentBefore);
+      // 앞 통의 차례가 오면(실제 시간 약 1초 뒤 예약이 깸) 둘 다 차례대로 나간다.
+      net.advance(const Duration(seconds: 1));
+      for (var i = 0; i < 60; i++) {
+        if ((await p.b.boot.storage.outbox.all()).isEmpty) break;
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+      }
+      sender.stop();
+      expect(await outboxRows(p.b), 0);
+      expect(sender.flushRounds - rounds, lessThanOrEqualTo(4));
+      await p.a.fetch();
+      expect(await bodies(p.a, p.roomA), ['하나', '둘']);
+    });
+
+    // 2번: 404 로 "더 보낼 수 없음"이 된 방도 상대가 보낸 글을 받으면 풀린다.
+    test('peer_gone_cleared_when_peer_writes_again', () async {
+      final p = await pair(net);
+      net.server.sendFailures.add((404, 'unknown_recipient'));
+      await p.chatB.sendText(p.roomB, '닿지 않음');
+      await settle(p.b);
+      expect((await p.b.boot.storage.rooms.get(p.roomB))!.peerGone, isTrue);
+      final seen = <String?>[];
+      final sub = p.chatB.changes.listen((c) => seen.add(c.roomId));
+      await p.chatA.sendText(p.roomA, '돌아왔어');
+      await settle(p.a);
+      await p.b.fetch();
+      await Future<void>.delayed(Duration.zero);
+      expect(seen, contains(p.roomB));
+      await sub.cancel();
+      expect((await p.b.boot.storage.rooms.get(p.roomB))!.peerGone, isFalse);
+      expect((await p.chatB.chats()).single.peerGone, isFalse);
+      expect(await p.chatB.sendText(p.roomB, '다시'), SendResult.queued);
+      await settle(p.b);
+      await p.a.fetch();
+      expect(await bodies(p.a, p.roomA), contains('다시'));
+      // 차단한 상대의 글로는 풀지 않는다.
+      net.server.sendFailures.add((404, 'unknown_recipient'));
+      await p.chatB.sendText(p.roomB, '또 닿지 않음');
+      await settle(p.b);
+      final room = (await p.b.boot.storage.rooms.get(p.roomB))!;
+      expect(room.peerGone, isTrue);
+      await p.b.boot.storage.contacts.setBlocked(room.contactId, true);
+      await p.chatA.sendText(p.roomA, '차단 중');
+      await settle(p.a);
+      await p.b.fetch();
+      expect((await p.b.boot.storage.rooms.get(p.roomB))!.peerGone, isTrue);
+    });
+
+    // 3번: 다시 보내기가 상태를 읽은 뒤 그사이 보내기가 끝나 sent 가 되면, 새로 암호화해 또 보내지 않는다.
+    test('retry_race_with_send_success_does_not_reencrypt', () async {
+      final p = await pair(net);
+      net.server.sendFailures.add((507, 'mailbox_full'));
+      await p.chatB.sendText(p.roomB, '경쟁');
+      await settle(p.b);
+      final m = await onlyMessage(p.b, p.roomB);
+      expect(m.status, MessageStatus.failed);
+      final s = p.b.boot.storage;
+      final room = (await s.rooms.get(p.roomB))!;
+      final contact = (await s.contacts.get(room.contactId))!;
+      final ver = await s.db.query('sessions', columns: ['id', 'ver']);
+      final gate = Completer<void>();
+      final holding = Completer<void>();
+      // 상대 잠금을 잡아 다시 보내기를 "읽은 뒤·저장 전"에 세운다.
+      final held = p.b.boot.envelopes.withPeerLock(contact.lockKey, () async {
+        holding.complete();
+        await gate.future;
+      });
+      await holding.future;
+      final retrying = p.chatB.retry(m.id);
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      await s.messages.setStatus(m.id, MessageStatus.sent);
+      gate.complete();
+      await held;
+      expect(await retrying, SendResult.queued);
+      expect(await outboxRows(p.b), 0, reason: '새 봉투를 넣지 않음');
+      expect(
+        await s.db.query('sessions', columns: ['id', 'ver']),
+        ver,
+        reason: '세션 상태도 그대로',
+      );
+      expect((await onlyMessage(p.b, p.roomB)).status, MessageStatus.sent);
+      // markResending 은 sent 를 sending 으로 되돌리지 않는다.
+      expect(
+        await s.messages.markResending(
+          m.id,
+          resendExpiresAt: s.nowMs() + 3600000,
+          ttl: 3600,
+        ),
+        isFalse,
+      );
+      expect((await onlyMessage(p.b, p.roomB)).status, MessageStatus.sent);
+    });
+
+    // 4번: "30초 넘게 보내는 중" 판단용 시각은 다시 보내기를 누를 때마다 새로.
+    test('sending_since_resets_on_retry', () async {
+      final p = await pair(net);
+      final s = p.b.boot.storage;
+      net.server.sendFailures.add((503, 'internal'));
+      await p.chatB.sendText(p.roomB, '기다림');
+      await settle(p.b);
+      var m = await onlyMessage(p.b, p.roomB);
+      expect(m.status, MessageStatus.sending);
+      expect(m.sendingSince, m.createdAt);
+      net.advance(const Duration(minutes: 2));
+      net.server.sendFailures.add((503, 'internal'));
+      expect(await p.chatB.retry(m.id), SendResult.queued);
+      await settle(p.b);
+      m = await onlyMessage(p.b, p.roomB);
+      expect(m.status, MessageStatus.sending);
+      expect(m.sendingSince, s.nowMs());
+      expect(m.createdAt, lessThan(m.sendingSince!));
+      // failed → 다시 보내기도 새로.
+      await s.outbox.deleteByRoom(p.roomB);
+      await s.messages.setStatus(m.id, MessageStatus.failed);
+      net.advance(const Duration(minutes: 3));
+      expect(await p.chatB.retry(m.id), SendResult.queued);
+      m = await onlyMessage(p.b, p.roomB);
+      expect(m.sendingSince, s.nowMs());
+      await settle(p.b);
+      await p.a.fetch();
+      final got = (await p.chatA.messages(p.roomA)).single;
+      expect(got.sendingSince, isNull, reason: '받은 것은 없음');
+    });
+
+    // 5번: 429 의 Retry-After 보다 일찍 다시 보내지 않는다(최대 1시간).
+    test('sender_honors_retry_after', () async {
+      final p = await pair(net);
+      final s = p.b.boot.storage;
+      net.server.sendFailures.add((503, 'internal'));
+      await p.chatB.sendText(p.roomB, '한도');
+      await settle(p.b);
+      final probe = ProbeApi(p.b.api);
+      final sender = EnvelopeSender(storage: s, api: probe);
+      for (final (ra, want) in [
+        (const Duration(minutes: 10), const Duration(minutes: 10)),
+        (const Duration(hours: 5), maxRetryAfterWait),
+      ]) {
+        net.advance(const Duration(minutes: 61));
+        probe.sendThrows.add(
+          ApiException(ApiErrorKind.rateLimited, status: 429, retryAfter: ra),
+        );
+        await sender.flush();
+        final item = (await s.outbox.all()).single;
+        expect(item.nextTry - s.nowMs(), want.inMilliseconds, reason: '$ra');
+        final calls = probe.sendCalls;
+        net.advance(want - const Duration(seconds: 1));
+        await sender.flush();
+        expect(probe.sendCalls, calls, reason: 'Retry-After 전에는 안 보냄');
+      }
+      net.advance(const Duration(seconds: 1));
+      await sender.flush();
+      expect(await outboxRows(p.b), 0);
+      expect((await onlyMessage(p.b, p.roomB)).status, MessageStatus.sent);
+    });
+
+    // 6번: 다시 해도 같은 4xx(413·415 등)는 실패로, 408·3xx 는 다시.
+    test('sender_final_on_other_4xx', () async {
+      for (final f in [(413, 'too_large'), (415, 'unsupported')]) {
+        final p = await pair(net);
+        net.server.sendFailures.add(f);
+        await p.chatB.sendText(p.roomB, '큼');
+        await settle(p.b);
+        expect(
+          (await onlyMessage(p.b, p.roomB)).status,
+          MessageStatus.failed,
+          reason: '$f',
+        );
+        expect(await outboxRows(p.b), 0);
+      }
+      for (final f in [
+        (408, 'timeout'),
+        (302, 'moved'),
+        (502, 'bad_gateway'),
+      ]) {
+        final p = await pair(net);
+        net.server.sendFailures.add(f);
+        await p.chatB.sendText(p.roomB, '다시');
+        await settle(p.b);
+        expect(
+          (await onlyMessage(p.b, p.roomB)).status,
+          MessageStatus.sending,
+          reason: '$f',
+        );
+        expect(await outboxRows(p.b), 1);
+      }
+    });
+
+    // 8번: 메시지 행이 없는 hello 가 507 이면 버리지 않고, 같은 방의 뒤 글도 hello 뒤에 간다.
+    test('hello_full_keeps_order_no_silent_loss', () async {
+      final a = await Device.create(net, 'Alex');
+      final b = await Device.create(net, '민지');
+      final qr = await a.backend.createQr();
+      final c = await b.backend.check(qr.text);
+      net.server.sendFailures.add((507, 'mailbox_full'));
+      final roomB = await b.backend.connect((c as CardFresh).card);
+      await b.backend.sender.flush();
+      expect(await b.backend.chat.sendText(roomB, '먼저 쓴 글'), SendResult.queued);
+      await settle(b);
+      expect(net.server.sentBodies, isEmpty);
+      expect(await outboxRows(b), 2);
+      final m = await onlyMessage(b, roomB);
+      expect(m.status, MessageStatus.sending, reason: '조용히 sent 가 되지 않음');
+      net.advance(const Duration(seconds: 1));
+      await b.backend.sender.flush();
+      expect(await outboxRows(b), 0);
+      await a.fetch();
+      final roomA = (await a.backend.rooms()).single.id;
+      expect(await bodies(a, roomA), ['먼저 쓴 글']);
+      expect((await onlyMessage(b, roomB)).status, MessageStatus.sent);
+    });
+
+    // 11번: 지우기 신호를 저장하지 못하면 내 기기에서도 지우지 않는다.
+    test('delete_for_everyone_save_failure_keeps_local', () async {
+      final p = await pair(net);
+      await p.chatB.sendText(p.roomB, '남음');
+      await settle(p.b);
+      final m = await onlyMessage(p.b, p.roomB);
+      final s = p.b.boot.storage;
+      await s.db.delete('sessions');
+      expect(await p.chatB.deleteForEveryone(m.id), DeleteResult.failed);
+      expect(await bodies(p.b, p.roomB), ['남음']);
+      expect(await outboxRows(p.b), 0);
+      // 더 보낼 수 없는 방은 내 기기에서만.
+      await s.rooms.setPeerGone(p.roomB, true);
+      expect(
+        await p.chatB.deleteForEveryone(m.id),
+        DeleteResult.thisDeviceOnly,
+      );
+      expect(await bodies(p.b, p.roomB), isEmpty);
     });
   });
 }

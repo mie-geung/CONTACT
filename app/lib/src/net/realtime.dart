@@ -5,7 +5,11 @@
 // - 받은 텍스트 프레임이 `{"t":"ready",...}`·`{"t":"new"}` 이면 가져오기를 부탁한다. 그 밖(모양이 다름,
 //   1KiB 넘음, 바이너리)은 조용히 무시한다. 앱은 아무것도 보내지 않는다. `ready.now` 는 왕복 시간을 모르므로
 //   시계 고치기에 쓰지 않는다.
-// - `ready` 를 받으면 다시 연결 간격을 처음(1초)으로 되돌리고 outbox 도 보낸다(연결이 돌아왔으니).
+// - `ready` 를 받으면 outbox 도 보낸다(연결이 돌아왔으니). 다시 연결 간격은 연결이 [realtimeStableAfter](30초)
+//   동안 살아 있어야 처음(1초)으로 되돌린다 — `ready` 직후마다 끊는 서버(재시작 중, 같은 기기 연결을 서로
+//   밀어내는 두 실행체 등)에서 1초마다 연결·가져오기·보내기를 끝없이 하지 않게(S6a 넓은 검정 7번).
+// - 업그레이드가 [IoRealtimeConnector.timeout] 안에 끝나지 않으면 포기하되, 늦게라도 열린 소켓은 바로 닫는다
+//   (듣는 이 없는 연결이 서버 자리를 차지하지 않게, S6a 넓은 검정 10번).
 // - 끊기면(닫는 코드와 상관없이) 1, 2, 4 … 최대 60초에 무작위 0~20% 를 더해 다시 연결한다(여러 기기가
 //   한꺼번에 몰리지 않게, 제안). 업그레이드 실패(dart:io 는 401·429 본문을 주지 않음)도 같은 간격으로 다시
 //   연결하고 **가져오기를 한 번** 부탁한다 — 보통 요청이 `clock_skew`(시계 차이 고침)·`unknown_device`
@@ -26,6 +30,9 @@ const int maxRealtimeFrameBytes = 1024;
 
 /// 죽은 연결을 알아채는 ping 간격.
 const Duration realtimePingInterval = Duration(seconds: 30);
+
+/// 연결이 이만큼 살아 있으면 다시 연결 간격을 처음으로 되돌린다.
+const Duration realtimeStableAfter = Duration(seconds: 30);
 
 /// 다시 연결 간격의 최댓값(흔들기 전).
 const Duration realtimeMaxBackoff = Duration(seconds: 60);
@@ -81,11 +88,24 @@ class IoRealtimeConnector implements RealtimeConnector {
 
   @override
   Future<RealtimeSocket> connect(Uri url, Map<String, String> headers) async {
-    final ws = await WebSocket.connect(
+    final pending = WebSocket.connect(
       url.toString(),
       headers: headers,
       compression: CompressionOptions.compressionOff,
-    ).timeout(timeout);
+    );
+    final WebSocket ws;
+    try {
+      ws = await pending.timeout(timeout);
+    } on TimeoutException {
+      // timeout 은 연결 시도 자체를 멈추지 않는다: 늦게 열리면 바로 닫는다(실패면 할 일 없음).
+      unawaited(
+        pending.then<void>(
+          (w) => w.close(1000).then<void>((_) {}, onError: (Object _) {}),
+          onError: (Object _) {},
+        ),
+      );
+      rethrow;
+    }
     ws.pingInterval = realtimePingInterval;
     return _IoSocket(ws);
   }
@@ -150,6 +170,7 @@ class RealtimeClient {
   RealtimeSocket? _socket;
   StreamSubscription<Object?>? _sub;
   Timer? _retry;
+  Timer? _stable;
 
   /// `ready` 를 받은 연결이 열려 있는지.
   bool get connected => _connected;
@@ -233,7 +254,14 @@ class RealtimeClient {
     if (m is! Map<String, dynamic>) return;
     final t = m['t'];
     if (t == 'ready') {
-      _attempt = 0;
+      // 간격은 바로 되돌리지 않고, 이 연결이 30초 살아 있으면 되돌린다.
+      if (_stable == null) {
+        final s = _socket;
+        _stable = Timer(realtimeStableAfter, () {
+          _stable = null;
+          if (identical(_socket, s)) _attempt = 0;
+        });
+      }
       if (!_connected) {
         _connected = true;
         _safeBool(onConnectedChanged, true);
@@ -254,6 +282,8 @@ class RealtimeClient {
   }
 
   void _setDisconnected() {
+    _stable?.cancel();
+    _stable = null;
     if (_connected) {
       _connected = false;
       _safeBool(onConnectedChanged, false);

@@ -11,6 +11,9 @@
 //   쓰지 않는다(보낸 쪽이 시계를 바꾸면 순서가 엉터리가 되므로). 방 안 정렬은 `sort_at, created, seq, id` —
 //   `seq` 는 넣은 순서 번호(같은 ms 에 들어온 둘의 순서를 지킴, outbox 와 같은 방식으로 INSERT 안에서 정함).
 // - 상태(`status`, S6a): 보낸 것 sending → sent | failed | gone, 받은 것 received.
+// - `send_started`(S6a 넓은 검정 4번): 내가 보낸 것을 마지막으로 보내기 시작한 때(내 시계 ms). 처음 넣을 때와
+//   다시 보내기를 누를 때마다 지금으로. 화면의 "30초 넘게 보내는 중이면 실패 한 줄"은 이것으로 잰다(created 로
+//   재면 오래된 글을 다시 보내는 즉시 실패 한 줄이 다시 보인다). 받은 것은 NULL.
 
 import 'dart:typed_data';
 
@@ -87,6 +90,7 @@ class Message {
     required this.created,
     required this.ttl,
     required this.sortAt,
+    this.sendStarted,
   });
 
   final String id;
@@ -108,6 +112,9 @@ class Message {
 
   /// 화면 순서·시각(내 시계 ms).
   final int sortAt;
+
+  /// 내가 보낸 것을 마지막으로 보내기 시작한 때(내 시계 ms). 받은 것은 null.
+  final int? sendStarted;
 
   @override
   String toString() => 'Message($id, $kind, …)';
@@ -178,7 +185,8 @@ class MessageRepo {
     await (ex ?? _s.db).rawInsert(
       'INSERT INTO messages(id, room_id, msg_id, from_me, kind, body, photo_key, '
       'photo_path, server_ts, expires_at, exp_bucket, status, created, ttl, '
-      'sort_at, seq) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '
+      'sort_at, send_started, seq) '
+      'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '
       '(SELECT COALESCE(MAX(seq), 0) + 1 FROM messages))',
       [
         id,
@@ -196,6 +204,7 @@ class MessageRepo {
         now,
         d.ttl,
         d.sortAt ?? now,
+        if (d.fromMe) now else null,
       ],
     );
     return id;
@@ -245,6 +254,7 @@ class MessageRepo {
       created: r['created'] as int,
       ttl: r['ttl'] as int?,
       sortAt: r['sort_at'] as int,
+      sendStarted: r['send_started'] as int?,
     );
   }
 
@@ -371,7 +381,9 @@ class MessageRepo {
 
   /// 실패한 메시지를 새로 암호화해 다시 보낼 때(`failed` → `sending`). 내 쪽 만료는 늘리지 않는다:
   /// 만료 = min(지금 만료, [resendExpiresAt]). 만료가 실제로 줄면 ttl 도 새 값([ttl])으로 바꾼다(링 비율).
-  Future<void> markResending(
+  /// `send_started` 는 지금으로. 상태가 `failed`·`sending` 일 때만 바꾼다(그사이 `sent` 가 됐으면 그대로 두고
+  /// false — 부르는 쪽이 트랜잭션을 되돌린다, S6a 넓은 검정 3번). 바꿨으면 true.
+  Future<bool> markResending(
     String id, {
     required int resendExpiresAt,
     required int ttl,
@@ -380,11 +392,21 @@ class MessageRepo {
     if (!allowedMessageTtls.contains(ttl)) {
       throw const StorageException('bad_ttl');
     }
-    await (ex ?? _s.db).rawUpdate(
-      "UPDATE messages SET status = 'sending', "
+    final n = await (ex ?? _s.db).rawUpdate(
+      "UPDATE messages SET status = 'sending', send_started = ?, "
       'ttl = CASE WHEN ? < expires_at THEN ? ELSE ttl END, '
-      'expires_at = MIN(expires_at, ?) WHERE id = ?',
-      [resendExpiresAt, ttl, resendExpiresAt, id],
+      'expires_at = MIN(expires_at, ?) '
+      "WHERE id = ? AND from_me = 1 AND status IN ('failed', 'sending')",
+      [_s.nowMs(), resendExpiresAt, ttl, resendExpiresAt, id],
+    );
+    return n > 0;
+  }
+
+  /// `sending` 인 내 메시지를 같은 바이트로 다시 보내기 시작할 때: `send_started` 만 지금으로.
+  Future<void> touchSendStarted(String id, {DatabaseExecutor? ex}) async {
+    await (ex ?? _s.db).rawUpdate(
+      "UPDATE messages SET send_started = ? WHERE id = ? AND from_me = 1 AND status = 'sending'",
+      [_s.nowMs(), id],
     );
   }
 

@@ -482,8 +482,9 @@ class EnvelopeReceiver {
   ) async {
     try {
       MessageDraft Function(String roomId)? message;
-      ReceiveExtra? extra;
+      ReceiveExtra? deleteTargets;
       var deleted = false;
+      var revived = false;
       final now = _s.nowMs();
       if (payload is TextPayload) {
         final ttlMs = payload.ttl * 1000;
@@ -514,7 +515,7 @@ class EnvelopeReceiver {
         }
       } else if (payload is DeletePayload) {
         // 보낸 사람 자신의 메시지(그 방에서 from_me = 0)만. 남의 메시지·없는 ID 는 무시(묘비 없음).
-        extra = (txn, ctx) async {
+        deleteTargets = (txn, ctx) async {
           final rid = ctx.roomId;
           if (rid == null) return;
           final ids = <String>[];
@@ -532,6 +533,18 @@ class EnvelopeReceiver {
           deleted = true;
         };
       }
+      // 상대 세션에서 온 봉투를 저장하면(차단이 아닐 때) 그 방의 "더 보낼 수 없음"을 푼다. 서버에서 지워졌던
+      // 상대가 같은 열쇠·토큰으로 다시 등록했을 수 있고(PROTOCOL 3.1), 같은 신분끼리는 hello 가 다시 오지 않기
+      // 때문이다(S6a 넓은 검정 2번). 아직 없으면 다음 보내기가 다시 404 를 받아 다시 켠다.
+      Future<void> extra(Transaction txn, ReceiveContext ctx) async {
+        final rid = ctx.roomId;
+        if (rid != null && await _s.rooms.clearPeerGone(rid, ex: txn)) {
+          revived = true;
+        }
+        final d = deleteTargets;
+        if (d != null) await d(txn, ctx);
+      }
+
       final saved = await _store.saveReceivedEnvelope(
         envelopeId: e.id,
         envelopeExpiresAt: _localMs(e) + _envTtl(e) * 1000,
@@ -547,7 +560,7 @@ class EnvelopeReceiver {
         } catch (_) {}
       }
       final rid = saved.roomId;
-      final changed = saved.messageId != null || deleted;
+      final changed = saved.messageId != null || deleted || revived;
       return _Result(
         _Outcome.saved,
         rid == null || !changed ? null : RoomChange(roomId: rid),

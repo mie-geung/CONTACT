@@ -322,7 +322,8 @@ class EnvelopeStore {
   ///   없으면 만들고, 재연결이면 옛 세션을 받기 전용으로 돌린다.
   ///
   /// [message] 는 방 id 를 받아 메시지 행을 만든다(없으면 메시지 없음). 차단한 상대면 메시지와
-  /// [extra] 없이 세션 상태와 처리한 봉투 ID 만 저장한다.
+  /// [extra] 없이 세션 상태와 처리한 봉투 ID 만 저장한다. 메시지가 저장하는 순간 이미 만료됐으면
+  /// 메시지만 빼고 저장한다(messageId == null).
   /// 모두 한 트랜잭션이다. 실패하면 아무것도 저장되지 않는다(봉투는 ack 하지 않음).
   Future<ReceivedSave> saveReceivedEnvelope({
     required String envelopeId,
@@ -383,7 +384,13 @@ class EnvelopeStore {
       final rid = roomId;
       if (message != null) {
         if (rid == null) throw const StorageException('no_room');
-        messageId = await _s.messages.insert(message(rid), ex: txn);
+        try {
+          messageId = await _s.messages.insert(message(rid), ex: txn);
+        } on StorageException catch (e) {
+          // 처리하는 사이에 만료가 지났다(서버 만료 직전에 받음 등): 다시 해도 같으므로 메시지 없이 세션
+          // 상태·처리한 ID 만 저장하고 ack 한다(흔적 없음, S6a 넓은 검정 14번). insert 는 쓰기 전에 검사한다.
+          if (e.kind != 'already_expired') rethrow;
+        }
       }
       if (extra != null) {
         await extra(

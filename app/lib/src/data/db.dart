@@ -139,21 +139,30 @@ const List<String> _schemaV1 = [
   'CREATE TABLE settings(key TEXT PRIMARY KEY, value TEXT NOT NULL)',
 ];
 
+// [table] 의 seq 를 [order] 순으로 1, 2, 3 … 매기는 문장들(2판 이전에서 씀). 임시 표의 INTEGER PRIMARY KEY 는
+// 넣은 순서대로 1부터 번호가 붙는다. 번호는 무작위 행 id 와만 이어지고 내용은 담지 않는다.
+List<String> _numberRows(String table, String order) => [
+  'CREATE TEMP TABLE _mig_order(n INTEGER PRIMARY KEY, id TEXT NOT NULL UNIQUE)',
+  'INSERT INTO _mig_order(id) SELECT id FROM $table ORDER BY $order',
+  'UPDATE $table SET seq = '
+      '(SELECT n FROM _mig_order WHERE _mig_order.id = $table.id)',
+  'DROP TABLE _mig_order',
+];
+
 // 2판(S6a, PROTOCOL 13장). 있는 행은 아래 규칙으로 채운다.
 // - outbox.seq: 넣은 순서 번호. 같은 ms 에 들어간 hello 와 글의 순서가 뒤바뀌지 않게(S5 최종 검정 F1).
 //   SQLite 숨은 rowid 는 VACUUM 이 다시 매길 수 있어 쓰지 않는다. 있는 행은 (created, id) 순으로 1, 2, 3 ….
 // - messages.ttl: 그 메시지의 사라지는 시간(초, 링 비율·흐림). 있는 행은 그 방의 지금 ttl.
 // - messages.sort_at: 화면 순서·시각(내 시계 ms). 있는 행은 created.
-// - messages.seq: 넣은 순서 번호(같은 ms 에 들어온 메시지의 순서를 지키는 마지막 기준). 있는 행은 (created, id) 순.
+// - messages.seq: 넣은 순서 번호(같은 ms 에 들어온 메시지의 순서를 지키는 마지막 기준). 있는 행은
+//   (created, server_ts, id) 순 — 한 가져오기에서 같은 ms 에 저장된 받은 글은 서버가 받은 순서(server_ts)로
+//   (S6a 넓은 검정 9번). 보낸 글·outbox 는 1판에 순서를 알 길이 없어 (created, id) 순(무작위 id — 한계, S6.md).
+// - messages.send_started: 내가 보낸 것을 마지막으로 보내기 시작한 때. 있는 보낸 행은 created, 받은 행은 NULL.
 // - rooms.peer_gone: 상대 기기가 서버에서 사라짐(보내기 404). 1이면 더 보낼 수 없음.
-const List<String> _schemaV2 = [
+final List<String> _schemaV2 = [
   'ALTER TABLE outbox ADD COLUMN seq INTEGER NOT NULL DEFAULT 0',
-  '''
-  UPDATE outbox SET seq = (
-    SELECT COUNT(*) FROM outbox o2
-    WHERE o2.created < outbox.created
-       OR (o2.created = outbox.created AND o2.id <= outbox.id)
-  )''',
+  // 순서 번호는 임시 표의 자동 번호로 매긴다(행마다 COUNT(*) 를 세면 행 수의 제곱만큼 걸림).
+  ..._numberRows('outbox', 'created, id'),
   'CREATE INDEX outbox_seq ON outbox(seq)',
   '''
   ALTER TABLE messages ADD COLUMN ttl INTEGER
@@ -166,13 +175,10 @@ const List<String> _schemaV2 = [
   'UPDATE messages SET sort_at = created',
   'CREATE INDEX messages_room_sort ON messages(room_id, sort_at)',
   'ALTER TABLE messages ADD COLUMN seq INTEGER NOT NULL DEFAULT 0',
-  '''
-  UPDATE messages SET seq = (
-    SELECT COUNT(*) FROM messages m2
-    WHERE m2.created < messages.created
-       OR (m2.created = messages.created AND m2.id <= messages.id)
-  )''',
+  ..._numberRows('messages', 'created, server_ts, id'),
   'CREATE INDEX messages_seq ON messages(seq)',
+  'ALTER TABLE messages ADD COLUMN send_started INTEGER',
+  'UPDATE messages SET send_started = created WHERE from_me = 1',
   '''
   ALTER TABLE rooms ADD COLUMN peer_gone INTEGER NOT NULL DEFAULT 0
     CHECK (peer_gone IN (0, 1))''',

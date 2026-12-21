@@ -8,6 +8,7 @@
 import 'dart:convert';
 
 import 'package:contact/src/app_state.dart';
+import 'package:contact/src/crypto/bytes.dart';
 import 'package:contact/src/crypto/delivery_token.dart';
 import 'package:contact/src/crypto/identity.dart';
 import 'package:contact/src/data/bootstrap.dart';
@@ -243,7 +244,7 @@ void main() {
       await a.backend.fetchOnce();
       expect(await bodies(a, roomA), ['지울 글', '남길 글']);
       final target = (await b.chat.messages(roomB)).first;
-      expect(await b.chat.deleteForEveryone(target.id), isTrue);
+      expect(await b.chat.deleteForEveryone(target.id), DeleteResult.everyone);
       await b.backend.sender.flush();
       expect(await bodies(b, roomB), ['남길 글']);
       await a.backend.fetchOnce();
@@ -262,6 +263,40 @@ void main() {
       final sum = (await a.chat.chats()).single;
       expect(sum.peerGone, isTrue);
       expect(await a.chat.sendText(roomA, '또'), SendResult.recipientGone);
+    });
+
+    // 지워졌던 상대가 같은 열쇠·같은 토큰으로 다시 등록하고(PROTOCOL 3.1) 글을 보내면 "더 보낼 수 없음"이 풀린다
+    // (S6a 넓은 검정 2번).
+    test('peer_gone_cleared_when_peer_writes_again', () async {
+      final a = await device('Alex');
+      final b = await device('민지');
+      final (roomA, roomB) = await connect(a, b);
+      await b.deleteFromServer();
+      expect(await a.chat.sendText(roomA, '닿지 않음'), SendResult.queued);
+      await a.backend.sender.flush();
+      expect((await a.chat.chats()).single.peerGone, isTrue);
+      // b 가 같은 토큰으로 다시 등록.
+      final me = await b.boot.storage.identity.load();
+      final token = SecretBytes.adopt(me!.deliveryToken!);
+      try {
+        await b.api.register(await DeviceAuth.fromToken(b.keys, token));
+      } finally {
+        token.destroy();
+      }
+      b.deleted = false;
+      expect(await b.chat.sendText(roomB, '돌아왔어'), SendResult.queued);
+      await b.backend.sender.flush();
+      await a.backend.fetchOnce();
+      expect(await bodies(a, roomA), contains('돌아왔어'));
+      expect((await a.chat.chats()).single.peerGone, isFalse);
+      expect(await a.chat.sendText(roomA, '다시 보냄'), SendResult.queued);
+      await a.backend.sender.flush();
+      final sent = (await a.chat.messages(
+        roomA,
+      )).where((m) => m.body == '다시 보냄').single;
+      expect(sent.status, MessageStatus.sent);
+      await b.backend.fetchOnce();
+      expect(await bodies(b, roomB), contains('다시 보냄'));
     });
   });
 }

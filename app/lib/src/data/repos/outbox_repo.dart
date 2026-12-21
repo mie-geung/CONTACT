@@ -203,8 +203,12 @@ class OutboxRepo {
   );
 
   /// 메시지 하나([msgId])의 행이 아직 있는지(살아 있는 것만).
-  Future<bool> hasMsgId(String roomId, String msgId) async {
-    final rows = await _s.db.query(
+  Future<bool> hasMsgId(
+    String roomId,
+    String msgId, {
+    DatabaseExecutor? ex,
+  }) async {
+    final rows = await (ex ?? _s.db).query(
       'outbox',
       columns: ['id'],
       where: 'room_id = ? AND msg_id = ? AND expires_at > ?',

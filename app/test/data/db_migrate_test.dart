@@ -117,6 +117,88 @@ void main() {
     );
   });
 
+  // S6a 넓은 검정 9번: 한 가져오기에서 같은 ms 에 저장된 받은 글은 서버가 받은 순서(server_ts)로 번호를 매긴다.
+  // 보낸 행의 send_started 는 created, 받은 행은 NULL. 행이 많아도 번호는 1..n 빠짐없이.
+  test('db_migrate_received_same_ms_ordered_by_server_ts', () async {
+    final v1 = await openContactDbAtVersion(
+      path,
+      1,
+      factory: databaseFactoryFfi,
+    );
+    await v1.insert('contacts', {
+      'id': 'c1',
+      'device_id': b(16),
+      'sign_pub': b(32),
+      'dh_pub': b(32),
+      'name': b(40),
+      'created': 1,
+    });
+    await v1.insert('rooms', {
+      'id': 'r1',
+      'contact_id': 'c1',
+      'ttl': 86400,
+      'created': 1,
+    });
+    // 받은 셋: 같은 created, 행 id 순서와 server_ts 순서가 반대.
+    for (final (id, ts) in [('ra', 30), ('rb', 20), ('rc', 10)]) {
+      await v1.insert('messages', {
+        'id': id,
+        'room_id': 'r1',
+        'msg_id': 'x$id',
+        'from_me': 0,
+        'kind': 'text',
+        'body': b(50),
+        'server_ts': ts,
+        'expires_at': 9000000000000,
+        'exp_bucket': 2500000,
+        'status': 'received',
+        'created': 700,
+      });
+    }
+    await v1.insert('messages', {
+      'id': 's1',
+      'room_id': 'r1',
+      'msg_id': 'xs1',
+      'from_me': 1,
+      'kind': 'text',
+      'body': b(50),
+      'expires_at': 9000000000000,
+      'exp_bucket': 2500000,
+      'status': 'sent',
+      'created': 800,
+    });
+    final batch = v1.batch();
+    for (var i = 0; i < 3000; i++) {
+      batch.insert('messages', {
+        'id': 'z${i.toString().padLeft(5, '0')}',
+        'room_id': 'r1',
+        'msg_id': 'xz$i',
+        'from_me': 1,
+        'kind': 'text',
+        'expires_at': 9000000000000,
+        'exp_bucket': 2500000,
+        'status': 'sent',
+        'created': 900 + i,
+      });
+    }
+    await batch.commit(noResult: true);
+    await v1.close();
+
+    final v2 = await openContactDb(path, factory: databaseFactoryFfi);
+    final msgs = await v2.query('messages', orderBy: 'seq');
+    expect(msgs.take(4).map((r) => r['id']).toList(), ['rc', 'rb', 'ra', 's1']);
+    expect(msgs.map((r) => r['seq']).toList(), [
+      for (var i = 1; i <= msgs.length; i++) i,
+    ]);
+    expect(msgs.take(3).map((r) => r['send_started']), everyElement(isNull));
+    expect(msgs[3]['send_started'], 800);
+    final temp = await v2.rawQuery(
+      "SELECT name FROM sqlite_temp_master WHERE name = '_mig_order'",
+    );
+    expect(temp, isEmpty, reason: '임시 표는 지움');
+    await v2.close();
+  });
+
   test('db_fresh_v2_has_columns', () async {
     final db = await openContactDb(path, factory: databaseFactoryFfi);
     final cols = {
@@ -127,7 +209,10 @@ void main() {
         ],
     };
     expect(cols['outbox'], contains('seq'));
-    expect(cols['messages'], containsAll(['ttl', 'sort_at', 'seq']));
+    expect(
+      cols['messages'],
+      containsAll(['ttl', 'sort_at', 'seq', 'send_started']),
+    );
     expect(cols['rooms'], contains('peer_gone'));
     await db.close();
   });

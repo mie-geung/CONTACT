@@ -65,6 +65,12 @@ class ProbeApi implements ApiClient {
   /// 보내기 결과의 server_ts 를 바꿈.
   int Function(int serverTs)? mapServerTs;
 
+  /// 다음 보내기 요청들이 차례로 던질 오류(서버에 닿지 않음). 비면 정상.
+  final List<ApiException> sendThrows = [];
+
+  /// 보내기 요청 수.
+  int sendCalls = 0;
+
   @override
   Future<RegisterResult> register(DeviceAuth auth) => inner.register(auth);
 
@@ -99,6 +105,8 @@ class ProbeApi implements ApiClient {
     required int ttl,
     required List<int> body,
   }) async {
+    sendCalls++;
+    if (sendThrows.isNotEmpty) throw sendThrows.removeAt(0);
     final r = await inner.sendEnvelope(
       token: token,
       to: to,

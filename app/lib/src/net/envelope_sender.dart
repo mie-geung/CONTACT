@@ -6,11 +6,18 @@
 //   만료를 min(지금 만료, server_ts − offset + ttl)로 줄인다(칸 번호는 그대로, PROTOCOL 9·13장).
 //   server_ts 가 상식 범위 밖이면 줄이지 않는다.
 // - 404 `unknown_recipient`(상대 기기가 서버에 없음): 그 방의 outbox 를 모두 빼고(보내도 같은 404), 그 방의
-//   `sending` 메시지를 모두 `gone`, 방 `peer_gone = 1`.
-// - 507 `mailbox_full`·`server_full`, 400: outbox 에서 빼고 메시지 `failed`(다시 보내지 않음 — 사용자가 다시
-//   보내기를 누르면 새로 암호화). hello 처럼 메시지 행이 없는 항목은 빼기만.
-// - 그 밖(연결 실패·5xx·429 등): 같은 바이트로 다시. 1·2·4 … 최대 60초 간격, 봉투 만료 전까지. 메시지는
-//   `sending` 그대로. 다시 보내기는 앱이 앞에 있을 때만 돈다(뒤로 가면 [stop]).
+//   `sending` 메시지를 모두 `gone`, 방 `peer_gone = 1`(그 상대의 새 hello·그 상대에게서 온 봉투를 받으면 받기 쪽이 끔).
+// - 다시 해도 같은 실패(507 `mailbox_full`·`server_full`, 400, 그 밖의 4xx — 413 `too_large` 등): outbox 에서
+//   빼고 메시지 `failed`(다시 보내지 않음 — 사용자가 다시 보내기를 누르면 새로 암호화).
+//   단 hello·delete 처럼 **메시지 행이 없는 항목**은 사용자가 다시 보낼 수 없으므로 507(편지함·서버가 가득 참 —
+//   비워지면 들어감)이면 빼지 않고 간격을 두고 다시 보낸다. 그동안 같은 방의 뒤 글도 기다린다(hello 없이 뒤 글만
+//   가면 받는 쪽이 10분 뒤 버려 "보냄"인데 상대에게는 없는 조용한 손실이 되므로, S6a 넓은 검정 8번).
+// - 다시 해 볼 만한 실패(연결 실패·시간 초과·408·429·5xx·3xx(중간 장비의 리디렉트)): 같은 바이트로 다시.
+//   1·2·4 … 최대 60초 간격, 429 면 `Retry-After` 보다 일찍 다시 하지 않음(최대 1시간), 봉투 만료 전까지.
+//   메시지는 `sending` 그대로. 다시 보내기는 앱이 앞에 있을 때만 돈다(뒤로 가면 [stop]).
+// - 다시 보내기 예약은 **지금 실제로 보낼 수 있는 항목**(방마다 맨 앞 항목)의 차례로만 건다. 뒤 항목은 앞 항목이
+//   나가야 보낼 수 있으므로, 뒤 항목의 시각으로 예약하면 아무것도 못 보내고 0ms 마다 도는 헛바퀴가 된다(S6a 넓은
+//   검정 1번).
 // - 상태가 바뀌면 [EnvelopeSender.onChange] 로 그 방을 알린다(화면 다시 그리기).
 // - 같은 방 안에서는 넣은 순서(outbox `seq`)대로만 보낸다: 앞의 것이 아직 안 나갔으면(다시 보내기 기다림·실패) 그 방의 뒤의
 //   것은 이번 차례에 보내지 않는다. hello 보다 뒷 메시지가 먼저 서버에 닿으면 받는 쪽은 잠깐만(10분) 기다려
@@ -30,6 +37,9 @@ import 'api_client.dart';
 import 'envelope_receiver.dart' show RoomChange;
 import 'server_time.dart' show isPlausibleServerNow;
 import 'sync_service.dart' show OutboxFlusher;
+
+/// 429 `Retry-After` 를 따를 때의 최대 기다림.
+const Duration maxRetryAfterWait = Duration(hours: 1);
 
 /// 다시 보내기 간격: 1초부터 두 배씩, 최대 60초.
 Duration retryDelay(int attempts) {
@@ -64,6 +74,10 @@ class EnvelopeSender implements OutboxFlusher {
   /// 다시 보내기가 예약돼 있는지(시험용).
   @visibleForTesting
   bool get retryScheduled => _timer != null;
+
+  /// outbox 를 훑은 횟수(시험용: 헛바퀴가 돌지 않는지 센다).
+  @visibleForTesting
+  int flushRounds = 0;
 
   /// 앱이 앞에 있음: 지금 보내고, 다음 다시 보내기를 예약한다.
   @override
@@ -110,6 +124,7 @@ class EnvelopeSender implements OutboxFlusher {
   }
 
   Future<void> _flushOnce() async {
+    flushRounds++;
     final now = _s.nowMs();
     // 앞의 것이 아직 안 나가 이번 차례에 보내지 않을 방.
     final blocked = <String>{};
@@ -165,12 +180,17 @@ class EnvelopeSender implements OutboxFlusher {
         await _onRecipientGone(item);
         return true;
       }
-      if (_isFinal(e)) {
+      if (!_isTransient(e)) {
+        // 메시지 행이 없는 항목(hello·delete)은 가득 참(507)이면 버리지 않고 다시(비워지면 들어감).
+        if (_isFull(e) &&
+            await _s.messages.sentByMsgId(item.roomId, item.msgId) == null) {
+          await _s.outbox.markAttempt(item.id, _nextTry(item, e));
+          return false;
+        }
         await _onFailed(item);
         return true;
       }
-      final next = _s.nowMs() + retryDelay(item.attempts).inMilliseconds;
-      await _s.outbox.markAttempt(item.id, next);
+      await _s.outbox.markAttempt(item.id, _nextTry(item, e));
       return false;
     } finally {
       token.fillRange(0, token.length, 0);
@@ -238,13 +258,39 @@ class EnvelopeSender implements OutboxFlusher {
     } catch (_) {}
   }
 
-  static bool _isFinal(ApiException e) => switch (e.kind) {
-    ApiErrorKind.unknownRecipient ||
-    ApiErrorKind.mailboxFull ||
-    ApiErrorKind.serverFull ||
-    ApiErrorKind.badRequest => true,
-    _ => false,
-  };
+  // 다시 해 볼 만한 실패인지: 연결 실패·시간 초과(상태 없음), 408, 429, 5xx, 3xx(와이파이 로그인 화면 같은
+  // 중간 장비의 리디렉트). 그 밖의 4xx(400·413·415 …)는 같은 바이트로 다시 해도 같으므로 마지막 실패.
+  static bool _isTransient(ApiException e) {
+    switch (e.kind) {
+      case ApiErrorKind.network ||
+          ApiErrorKind.rateLimited ||
+          ApiErrorKind.internal:
+        return true;
+      case ApiErrorKind.unknownRecipient ||
+          ApiErrorKind.mailboxFull ||
+          ApiErrorKind.serverFull ||
+          ApiErrorKind.badRequest:
+        return false;
+      default:
+        final st = e.status;
+        if (st == null) return true;
+        return st == 408 || st == 429 || st >= 500 || (st >= 300 && st < 400);
+    }
+  }
+
+  static bool _isFull(ApiException e) =>
+      e.kind == ApiErrorKind.mailboxFull || e.kind == ApiErrorKind.serverFull;
+
+  // 다음 시도 시각: 1·2·4 … 60초 간격, 429 면 Retry-After(최대 1시간)보다 일찍 하지 않음.
+  int _nextTry(OutboxItem item, ApiException e) {
+    var wait = retryDelay(item.attempts);
+    final ra = e.retryAfter;
+    if (ra != null) {
+      final capped = ra > maxRetryAfterWait ? maxRetryAfterWait : ra;
+      if (capped > wait) wait = capped;
+    }
+    return _s.nowMs() + wait.inMilliseconds;
+  }
 
   Future<void> _schedule() async {
     _timer?.cancel();
@@ -252,11 +298,14 @@ class EnvelopeSender implements OutboxFlusher {
     if (!_active) return;
     final items = await _s.outbox.all();
     if (items.isEmpty || !_active) return;
-    var next = items.first.nextTry;
+    // 방마다 맨 앞(seq 가 가장 작은) 항목만 본다: 뒤 항목은 앞 항목이 나가야 보낼 수 있다. all() 은 seq 순.
+    final heads = <String>{};
+    int? next;
     for (final i in items) {
-      if (i.nextTry < next) next = i.nextTry;
+      if (!heads.add(i.roomId)) continue;
+      if (next == null || i.nextTry < next) next = i.nextTry;
     }
-    var wait = next - _s.nowMs();
+    var wait = next! - _s.nowMs();
     if (wait < 0) wait = 0;
     _timer = Timer(Duration(milliseconds: wait), () {
       _timer = null;

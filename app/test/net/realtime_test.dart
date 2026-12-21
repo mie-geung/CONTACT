@@ -138,8 +138,10 @@ void main() {
       expect(n.upgradeFailures, 3);
       c.last.send('{"t":"ready","now":1}');
       fa.flushMicrotasks();
-      expect(rt.attempt, 0);
       expect(rt.connected, isTrue);
+      expect(rt.attempt, 3, reason: 'ready 만으로는 간격을 되돌리지 않음');
+      fa.elapse(realtimeStableAfter);
+      expect(rt.attempt, 0, reason: '30초 살아 있으면 처음으로');
       // 끊기면 다시 1초부터.
       c.last.drop();
       fa.flushMicrotasks();
@@ -149,6 +151,63 @@ void main() {
       rt.dispose();
       fa.flushMicrotasks();
     });
+  });
+
+  // ready 직후마다 끊는 서버: 간격이 1초로 되돌아가지 않고 늘어난다(S6a 넓은 검정 7번).
+  test('realtime_backoff_grows_when_dropped_right_after_ready', () {
+    fakeAsync((fa) {
+      final c = FakeConnector();
+      final n = Counters();
+      final rt = client(c, n);
+      rt.setActive(true);
+      fa.flushMicrotasks();
+      var handled = 0;
+      void serveAndDrop() {
+        while (handled < c.sockets.length) {
+          final s = c.sockets[handled++];
+          s.send('{"t":"ready","now":1}');
+          fa.flushMicrotasks();
+          s.drop();
+          fa.flushMicrotasks();
+        }
+      }
+
+      serveAndDrop();
+      for (var i = 0; i < 64; i++) {
+        fa.elapse(const Duration(seconds: 1));
+        serveAndDrop();
+      }
+      // 1·2·4·8·16·32초 간격이면 64초에 연결 7번(첫 연결 포함). 되돌리면 64번 넘게.
+      expect(c.calls, lessThanOrEqualTo(7));
+      expect(n.readies, c.calls);
+      rt.dispose();
+      fa.flushMicrotasks();
+    });
+  });
+
+  // 업그레이드가 시간 안에 끝나지 않으면 늦게 열린 소켓을 바로 닫는다(S6a 넓은 검정 10번, 실제 소켓).
+  test('io_connector_closes_late_socket_after_timeout', () async {
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    final closed = Completer<int?>();
+    server.listen((req) async {
+      await Future<void>.delayed(const Duration(milliseconds: 400));
+      final ws = await WebSocketTransformer.upgrade(req);
+      ws.listen((_) {}, onDone: () => closed.complete(ws.closeCode));
+    });
+    addTearDown(() => server.close(force: true));
+    const connector = IoRealtimeConnector(timeout: Duration(milliseconds: 100));
+    await expectLater(
+      connector.connect(
+        Uri.parse('ws://127.0.0.1:${server.port}/v1/ws'),
+        const {},
+      ),
+      throwsA(isA<TimeoutException>()),
+    );
+    expect(
+      await closed.future.timeout(const Duration(seconds: 5)),
+      1000,
+      reason: '늦게 열린 연결은 앱이 닫음',
+    );
   });
 
   test('realtime_new_triggers_fetch', () {

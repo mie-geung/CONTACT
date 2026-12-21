@@ -170,7 +170,7 @@ class RoomRepo {
     );
   }
 
-  /// 상대가 서버에서 사라졌는지 표시를 켜고 끈다(보내기 404 → 켬, 그 상대의 새 hello → 끔).
+  /// 상대가 서버에서 사라졌는지 표시를 켜고 끈다(보내기 404 → 켬, 그 상대의 새 hello·그 상대 세션에서 온 봉투 → 끔).
   Future<void> setPeerGone(String id, bool gone, {DatabaseExecutor? ex}) async {
     await (ex ?? _s.db).update(
       'rooms',
@@ -178,6 +178,17 @@ class RoomRepo {
       where: 'id = ?',
       whereArgs: [id],
     );
+  }
+
+  /// "더 보낼 수 없음"을 푼다(상대가 보낸 봉투를 받음 — 상대가 살아 돌아왔다는 표시). 실제로 풀었으면 true.
+  Future<bool> clearPeerGone(String id, {DatabaseExecutor? ex}) async {
+    final n = await (ex ?? _s.db).update(
+      'rooms',
+      {'peer_gone': 0},
+      where: 'id = ? AND peer_gone = 1',
+      whereArgs: [id],
+    );
+    return n > 0;
   }
 
   static const Map<String, Object?> _noPending = {
