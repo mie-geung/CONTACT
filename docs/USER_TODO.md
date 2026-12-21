@@ -81,3 +81,7 @@
 - ☐ 개인정보 처리방침 최종 문구 확인.
 - ☐ 출시 전 외부 보안 점검(권장): 암호 조합(X3DH식 시작 + Double Ratchet + 봉인)을 우리가 직접 엮었기 때문.
 - ☐ GitHub 브랜치 보호: main에 `ci-ok` 필수 검사 걸기.
+
+## 8. CI 복구 후 확인
+GitHub Actions가 결제 문제로 멈춘 동안(2026-12-21~) 로컬에서 할 수 없는 확인을 모아 둔다. CI가 돌아오면 해당 PR(또는 그 뒤 main)의 CI 결과로 확인한다.
+- ☐ PR #8(S5 친구 연결) Android/iOS 빌드 미확인: 매니페스트(앱 링크 `contactLinkHost`·miecontact·CAMERA·ML Kit 통계 통로 빼기)·`build.gradle.kts`(dart-defines 해석), iOS entitlements·Info.plist·InfoPlist.strings·pbxproj 변경. CI `android-build`(합쳐진 매니페스트 검사 포함)·`ios-build` 초록인지.
