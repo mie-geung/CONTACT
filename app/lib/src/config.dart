@@ -3,7 +3,11 @@
 // - `CONTACT_SERVER`: 우체통 서버 주소. **origin 만**(`https://host[:port]`). 경로·쿼리·`#`·
 //   사용자 정보는 받지 않는다. 요청 서명은 요청 줄의 경로를 그대로 쓰므로(PROTOCOL 4.2) 주소에
 //   경로가 붙으면 서버가 보는 경로와 앱이 서명한 경로가 달라져 모든 요청이 실패한다.
-// - `CONTACT_WEB_BASE`: 초대 링크 웹 주소(S5 가 씀). 이 단계에서는 읽고 검사만 한다.
+// - `CONTACT_WEB_BASE`: 초대 링크 웹 주소(PROTOCOL 5.2). 비어 있으면 `<CONTACT_SERVER origin>/contact`
+//   (호스팅 B: 서버가 `-web-dir` 로 web/ 을 직접 내줌, S5 기본). GitHub Pages(A)면
+//   `https://mie-geung.github.io/contact`. 경로는 어느 쪽이든 **`/contact` 로 고정**(끝 `/` 하나는 없앰) —
+//   Android `pathPrefix`·iOS AASA·web/ 배치가 모두 `/contact/i` 로 정해져 있어, 경로가 다르면 앱 링크가
+//   조용히 안 열린다. 다른 경로면 설정 오류(`web_base_invalid`).
 //
 // 릴리스 앱은 https 만 쓴다(통신 내용을 중간에서 못 보게). 값이 비었거나 http 이거나 모양이
 // 틀리면 앱이 "설정 오류" 화면으로 멈춘다 — 데이터를 지워도 고쳐지지 않으므로 "처음부터 다시"
@@ -19,13 +23,16 @@ const String debugDefaultServer = 'http://127.0.0.1:8080';
 
 /// 검사를 통과한 설정.
 class AppConfig {
-  const AppConfig({required this.serverOrigin, this.webBase});
+  const AppConfig({required this.serverOrigin, String? webBase})
+    : _webBase = webBase;
 
   /// 서버 origin(끝 `/` 없음). 예: `https://contact.example.com`.
   final String serverOrigin;
 
-  /// 초대 링크 웹 주소(S5). 비어 있으면 null.
-  final Uri? webBase;
+  final String? _webBase;
+
+  /// 초대 링크 웹 주소(끝 `/` 없음, 경로 `/contact`). 설정이 비었으면 `<서버 origin>/contact`.
+  String get webBase => _webBase ?? '$serverOrigin$webBasePath';
 }
 
 /// 설정을 읽은 결과: [config] 나 [error](종류만) 중 하나.
@@ -66,7 +73,7 @@ ConfigResult parseAppConfig({
       release && looksHttp ? 'server_not_https' : 'server_invalid',
     );
   }
-  Uri? web;
+  String? web;
   if (webBase.trim().isNotEmpty) {
     web = parseWebBase(webBase.trim(), release: release);
     if (web == null) return const ConfigResult.error('web_base_invalid');
@@ -137,9 +144,13 @@ String? parseServerOrigin(String raw, {required bool release}) {
   return '$scheme://${host.toLowerCase()}$port';
 }
 
-/// 웹 주소(초대 링크용)가 쓸 수 있는 모양이면 Uri, 아니면 null.
-/// 경로는 받는다(GitHub Pages 는 `/저장소이름/` 아래). 쿼리·`#`·사용자 정보는 받지 않는다.
-Uri? parseWebBase(String raw, {required bool release}) {
+/// 웹 주소의 고정 경로(PROTOCOL 5.2).
+const String webBasePath = '/contact';
+
+/// 웹 주소(초대 링크용)가 쓸 수 있는 모양이면 정리한 문자열(`scheme://host[:port]/contact`, 소문자
+/// scheme·host, 끝 `/` 없음), 아니면 null. 경로는 `/contact` 또는 `/contact/` 만. 쿼리·`#`·사용자
+/// 정보는 받지 않는다.
+String? parseWebBase(String raw, {required bool release}) {
   if (_badUrlChars.hasMatch(raw)) return null;
   final Uri u;
   try {
@@ -156,5 +167,9 @@ Uri? parseWebBase(String raw, {required bool release}) {
   }
   final authority = raw.substring(scheme.length + 3).split('/').first;
   if (authority.contains('@') || authority.contains('%')) return null;
-  return u;
+  if (u.path != webBasePath && u.path != '$webBasePath/') return null;
+  if (u.hasPort && (u.port < 1 || u.port > 65535)) return null;
+  final port = u.hasPort ? ':${u.port}' : '';
+  final host = u.host.contains(':') ? '[${u.host}]' : u.host;
+  return '$scheme://${host.toLowerCase()}$port$webBasePath';
 }

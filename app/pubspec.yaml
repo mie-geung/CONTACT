@@ -11,6 +11,8 @@ environment:
 
 # S0에서는 꼭 필요한 것만 넣는다. 나머지 패키지는 쓰는 단계에서 추가한다(PLAN 2.10).
 dependencies:
+  # 앱 링크(https·miecontact) 주소를 원문 문자열로 받기(S5, lib/src/features/pairing/plugins.dart 뒤).
+  app_links: ^7.2.2
   # 암호 원시 연산(X25519·Ed25519·HKDF·HMAC·XChaCha20-Poly1305). lib/src/crypto/primitives.dart 만 씀(S2).
   cryptography: ^2.9.0
   # 위 연산의 기기 네이티브 가속(앱 시작 때 스스로 등록됨).
@@ -28,12 +30,19 @@ dependencies:
   # `@visibleForTesting` 표시(테스트 전용 함수를 앱 코드가 쓰면 분석기가 막음, S2 고침).
   # Flutter SDK 가 이미 쓰는 패키지라 새 코드가 들어오지 않는다.
   meta: ^1.16.0
+  # 친구 QR 찍기(카메라, S5). Android 는 Google ML Kit(기기 안 인식), iOS 는 Apple Vision.
+  # ML Kit 사용 통계를 끄는 설정은 android/app/src/main/AndroidManifest.xml 참고(제안).
+  mobile_scanner: ^7.5.1
   # 파일 경로 이어 붙이기(S3).
   path: ^1.9.1
   # 앱 전용 저장 폴더(Application Support) 찾기(S3).
   path_provider: ^2.1.7
   # 화면 사이에 상태를 나눠 쓰기
   provider: ^6.1.2
+  # QR 행렬 만들기(순수 Dart, S5). 그리기는 직접(둥근 점·둥근 눈, pairing/qr_view.dart).
+  qr: ^3.0.2
+  # 초대 링크 공유 창(S5).
+  share_plus: ^13.3.1
   # 기기 안 DB(SQLite, S3).
   sqflite: ^2.4.8
   # 이름 NFC 정규화(Dart 기본 라이브러리에 없음, 순수 Dart).
