@@ -11,6 +11,10 @@ environment:
 
 # S0에서는 꼭 필요한 것만 넣는다. 나머지 패키지는 쓰는 단계에서 추가한다(PLAN 2.10).
 dependencies:
+  # 암호 원시 연산(X25519·Ed25519·HKDF·HMAC·XChaCha20-Poly1305). lib/src/crypto/primitives.dart 만 씀(S2).
+  cryptography: ^2.9.0
+  # 위 연산의 기기 네이티브 가속(앱 시작 때 스스로 등록됨).
+  cryptography_flutter: ^2.3.4
   flutter:
     sdk: flutter
   # 영어·한국어 화면 글자
@@ -19,6 +23,8 @@ dependencies:
   intl: ^0.20.2
   # 화면 사이에 상태를 나눠 쓰기
   provider: ^6.1.2
+  # 이름 NFC 정규화(Dart 기본 라이브러리에 없음, 순수 Dart).
+  unorm_dart: ^0.3.4
 
 dev_dependencies:
   flutter_test:

@@ -215,6 +215,7 @@ sig       64   Ed25519(R.sign_priv, "CONTACT-v1-card" || 위의 모든 바이트
 - 앱 직접 열기(웹 페이지의 "앱 열기" 버튼): `miecontact://i?c=` + b64u(card)
   - Android 웹 버튼은 `intent://i?c=<card>#Intent;scheme=miecontact;package=app.mie.contact;end` 로 우리 앱에만 전달(다른 앱이 같은 scheme을 가로채지 못하게).
 - 앱은 세 형식(https 링크, miecontact 링크, QR 글자)을 모두 같은 해석기로 읽는다. 그 밖의 주소는 무시.
+  - 해석 규칙(S2, (제안)): 글자 전체가 600글자 이하, `<CONTACT_WEB_BASE(끝 / 없앰)>/i/#<b64u>` 또는 `miecontact://i?c=<b64u>` 와 **글자 그대로** 앞부분이 같고 뒤는 정규형 b64u 뿐이어야 한다(대소문자·퍼센트 인코딩·쿼리·포트 변형은 받지 않음). QR 글자는 https 링크와 같은 글자다.
 - 웹 페이지는 카드에서 이름만 꺼내 `textContent`로 보여 준다(HTML로 넣지 않음). 서명 검사는 하지 않는다(표시용).
 
 ### 5.3 유효 기간과 1회용
@@ -303,6 +304,16 @@ nonce 규칙 한눈에 (S2 계획 확인): ratchet 메시지 = mk에서 유도(m
 
 봉인은 서버에게서 보낸 사람·ratchet 헤더를 숨기는 용도다. 보낸 사람 확인은 안쪽 ratchet(또는 hello 서명)이 한다. 봉인 열쇠는 오래 쓰는 열쇠라 앞으로의 비밀은 없다(보낸 사람 ID만 해당, 내용은 ratchet이 지킴).
 
+### 6.5 구현 메모 (S2에서 보탬, (제안))
+
+- 코드: `app/lib/src/crypto/`. `package:cryptography` 는 `primitives.dart` 만 import 한다(테스트로 확인). 원시 연산은 직접 만들지 않는다.
+- 실패는 모두 예외 하나 `CryptoFailure(code)` 로 알린다. `code` 는 고정 낱말(`bad_tag`, `zero_dh`, `bad_seal`, `limit`, `replay` …)이고 열쇠·내용을 담지 않는다. 부르는 쪽은 종류와 상관없이 "버리고 ack"(7장 4).
+- ratchet·세션 함수는 순수 함수다: `ratchetEncrypt(state, pt, ad, now) → (새 상태, 헤더, 암호문)`, `ratchetDecrypt(state, header, ct, ad, now) → (새 상태, 평문)`. 입력 상태 객체는 바뀌지 않고, 상태 객체는 만들 때 비밀 값을 새로 복사해 둔다(옛 상태를 지워도 새 상태에 영향 없음).
+- 받는 쪽은 `header.n = 2^32−1` 인 메시지를 버린다(Nr 넘침 방지). R 은 첫 메시지를 받기 전에는 보낼 체인이 없어 보내지 못한다.
+- 건너뛴 열쇠는 "저장 시각 + 7일 ≤ 지금"이면 지운다(복호화·암호화·`pruneSkipped(now)` 때).
+- 비밀 값 지우기는 최선 노력(`Uint8List.fillRange(0)`, `SecretKeyData.destroy()`)이다. Dart GC 가 만든 복사본까지는 지우지 못한다.
+- 앱에서는 `cryptography_flutter` 플러그인이 스스로 등록돼 네이티브 가속을 켠다(2.3부터 `FlutterCryptography.enable()` 은 deprecated라 부르지 않음). 테스트는 순수 Dart 구현으로 RFC 벡터를 확인한다.
+
 ## 7. 봉투와 내부 형식
 
 서버의 `body` = 6.4의 봉인 바이트. 봉인을 푼 `inner`:
@@ -333,6 +344,9 @@ I는 R에게서 무엇이든 한 통 받기 전까지 모든 봉투를 type 0x02
 평문 패딩: `pt = JSON바이트 || 0x80 || 0x00…`. 0x00의 개수는 **inner 전체 길이(type 0x01·0x02 모두)가 256의 배수**가 되도록 정한다(S2 계획 확인 (제안): pt만 256 배수로 맞추면 type 0x02가 176바이트 더 길어 서버가 봉투 크기로 "새 연결"을 알아챈다). 패딩(0x80과 뒤의 0x00들)은 1~256바이트. 받는 쪽은 inner 길이가 256의 배수가 아니면 거부하고, 풀 때 끝의 0x00을 지우되 최대 255개까지만 보고, 그다음이 0x80이 아니면 거부. JSON은 최대 20KiB.
 
 동시 연결(서로 동시에 QR을 찍은 경우): 같은 상대와 세션이 둘 생기면, **시작자의 device_id 바이트가 더 작은 세션**으로 보낸다. 다른 세션은 받기 전용으로 7일 유지 뒤 삭제. 이미 친구인 같은 신분에게서 새 hello가 오면 새 세션으로 바꾸고 방은 유지(재설치가 아닌 재연결). 신분이 다르면 새 친구.
+- 판정(S2 `classifyHello`, (제안)): 같은 신분 = `sign_pub` 과 `dh_pub` 이 모두 같음. 내가 시작한 세션이 아직 답을 기다리는 중에 그 상대의 hello 가 오면 "동시 연결"(두 세션 유지 + 위 규칙으로 고름), 아니면 "재연결". `sign_pub`(= device_id)은 같은데 `dh_pub` 이 다르면 받아들이지 않는다.
+- hello 의 `ttl` 은 카드의 `ttl` 과 같아야 한다: I 는 다르면 보내지 않고, R 은 opk 기록에 둔 카드 ttl 과 다르면 세션을 만들지 않는다.
+- opk 가 "사용됨"이 된 뒤에는 opk 비밀 열쇠를 지워도 된다. 같은 (sender_sign_pub, ek_pub) 의 다음 type 0x02 봉투는 이미 만든 세션으로 연다.
 
 ## 8. 앱 사이 메시지 (payload JSON)
 
@@ -418,6 +432,9 @@ I는 R에게서 무엇이든 한 통 받기 전까지 모든 봉투를 type 0x02
   - 이름·세션 상태·opk·토큰 등 오래 가는 값: `db_key`.
 - 사진 파일(받은 것·보낸 것 모두): `0x01 || nonce(24) || XChaCha20-Poly1305(photo_key, nonce, jpeg, aad = "CONTACT-v1 blob")` — 서버 blob과 같은 형식. `photo_key`는 메시지 행에 만료 칸 열쇠로 암호화해 둔다.
 - 만료 칸 열쇠는 그 칸의 마지막 시각이 지나고 그 칸의 메시지를 모두 지운 뒤 삭제. 칸 열쇠가 없는 행은 읽지 못하므로 바로 지운다.
+- 세션 상태 바이트(S2, (제안), `db_key`로 암호화해 저장):
+  - ratchet: `ver(0x01) | flags(bit0 DHr, bit1 CKs, bit2 CKr) | DHs 비밀 32 | DHs 공개 32 | [DHr 32] | RK 32 | [CKs 32] | [CKr 32] | Ns u32 | Nr u32 | PN u32 | 개수 u16(≤1000) | 개수 × (dh_pub 32 | n u32 | mk 32 | 저장 시각 u64)`. 해석할 때 판·flags·길이·개수(≤1000)·중복 (dh_pub, n)·시각 부호를 검사하고 틀리면 거부.
+  - 세션: `ver(0x01) | flags(bit0 시작자, bit1 prekey 대기) | AD 138 | 시작자 device_id 16 | [type 0x02 시작 정보 176] | ratchet 길이 u32 | ratchet 바이트`.
 - DB: `journal_mode=TRUNCATE`, `secure_delete=ON`, 하루 한 번(앱이 앞에 있을 때) `VACUUM`. DB·사진 폴더는 iOS "백업 제외", Android 백업 끔.
 
 ## 14. 제한 값 한눈에
