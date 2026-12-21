@@ -13,8 +13,10 @@ import '../../ui/tokens.dart';
 /// 글을 코드 포인트 [max] 개로 자르는 입력 거르개.
 ///
 /// Flutter 의 `maxLength`·`LengthLimitingTextInputFormatter` 는 글자 묶음(grapheme)으로 세어 이모지 조합이
-/// 많은 글이 4,000 코드 포인트를 넘을 수 있어 쓰지 않는다. 넘는 부분은 잘라 낸다(붙여넣기도). 이모지 조합이
-/// 중간에서 잘려도 한도를 넘지 않는 쪽을 택한다.
+/// 많은 글이 4,000 코드 포인트를 넘을 수 있어 쓰지 않는다.
+/// 넘으면 **새로 넣은 부분만** 남는 만큼 자른다(가운데에 입력·붙여넣기해도 이미 쓴 글의 끝은 그대로, S6b
+/// 넓은 검정 4번). 이미 한도에 찬 글에 더 넣으면 입력을 받지 않는다. 이모지 조합이 중간에서 잘려도 한도를
+/// 넘지 않는 쪽을 택한다.
 /// 한글처럼 글자를 **조합하는 중**(`composing` 이 있음)에는 자르지 않는다(조합 중에 자르면 글자가 깨짐) —
 /// 조합이 끝난 값에서 자르고, 그래도 넘는 글은 보내기가 "너무 길어요"로 막는다.
 class CodePointLimitFormatter extends TextInputFormatter {
@@ -33,11 +35,40 @@ class CodePointLimitFormatter extends TextInputFormatter {
     if (newValue.composing.isValid && !newValue.composing.isCollapsed) {
       return newValue;
     }
-    final runes = text.runes;
-    if (runes.length <= max) return newValue;
+    final now = text.runes.toList();
+    if (now.length <= max) return newValue;
+    final before = oldValue.text.runes.toList();
+    if (before.length > max) return _cutTail(now, newValue.selection);
+    // 바뀌지 않은 앞부분·뒷부분을 뺀 가운데가 새로 넣은 부분이다.
+    var head = 0;
+    final shorter = before.length < now.length ? before.length : now.length;
+    while (head < shorter && before[head] == now[head]) {
+      head++;
+    }
+    var tail = 0;
+    while (tail < shorter - head &&
+        before[before.length - 1 - tail] == now[now.length - 1 - tail]) {
+      tail++;
+    }
+    final room = max - head - tail;
+    if (room <= 0) return oldValue;
+    final inserted = now.sublist(head, now.length - tail);
+    final keep = inserted.length < room ? inserted.length : room;
+    final left = String.fromCharCodes([
+      ...now.sublist(0, head),
+      ...inserted.take(keep),
+    ]);
+    final right = String.fromCharCodes(now.sublist(now.length - tail));
+    return TextEditingValue(
+      text: left + right,
+      selection: TextSelection.collapsed(offset: left.length),
+    );
+  }
+
+  // 앞 값도 한도를 넘었을 때(조합이 끝난 순간 등): 끝에서 자른다.
+  TextEditingValue _cutTail(List<int> runes, TextSelection sel) {
     final cut = String.fromCharCodes(runes.take(max));
     int clampOffset(int o) => o < 0 ? o : (o > cut.length ? cut.length : o);
-    final sel = newValue.selection;
     return TextEditingValue(
       text: cut,
       selection: sel.copyWith(

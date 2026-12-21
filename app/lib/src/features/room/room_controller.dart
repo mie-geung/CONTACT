@@ -26,8 +26,8 @@ const int sendingFailAfterMs = 30 * 1000;
 /// 남은 비율이 이보다 작아지면 말풍선을 흐리게 한다(제안).
 const double fadeStartFraction = 0.1;
 
-/// 흐림의 가장 낮은 불투명도(남은 비율 0일 때, 제안).
-const double fadeMinOpacity = 0.4;
+/// 흐림의 가장 낮은 불투명도(남은 비율 0일 때). 디자인의 흐린 말풍선(약 0.35)에 맞춤(S6b 넓은 검정 7번).
+const double fadeMinOpacity = 0.35;
 
 /// 방 시간을 모를 때 쓰는 값(24시간).
 const int fallbackTtlSeconds = 86400;
@@ -40,7 +40,7 @@ double remainingFraction(int expiresAt, int ttlSeconds, int nowMs) {
   return r.clamp(0.0, 1.0);
 }
 
-/// 말풍선 불투명도: 남은 비율 r 이 0.1 이상이면 1.0, 그 아래는 0.4 + 0.6 × (r / 0.1) (직선, 제안).
+/// 말풍선 불투명도: 남은 비율 r 이 0.1 이상이면 1.0, 그 아래는 0.35 + 0.65 × (r / 0.1) (직선, 제안).
 double fadeOpacity(double r) {
   if (r >= fadeStartFraction) return 1.0;
   final v = fadeMinOpacity + (1 - fadeMinOpacity) * (r / fadeStartFraction);
@@ -122,10 +122,24 @@ class RoomController extends ChangeNotifier {
   int get nowMs => _nowMs;
 
   /// 화면에 그릴 메시지(살아 있는 글, 오래된 것 → 최신).
-  List<ChatMessage> get messages => [
-    for (final m in _alive)
-      if (m.kind == 'text') m,
-  ];
+  ///
+  /// 그리기 직전에도 **지금 시계**로 한 번 더 거른다: 기기 시계가 앞으로 바뀌었거나 타이머가 늦어 마지막
+  /// 다시 계산 뒤에 만료된 글이 그 사이 다른 이유(입력·스크롤)로 다시 그려질 때 보이지 않게(S6b 넓은 검정
+  /// 3번). 참조는 [hasStale] 를 본 화면이 그린 뒤 [recompute] 로 버린다.
+  List<ChatMessage> get messages {
+    final now = clock.now().millisecondsSinceEpoch;
+    return [
+      for (final m in _alive)
+        if (m.kind == 'text' && m.expiresAt > now) m,
+    ];
+  }
+
+  /// 마지막 다시 계산 뒤 지금 시계로 이미 만료된 글이 남아 있는지(화면이 그린 뒤 [recompute] 를 부름).
+  bool get hasStale {
+    if (_disposed) return false;
+    final now = clock.now().millisecondsSinceEpoch;
+    return _alive.any((m) => m.expiresAt <= now);
+  }
 
   /// 방 시간(초).
   int get roomTtl => _room?.roomTtl ?? fallbackTtlSeconds;

@@ -392,7 +392,7 @@ abstract class AppLocalizations {
   /// **'Photos taken with another device\'s camera can\'t be blocked.'**
   String get captureCameraNotice;
 
-  /// 대화 목록 아래 가운데 작은 회색 설명(방이 하나 이상일 때). 영어는 디자인 그대로, 한국어는 (제안).
+  /// 대화 목록 아래 가운데 작은 회색 설명(방이 하나 이상일 때). 영어·한국어 모두 디자인 문구 그대로(contact-v2-english 둘째, contact-v2-1 셋째).
   ///
   /// In en, this message translates to:
   /// **'The small ring shows time left until the next message disappears.'**
@@ -476,7 +476,7 @@ abstract class AppLocalizations {
   /// **'Delete from this device'**
   String get roomDeleteThisDevice;
 
-  /// 남은 시간 링 이름표(화면 읽기용). (제안)
+  /// 남은 시간 링 이름표(화면 읽기용). (제안) 링 설명 디자인 문구에 맞춤.
   ///
   /// In en, this message translates to:
   /// **'Time left until the next message disappears'**

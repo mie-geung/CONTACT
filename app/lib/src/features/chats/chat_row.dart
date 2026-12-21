@@ -32,8 +32,14 @@ class ChatRow extends StatelessWidget {
     final l10n = AppLocalizations.of(context);
     final c = chat;
     final cleared = c.cleared;
+    final exp = c.earliestExpiresAt;
+    // 가장 이른 만료가 이미 지났는데 아직 다시 읽지 못했으면(읽기 실패 등) 미리보기 메시지가 사라졌을 수
+    // 있다: 미리보기·시각·링을 비워 흔적을 남기지 않는다(다음 읽기에서 제 모양으로).
+    final stale = exp != null && exp <= nowMs;
     final String preview;
-    if (cleared) {
+    if (stale) {
+      preview = '';
+    } else if (cleared) {
       preview = l10n.chatsCleared;
     } else if (c.lastKind == 'photo') {
       preview = l10n.previewPhoto;
@@ -43,15 +49,14 @@ class ChatRow extends StatelessWidget {
       preview = '';
     }
     final last = c.lastSortAt;
-    final time = cleared || last == null
+    final time = cleared || stale || last == null
         ? ''
         : chatListTime(
             DateTime.fromMillisecondsSinceEpoch(last),
             DateTime.fromMillisecondsSinceEpoch(nowMs),
             l10n,
           );
-    final exp = c.earliestExpiresAt;
-    final fraction = exp == null
+    final fraction = exp == null || stale
         ? 0.0
         : remainingFraction(exp, c.earliestTtl ?? c.roomTtl, nowMs);
     final remaining = exp == null || exp <= nowMs ? null : exp - nowMs;

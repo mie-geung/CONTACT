@@ -45,6 +45,9 @@ class FakeChatService implements ChatService {
   /// 지우기 결과.
   DeleteResult deleteResult = DeleteResult.everyone;
 
+  /// 이 값이 있으면 `chats()` 가 이것을 던진다(목록 읽기 실패 시험).
+  Object? chatsError;
+
   /// 메시지 읽기를 붙잡는 문.
   Completer<void>? messagesGate;
 
@@ -69,6 +72,8 @@ class FakeChatService implements ChatService {
   @override
   Future<List<ChatSummary>> chats() async {
     chatsCalls++;
+    final err = chatsError;
+    if (err != null) throw err;
     return [...summaries];
   }
 

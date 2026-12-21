@@ -162,14 +162,17 @@ void main() {
       'The small ring shows time left until the next message disappears.',
     );
     expect(tester.widget<Text>(_k('chats.ringHint')).style, AppText.caption);
-    // 마지막 줄 아래 32 띄움.
+    // 마지막 줄 아래 20 띄움(디자인 약 63pt, S6b 넓은 검정 7번).
     expect(
       tester.getTopLeft(_k('chats.ringHint')).dy -
           tester.getBottomLeft(_k('chats.room.han')).dy,
-      AppSpace.s32,
+      AppSpace.s20,
     );
     await open(tester, locale: const Locale('ko'));
-    expect(textOf(tester, 'chats.ringHint'), '작은 원은 다음 메시지가 사라질 때까지 남은 시간이에요.');
+    expect(
+      textOf(tester, 'chats.ringHint'),
+      '오른쪽 작은 원은 가장 먼저 사라질 메시지까지 남은 시간이에요.',
+    );
   });
 
   testWidgets('chats_redraw_each_minute_and_at_expiry', (tester) async {
@@ -247,6 +250,91 @@ void main() {
     expect(
       tester.getSize(_k('chats.room.mom')).height,
       greaterThan(AppSpace.s16 * 2 + 15 * 2 * 2),
+    );
+  });
+
+  // S6b 넓은 검정 1번: 읽기가 실패해도 다시 그리기 타이머가 다시 걸리고, 가장 이른 만료가 지난 줄은
+  // 미리보기·시각을 비운다(만료된 글의 흔적이 목록에 남지 않게).
+  testWidgets('chats_read_failure_keeps_timer', (tester) async {
+    final now = h.chat.nowMs;
+    h.chat.addRoom(
+      summary(
+        'a',
+        'A',
+        lastKind: 'text',
+        preview: 'secret',
+        lastSortAt: now,
+        earliestExpiresAt: now + 30 * 1000,
+        earliestTtl: 3600,
+      ),
+    );
+    await open(tester);
+    expect(textOf(tester, 'chats.preview.a'), 'secret');
+    final base = h.chat.chatsCalls;
+    // 만료 순간의 다시 읽기가 실패한다.
+    h.chat.chatsError = StateError('db locked');
+    await h.advance(tester, const Duration(seconds: 30));
+    expect(h.chat.chatsCalls, base + 1);
+    // 미리보기·시각이 비고 링도 비율 0, 읽을 값 없음.
+    expect(textOf(tester, 'chats.preview.a'), isEmpty);
+    expect(textOf(tester, 'chats.time.a'), isEmpty);
+    expect(ring(tester, 'a').fraction, 0);
+    expect(ring(tester, 'a').semanticsValue, isNull);
+    expect(find.text('secret'), findsNothing);
+    // 실패가 이어져도 헛돌지 않고 1분마다 다시 읽는다.
+    await h.advance(tester, const Duration(seconds: 59));
+    expect(h.chat.chatsCalls, base + 1);
+    await h.advance(tester, const Duration(seconds: 1));
+    expect(h.chat.chatsCalls, base + 2);
+    // 읽기가 되살아나면 제 모양(사라진 대화).
+    h.chat.chatsError = null;
+    h.chat.replaceRoom(summary('a', 'A'));
+    await h.advance(tester, const Duration(minutes: 1));
+    expect(h.chat.chatsCalls, base + 3);
+    expect(textOf(tester, 'chats.preview.a'), 'Chat cleared');
+  });
+
+  // 엔진이 돌려준 요약에 이미 지난 만료가 있으면 그 줄을 비우고 1초 뒤 다시 읽는다(바로 다시 읽으며 헛돌지 않음).
+  testWidgets('chats_stale_summary_retries_soon_without_busy_loop', (
+    tester,
+  ) async {
+    final now = h.chat.nowMs;
+    h.chat.addRoom(
+      summary(
+        'a',
+        'A',
+        lastKind: 'text',
+        preview: 'old',
+        lastSortAt: now - 1000,
+        earliestExpiresAt: now,
+        earliestTtl: 3600,
+      ),
+    );
+    await open(tester);
+    expect(textOf(tester, 'chats.preview.a'), isEmpty);
+    final base = h.chat.chatsCalls;
+    await tester.pump();
+    expect(h.chat.chatsCalls, base);
+    h.chat.replaceRoom(summary('a', 'A'));
+    await h.advance(tester, const Duration(seconds: 1));
+    expect(h.chat.chatsCalls, base + 1);
+    expect(textOf(tester, 'chats.preview.a'), 'Chat cleared');
+  });
+
+  // S6b 넓은 검정 6·7번: 한국어 링 설명은 디자인처럼 한 줄, 영어는 두 줄. 제목 줄 아래 8.
+  testWidgets('chats_design_spacing', (tester) async {
+    designRooms();
+    await open(tester);
+    final hint = tester.widget<Padding>(
+      find
+          .ancestor(of: _k('chats.ringHint'), matching: find.byType(Padding))
+          .first,
+    );
+    expect(hint.padding, const EdgeInsets.fromLTRB(20, 20, 20, 24));
+    expect(
+      tester.getTopLeft(_k('chats.room.mia')).dy -
+          tester.getBottomLeft(_k('chats.header')).dy,
+      AppSpace.s8,
     );
   });
 }

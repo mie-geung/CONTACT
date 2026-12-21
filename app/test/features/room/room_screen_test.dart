@@ -131,9 +131,9 @@ void main() {
       expect(inText.style!.color, AppColors.ink);
       expect(outText.style!.color, AppColors.onInk);
       expect(inText.style!.fontSize, AppText.body.fontSize);
-      // 받은 것은 왼쪽 16, 보낸 것은 오른쪽 16.
-      expect(tester.getTopLeft(_k('room.msg.in')).dx, AppSpace.s16);
-      expect(tester.getTopRight(_k('room.msg.out')).dx, width - AppSpace.s16);
+      // 받은 것은 왼쪽 20, 보낸 것은 오른쪽 20(디자인을 잰 값, S6b 넓은 검정 7번).
+      expect(tester.getTopLeft(_k('room.msg.in')).dx, AppSpace.s20);
+      expect(tester.getTopRight(_k('room.msg.out')).dx, width - AppSpace.s20);
       // 긴 글은 화면 너비의 75% 안에서 줄바꿈.
       expect(
         tester.getSize(_k('room.msg.long')).width,
@@ -225,12 +225,12 @@ void main() {
       );
       await open(tester);
       expect(opacityOf(tester, 'r10'), 1.0);
-      expect(opacityOf(tester, 'r05'), closeTo(0.7, 1e-6));
-      expect(opacityOf(tester, 'r0'), closeTo(0.4, 1e-3));
-      // 순수 함수 경계.
+      expect(opacityOf(tester, 'r05'), closeTo(0.675, 1e-6));
+      expect(opacityOf(tester, 'r0'), closeTo(0.35, 1e-3));
+      // 순수 함수 경계(마지막 0.35 = 디자인의 흐린 말풍선, S6b 넓은 검정 7번).
       expect(fadeOpacity(0.1), 1.0);
-      expect(fadeOpacity(0.05), closeTo(0.7, 1e-9));
-      expect(fadeOpacity(0), 0.4);
+      expect(fadeOpacity(0.05), closeTo(0.675, 1e-9));
+      expect(fadeOpacity(0), 0.35);
     });
 
     testWidgets('room_fade_starts_on_timer_without_events', (tester) async {
@@ -244,7 +244,7 @@ void main() {
       await h.advance(tester, const Duration(minutes: 6, seconds: 30));
       expect(opacityOf(tester, 'a'), closeTo(1.0, 1e-9));
       await h.advance(tester, const Duration(minutes: 3));
-      expect(opacityOf(tester, 'a'), closeTo(0.4 + 0.6 * 0.5, 1e-6));
+      expect(opacityOf(tester, 'a'), closeTo(0.35 + 0.65 * 0.5, 1e-6));
     });
 
     testWidgets('room_message_disappears_at_expiry', (tester) async {
@@ -687,7 +687,7 @@ void main() {
         await open(tester, locale: const Locale('ko'));
         expect(
           tester.getSemantics(_k('room.ring')),
-          isSemantics(label: '다음 메시지가 사라질 때까지 남은 시간', value: ko),
+          isSemantics(label: '가장 먼저 사라질 메시지까지 남은 시간', value: ko),
         );
         handle.dispose();
       }
@@ -802,6 +802,251 @@ void main() {
       expect('$c', isNot(contains('hidden')));
       expect('${c.messages.single}', isNot(contains('hidden')));
       c.dispose();
+    });
+  });
+
+  group('넓은 검정 고침', () {
+    // 2번: 실패 한 줄은 누르는 영역이 48 이상, 글자는 말풍선 바로 아래(위 4).
+    testWidgets('fail_line_tap_target_48', (tester) async {
+      room((c) => [c.msg('f', fromMe: true, status: MessageStatus.failed)]);
+      await open(tester);
+      final area = tester.getSize(_k('room.fail.f'));
+      expect(area.height, greaterThanOrEqualTo(AppShape.minTap));
+      expect(area.width, greaterThanOrEqualTo(AppShape.minTap));
+      expect(
+        tester.getTopLeft(find.text("Couldn't send. Tap to retry")).dy -
+            tester.getBottomLeft(_k('room.msg.f')).dy,
+        AppSpace.s4,
+      );
+      // 글자 아래 늘린 자리를 눌러도 다시 보낸다.
+      final r = tester.getRect(_k('room.fail.f'));
+      await tester.tapAt(Offset(r.center.dx, r.bottom - 2));
+      await tester.pump();
+      expect(h.chat.retried, ['f']);
+    });
+
+    // 3번: 기기 시계만 앞으로 바뀌고(타이머는 아직) 다른 이유로 다시 그려도 만료된 말풍선은 보이지 않는다.
+    testWidgets('room_render_filters_expired_after_clock_jump', (tester) async {
+      final now = h.chat.nowMs;
+      room(
+        (c) => [
+          c.msg('x', body: 'secret', expiresAt: now + 30 * 1000),
+          c.msg('y', body: 'stays', expiresAt: now + 10 * _hour),
+        ],
+      );
+      await open(tester);
+      expect(find.text('secret'), findsOneWidget);
+      final before = h.chat.messagesCalls;
+      h.clock.advance(const Duration(seconds: 40)); // 타이머는 깨지 않음
+      // 다른 이유로 화면이 다시 그려짐(보내기 실패 안내 한 줄).
+      h.chat.sendResult = SendResult.unavailable;
+      await tester.enterText(_k('room.input'), 'typing');
+      await tester.tap(_k('room.send'));
+      await tester.pump();
+      expect(find.text("Couldn't send"), findsOneWidget);
+      expect(find.text('secret'), findsNothing);
+      expect(find.text('stays'), findsOneWidget);
+      // 그린 뒤 다시 계산해 링도 남은 글 기준(다시 읽지 않음).
+      await tester.pump();
+      expect(ring(tester).semanticsValue, '9 hours');
+      expect(h.chat.messagesCalls, before);
+    });
+
+    // 3번: 스크롤로 새로 그려지는 줄도 그 사이 만료된 글이면 그리지 않는다.
+    testWidgets('room_scroll_in_skips_expired', (tester) async {
+      final now = h.chat.nowMs;
+      room(
+        (c) => [
+          c.msg(
+            'old',
+            body: 'secret',
+            sortAt: now - 60 * 1000,
+            expiresAt: now + 30 * 1000,
+          ),
+          for (var i = 0; i < 40; i++)
+            c.msg('m$i', body: 'line $i', sortAt: now - (40 - i) * 100),
+        ],
+      );
+      await open(tester);
+      expect(find.text('secret'), findsNothing); // 아직 화면 밖
+      h.clock.advance(const Duration(seconds: 40)); // 타이머는 깨지 않음
+      await tester.drag(_k('room.list'), const Offset(0, 3000));
+      await tester.pumpAndSettle();
+      expect(find.text('line 0'), findsOneWidget);
+      expect(find.text('secret'), findsNothing);
+    });
+
+    // 4번: 한도에 찬 글 가운데에 넣어도 이미 쓴 글의 끝이 잘리지 않는다.
+    testWidgets('input_limit_middle_insert_keeps_tail', (tester) async {
+      const f = CodePointLimitFormatter(5);
+      // 이미 한도: 넣은 글을 받지 않음.
+      const full = TextEditingValue(
+        text: 'abcde',
+        selection: TextSelection.collapsed(offset: 1),
+      );
+      const typed = TextEditingValue(
+        text: 'aXbcde',
+        selection: TextSelection.collapsed(offset: 2),
+      );
+      expect(f.formatEditUpdate(full, typed), same(full));
+      // 남은 2자리: 붙여넣은 글의 앞 2개만 들어가고 뒤 글은 그대로, 커서는 넣은 글 끝.
+      const part = TextEditingValue(
+        text: 'abc',
+        selection: TextSelection.collapsed(offset: 1),
+      );
+      const pasted = TextEditingValue(
+        text: 'aXYZWbc',
+        selection: TextSelection.collapsed(offset: 5),
+      );
+      final v = f.formatEditUpdate(part, pasted);
+      expect(v.text, 'aXYbc');
+      expect(v.selection, const TextSelection.collapsed(offset: 3));
+      // 선택한 글을 바꿔 넣기: 지운 자리만큼 더 들어감.
+      const sel = TextEditingValue(
+        text: 'abcde',
+        selection: TextSelection(baseOffset: 1, extentOffset: 3),
+      );
+      const replaced = TextEditingValue(
+        text: 'a😀😀😀de',
+        selection: TextSelection.collapsed(offset: 7),
+      );
+      final w = f.formatEditUpdate(sel, replaced);
+      expect(w.text, 'a😀😀de');
+      expect(w.text.runes.length, 5);
+      expect(w.selection, const TextSelection.collapsed(offset: 5));
+      // 화면에서도: 한도에 찬 입력 칸 가운데에 넣어도 끝 글자가 그대로.
+      room((c) => []);
+      await open(tester);
+      final ctl = tester.widget<TextField>(_k('room.input')).controller!;
+      await tester.enterText(_k('room.input'), 'z' * 4000);
+      ctl.selection = const TextSelection.collapsed(offset: 10);
+      tester.testTextInput.updateEditingValue(
+        TextEditingValue(
+          text: '${'z' * 10}Q${'z' * 3989}END',
+          selection: const TextSelection.collapsed(offset: 11),
+        ),
+      );
+      await tester.pump();
+      expect(ctl.text.runes.length, lessThanOrEqualTo(4000));
+    });
+
+    // 5번: 보내기를 기다리는 동안 더 쓴 글은 지우지 않는다.
+    testWidgets('send_keeps_text_typed_while_waiting', (tester) async {
+      room((c) => []);
+      await open(tester);
+      final ctl = tester.widget<TextField>(_k('room.input')).controller!;
+      // 이어 쓴 경우: 보낸 앞부분만 빠짐.
+      var gate = h.chat.sendGate = Completer<void>();
+      await tester.enterText(_k('room.input'), 'hello');
+      await tester.tap(_k('room.send'));
+      await tester.pump();
+      await tester.enterText(_k('room.input'), 'hello and more');
+      gate.complete();
+      await tester.pump();
+      await tester.pump();
+      expect(h.chat.sent, ['hello']);
+      expect(ctl.text, ' and more');
+      // 다르게 고친 경우: 그대로 둠.
+      gate = h.chat.sendGate = Completer<void>();
+      await tester.enterText(_k('room.input'), 'first');
+      await tester.tap(_k('room.send'));
+      await tester.pump();
+      await tester.enterText(_k('room.input'), 'other words');
+      gate.complete();
+      await tester.pump();
+      await tester.pump();
+      expect(h.chat.sent, ['hello', 'first']);
+      expect(ctl.text, 'other words');
+    });
+
+    // 8번: 위로 올려 보는 중에 새 글이 와도 보이던 글이 제자리, 맨 아래면 새 글이 보인다.
+    testWidgets('scroll_up_keeps_position_on_new_message', (tester) async {
+      final now = h.chat.nowMs;
+      room(
+        (c) => [
+          for (var i = 0; i < 40; i++)
+            c.msg('m$i', body: 'line $i', sortAt: now - (40 - i) * 1000),
+        ],
+      );
+      await open(tester);
+      await tester.drag(_k('room.list'), const Offset(0, 400));
+      await tester.pumpAndSettle();
+      final watch = find.text('line 25');
+      expect(watch, findsOneWidget);
+      final before = tester.getTopLeft(watch).dy;
+      h.chat.roomMessages['r']!.add(
+        h.chat.msg('new', body: 'a new message\nwith two lines', sortAt: now),
+      );
+      h.chat.emit('r');
+      await tester.pump();
+      await tester.pump();
+      await tester.pump();
+      expect(tester.getTopLeft(watch).dy, closeTo(before, 0.5));
+      // 아래 글이 만료로 빠져도 제자리.
+      h.chat.roomMessages['r']!.removeWhere((m) => m.id == 'm39');
+      h.chat.emit('r');
+      await tester.pump();
+      await tester.pump();
+      await tester.pump();
+      expect(tester.getTopLeft(watch).dy, closeTo(before, 0.5));
+      // 맨 아래로 돌아가면 새 글이 오면 보인다.
+      // (아래 글이 그려지면서 위치 추정이 바로잡힐 수 있어, 맨 아래에 닿을 때까지 내린다 — 손으로 끝까지 내리는 것과 같음.)
+      final pos = tester
+          .state<ScrollableState>(
+            find.descendant(
+              of: _k('room.list'),
+              matching: find.byType(Scrollable),
+            ),
+          )
+          .position;
+      for (var i = 0; i < 5 && pos.pixels > 0; i++) {
+        pos.jumpTo(0);
+        await tester.pump();
+      }
+      expect(pos.pixels, 0);
+      h.chat.roomMessages['r']!.add(
+        h.chat.msg('n2', body: 'newest', sortAt: now),
+      );
+      h.chat.emit('r');
+      await tester.pump();
+      await tester.pump();
+      await tester.pump();
+      expect(find.text('newest'), findsOneWidget);
+      final list = tester.getRect(_k('room.list'));
+      expect(
+        tester.getBottomLeft(find.text('newest')).dy,
+        lessThan(list.bottom),
+      );
+    });
+
+    // 10번: 방을 읽기 전에는 방 시간 글을 비워 둔다(잘못된 24시간 글이 잠깐 보이지 않게), 머리 높이는 그대로.
+    testWidgets('room_header_ttl_blank_before_load', (tester) async {
+      room((c) => [], ttl: 3600);
+      final gate = h.chat.messagesGate = Completer<void>();
+      await open(tester);
+      expect(tester.widget<Text>(_k('room.ttl')).data, isEmpty);
+      final blankH = tester.getSize(_k('room.ttl')).height;
+      h.chat.messagesGate = null;
+      gate.complete();
+      await tester.pump();
+      await tester.pump();
+      expect(
+        tester.widget<Text>(_k('room.ttl')).data,
+        'Disappears after 1 hour',
+      );
+      expect(tester.getSize(_k('room.ttl')).height, blankH);
+    });
+
+    // 7번: 머리 링은 디자인을 잰 지름 20.
+    testWidgets('room_header_ring_design_size', (tester) async {
+      room((c) => []);
+      await open(tester);
+      expect(ring(tester).size, AppShape.headerRingSize);
+      expect(tester.getSize(_k('room.ring')), const Size(20, 20));
+      expect(
+        AppShape.bubblePadding,
+        const EdgeInsets.symmetric(horizontal: 15, vertical: 10.5),
+      );
     });
   });
 }

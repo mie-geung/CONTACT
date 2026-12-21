@@ -3,7 +3,7 @@
 // 왼쪽 큰 제목 "대화", 오른쪽 + (S5: 친구 연결 화면 4 로). 톱니는 S11 에서 보이게 한다(눌러도 아무 일 없는
 // 버튼을 두지 않으려고 지금은 숨김). 대화가 없으면 가운데 회색 한 줄((제안) "+ 를 눌러 친구를 연결하세요").
 // 방 줄(S6b, [ChatRow]): 이름·미리보기·시각·남은 시간 링. 방이 하나 이상이면 목록 아래 가운데 작은 회색 설명
-// "작은 원은 다음 메시지가 사라질 때까지 남은 시간이에요."
+// "오른쪽 작은 원은 가장 먼저 사라질 메시지까지 남은 시간이에요."(디자인 문구)
 // 다시 그리기: 대화 엔진의 `changes`(받기·보내기·만료 sweep)와, 1분마다·다음 만료 때 도는 타이머(링·사라진
 // 대화), 앱이 앞으로 돌아올 때. 다시 읽기는 한 번에 하나만(도는 동안 들어온 요청은 끝난 뒤 한 번 더).
 // 친구 연결 기능([PairingScope])이 없으면(S4 시험) + 를 숨긴다. 대화 기능([PairingScope.chat])이 없으면(친구
@@ -23,6 +23,9 @@ import '../pairing/pairing_service.dart';
 import '../room/chat_service.dart';
 import '../room/room_controller.dart' show SerialReload, redrawEveryMs;
 import 'chat_row.dart';
+
+/// 목록 요약에 이미 지난 만료가 있으면 이만큼 뒤에 다시 읽는다.
+const int staleRetryMs = 1000;
 
 class ChatsScreen extends StatefulWidget {
   const ChatsScreen({super.key});
@@ -72,7 +75,19 @@ class _ChatsScreenState extends State<ChatsScreen> with WidgetsBindingObserver {
     if (s == null) return;
     final chat = _chat;
     if (chat != null) {
-      final list = await chat.chats();
+      final List<ChatSummary> list;
+      try {
+        list = await chat.chats();
+      } catch (_) {
+        // 읽기 실패(DB 잠김 등)여도 타이머는 다시 건다 — 안 그러면 다른 사건이 올 때까지 다시 읽지 않아
+        // 만료된 메시지의 미리보기가 남는다(S6b 넓은 검정 1번). "지금"도 새로 잡아, 가장 이른 만료가
+        // 지난 줄은 [ChatRow] 가 미리보기·시각을 비운다. 다시 읽기는 1분 뒤(실패가 이어져도 헛돌지 않게).
+        if (!mounted) return;
+        final now = chat.clock.now().millisecondsSinceEpoch;
+        setState(() => _nowMs = now);
+        _arm(now, failed: true);
+        return;
+      }
       if (!mounted) return;
       final now = chat.clock.now().millisecondsSinceEpoch;
       setState(() {
@@ -87,11 +102,18 @@ class _ChatsScreenState extends State<ChatsScreen> with WidgetsBindingObserver {
   }
 
   // 1분 뒤(링) 또는 가장 이른 만료(사라진 대화로 바뀜) 가운데 이른 때 다시 읽는다.
-  void _arm(int now) {
+  // 이미 지난 만료는 바로 다시 읽지 않고 1초 뒤에(같은 결과로 헛돌지 않게). 읽기가 실패했으면([failed])
+  // 지난 만료는 보지 않고 1분 뒤에 다시 읽는다(그 줄은 이미 비워 보임).
+  void _arm(int now, {bool failed = false}) {
     var next = now + redrawEveryMs;
     for (final c in _chats) {
-      final e = c.earliestExpiresAt;
-      if (e != null && e < next) next = e;
+      var e = c.earliestExpiresAt;
+      if (e == null) continue;
+      if (e <= now) {
+        if (failed) continue;
+        e = now + staleRetryMs;
+      }
+      if (e < next) next = e;
     }
     _timer?.arm(next, () => unawaited(_load()));
   }
@@ -135,11 +157,12 @@ class _ChatsScreenState extends State<ChatsScreen> with WidgetsBindingObserver {
           slivers: [
             SliverToBoxAdapter(
               child: Padding(
+                // 아래 8: 제목에서 첫 줄 이름까지 디자인 값(약 58)에 맞춤(S6b 넓은 검정 7번).
                 padding: const EdgeInsets.fromLTRB(
                   AppSpace.screenH,
                   AppSpace.s8,
                   AppSpace.s12,
-                  0,
+                  AppSpace.s8,
                 ),
                 child: ConstrainedBox(
                   key: const Key('chats.header'),
@@ -213,10 +236,12 @@ class _ChatsScreenState extends State<ChatsScreen> with WidgetsBindingObserver {
               ),
               SliverToBoxAdapter(
                 child: Padding(
+                  // 마지막 줄과 20 띄움·좌우 20: 디자인 값(마지막 줄 → 설명 약 63, 한국어 설명은 한 줄,
+                  // 영어는 두 줄로 꺾임)에 맞춤(S6b 넓은 검정 6·7번).
                   padding: const EdgeInsets.fromLTRB(
-                    AppSpace.s48,
-                    AppSpace.s32,
-                    AppSpace.s48,
+                    AppSpace.s20,
+                    AppSpace.s20,
+                    AppSpace.s20,
                     AppSpace.s24,
                   ),
                   child: Text(

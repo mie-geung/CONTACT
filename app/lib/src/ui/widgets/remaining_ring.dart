@@ -24,7 +24,7 @@ class RemainingRing extends StatelessWidget {
   /// 지름.
   final double size;
 
-  /// 화면 읽기 이름표(예: "다음 메시지가 사라질 때까지 남은 시간").
+  /// 화면 읽기 이름표(예: "Time left until the next message disappears").
   final String? semanticsLabel;
 
   /// 화면 읽기 값(남은 시간 글자, 예: "3시간"). null 이면 링을 읽지 않는다.

@@ -178,7 +178,7 @@ class AppLocalizationsKo extends AppLocalizations {
   String get captureCameraNotice => '다른 기기 카메라로 찍는 것은 막을 수 없어요.';
 
   @override
-  String get chatsRingHint => '작은 원은 다음 메시지가 사라질 때까지 남은 시간이에요.';
+  String get chatsRingHint => '오른쪽 작은 원은 가장 먼저 사라질 메시지까지 남은 시간이에요.';
 
   @override
   String get chatsCleared => '사라진 대화';
@@ -224,7 +224,7 @@ class AppLocalizationsKo extends AppLocalizations {
   String get roomDeleteThisDevice => '이 기기에서 지우기';
 
   @override
-  String get ringLabel => '다음 메시지가 사라질 때까지 남은 시간';
+  String get ringLabel => '가장 먼저 사라질 메시지까지 남은 시간';
 
   @override
   String get ringLessThanMinute => '1분 미만';

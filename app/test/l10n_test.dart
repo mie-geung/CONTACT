@@ -71,7 +71,7 @@ void main() {
     const expected = {
       'chatsRingHint': [
         'The small ring shows time left until the next message disappears.',
-        '작은 원은 다음 메시지가 사라질 때까지 남은 시간이에요.',
+        '오른쪽 작은 원은 가장 먼저 사라질 메시지까지 남은 시간이에요.',
       ],
       'chatsCleared': ['Chat cleared', '사라진 대화'],
       'timeYesterday': ['Yesterday', '어제'],
@@ -91,7 +91,7 @@ void main() {
       'roomDeleteThisDevice': ['Delete from this device', '이 기기에서 지우기'],
       'ringLabel': [
         'Time left until the next message disappears',
-        '다음 메시지가 사라질 때까지 남은 시간',
+        '가장 먼저 사라질 메시지까지 남은 시간',
       ],
       'ringLessThanMinute': ['Less than a minute', '1분 미만'],
     };

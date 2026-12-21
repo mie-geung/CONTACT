@@ -144,10 +144,10 @@ abstract final class AppShape {
   /// 말풍선 둥글기.
   static const double bubbleRadius = 18;
 
-  /// 말풍선 안쪽 여백(좌우 12, 위아래 9).
+  /// 말풍선 안쪽 여백(좌우 15, 위아래 10.5 — 한 줄 말풍선 높이 약 42). 디자인을 잰 값(S6b 넓은 검정 7번).
   static const EdgeInsets bubblePadding = EdgeInsets.symmetric(
-    horizontal: 12,
-    vertical: 9,
+    horizontal: 15,
+    vertical: 10.5,
   );
 
   /// 입력 칸 높이·둥글기.
@@ -168,6 +168,9 @@ abstract final class AppShape {
 
   /// 남은 시간 링 지름·선 굵기.
   static const double ringSize = 16;
+
+  /// 대화방 머리의 남은 시간 링 지름(디자인을 잰 값 약 20, S6b 넓은 검정 7번).
+  static const double headerRingSize = 20;
   static const double ringStroke = 1.5;
 
   /// 아래에서 올라오는 시트의 위쪽 둥글기.
