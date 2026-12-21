@@ -71,4 +71,4 @@
 
 ## 8. CI 복구 후 확인
 GitHub Actions 가 결제 문제로 일부 작업을 시작하지 못한 동안(2026-12-21~) 머지된 PR 은 로컬 검사만 통과했다. CI 가 돌아오면 확인한다.
-- ☐ PR #7(S9a 캡처 막기) Android 빌드(android-build) 미확인 — iOS 빌드는 통과.
+- ☐ PR #7(S9a 캡처 막기) Android 빌드(android-build) 미확인. iOS 빌드는 cbdebb5 에서 통과했으나 넓은 검정 고침(dd948f4)으로 `ScreenGuard.swift` 가 바뀌어 iOS 빌드(ios-build)도 다시 확인 필요.
