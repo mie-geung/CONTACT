@@ -1,7 +1,7 @@
 // Package api 는 서버의 HTTP 주소(경로)와 공통 처리를 모아 둔다.
 //
-// 모든 경로는 NewRouter 한 곳에서 등록한다. 지금은 /healthz 뿐이고,
-// 나중에 /v1/(API, S2 이후)과 정적 웹 페이지(-web-dir, S5)를 여기에 나눠 단다.
+// 모든 경로는 server.go 의 New 한 곳에서 등록한다: /healthz, /v1/(API),
+// 나중에 정적 웹 페이지(-web-dir, S5).
 //
 // 접속 로그 미들웨어는 일부러 만들지 않는다: 서버는 누가 언제 어디서 접속했는지
 // (IP·경로·시각)를 남기지 않는다는 약속이 있다(CLAUDE.md, PLAN). 요청 내용도 찍지 않는다.
@@ -9,44 +9,19 @@ package api
 
 import (
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"path"
+	"runtime/debug"
 	"strconv"
 	"strings"
 
 	"github.com/mie-geung/contact/server/internal/clock"
 )
 
-// Config 는 라우터가 쓰는 것들이다.
-type Config struct {
-	// Clock 은 X-Contact-Now 헤더 값을 읽는 시계. 비어 있으면 실제 시계.
-	Clock clock.Clock
-}
-
-// NewRouter 는 모든 경로를 등록한 http.Handler 를 만든다.
+// NewRouter 는 모든 경로를 등록한 http.Handler 를 만든다(New(cfg) 와 같음).
 // 돌려주는 핸들러는 모든 응답(404·405·서버 내부 오류 포함)에 공통 헤더를 붙인다.
-func NewRouter(cfg Config) http.Handler {
-	clk := cfg.Clock
-	if clk == nil {
-		clk = clock.Real{}
-	}
-
-	mux := http.NewServeMux()
-
-	// 살아 있는지 확인(Cloudflare Tunnel·사람이 확인용).
-	mux.Handle("/healthz", allowMethods(healthHandler(), http.MethodGet, http.MethodHead))
-
-	// 나중에 붙일 자리:
-	//   mux.Handle("/v1/", …)  — 서버 API (S2 이후)
-	//   mux.Handle("/", …)     — -web-dir 정적 페이지 (S5, 켰을 때만)
-
-	// 그 밖의 모든 경로는 404.
-	mux.Handle("/", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		WriteError(w, http.StatusNotFound, "not_found")
-	}))
-
-	return commonHeaders(clk, recoverPanic(rejectUncleanPath(mux)))
-}
+func NewRouter(cfg Config) http.Handler { return New(cfg) }
 
 // rejectUncleanPath 는 정리되지 않은 경로(//healthz, /./healthz, /a/../healthz 등)를
 // 404 JSON 으로 끝낸다. 그대로 두면 Go ServeMux 가 HTML 본문을 담은 307 리디렉트를
@@ -91,14 +66,20 @@ func commonHeaders(clk clock.Clock, next http.Handler) http.Handler {
 }
 
 // recoverPanic 은 처리 중 panic 이 나도 서버가 죽지 않고 500 을 돌려주게 한다.
-// Go 기본 처리는 panic 을 상대 IP 와 함께 로그에 찍으므로, 여기서 먼저 받아
-// 아무것도 찍지 않는다(요청 내용·IP 를 남기지 않는 약속).
-func recoverPanic(next http.Handler) http.Handler {
+// Go 기본 처리는 panic 을 상대 IP 와 함께 로그에 찍으므로, 여기서 먼저 받는다.
+func recoverPanic(next http.Handler) http.Handler { return recoverPanicLog(nil, next) }
+
+// recoverPanicLog 는 recoverPanic 과 같고, logger 가 있으면 "panic" 과 호출 스택만 남긴다
+// (요청 내용·경로·IP·panic 값은 남기지 않음 — 값에 요청 내용이 섞일 수 있어서).
+func recoverPanicLog(logger *slog.Logger, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		defer func() {
 			if v := recover(); v != nil {
 				if v == http.ErrAbortHandler {
 					panic(v)
+				}
+				if logger != nil {
+					logger.Error("panic", "stack", string(debug.Stack()))
 				}
 				WriteError(w, http.StatusInternalServerError, "internal")
 			}
