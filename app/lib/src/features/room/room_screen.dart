@@ -1,8 +1,13 @@
-// 방 화면 I4 (최소, S5). 디자인 `contact-invite-flow-english`·`contact-초대흐름-한국어` 네 번째.
+// 화면 5: 대화방. 디자인 `contact-v2-english` 셋째·`contact-v2-2-대화-사진` 첫째.
 //
-// 머리: 뒤로, 가운데 상대 이름 + 작은 회색 "24시간 뒤 사라져요"(방 시간 1시간·24시간·7일), 오른쪽 빈 링.
-// 메시지가 없을 때 가운데 두 줄: "○○님과 연결됐어요" + 회색 "이 대화의 메시지는 24시간 뒤 사라져요."
-// 이 두 줄은 빈 방 표시이고 저장하지 않는다(PROTOCOL 8장 hello). 입력 칸·+·보내기는 S6.
+// 머리: 뒤로, 가운데 상대 이름 + 작은 회색 "24시간 뒤 사라져요"(방 시간), 오른쪽 링(가장 먼저 사라질 살아 있는
+// 메시지까지 남은 시간). 머리 아래 1px 선.
+// 본문: 위→아래 시간 순(맨 아래가 최신). 첫 메시지 위와 앞 메시지와 5분 넘게 떨어진 메시지 위에 시각 구분 줄.
+// 말풍선은 받은 것 왼쪽·보낸 것 오른쪽, 남은 시간이 10% 아래로 내려가면 흐려진다. 내 말풍선 아래 실패 한 줄
+// ("보내지 못했어요. 눌러서 다시"), 내 말풍선을 길게 누르면 (제안) 지우기 메뉴.
+// 메시지가 하나도 없으면 S5 의 빈 방 두 줄("○○님과 연결됐어요" + 회색 한 줄). 이 두 줄은 저장하지 않는 표시다.
+// 아래: 입력 줄(입력 칸 + 보내기 원). 상대가 서버에서 사라졌으면 입력 줄 대신 "더 보낼 수 없어요" 한 줄.
+// 대화 기능([PairingScope.chat])이 없으면(친구 연결 화면 시험의 가짜) 머리와 빈 방 두 줄만 보인다.
 
 import 'dart:async';
 
@@ -13,7 +18,13 @@ import '../../ui/tokens.dart';
 import '../../ui/widgets/back_button_plain.dart';
 import '../../ui/widgets/remaining_ring.dart';
 import '../pairing/pairing_scope.dart';
-import '../pairing/pairing_service.dart';
+import 'chat_service.dart';
+import 'composer.dart';
+import 'delete_menu.dart';
+import 'message_bubble.dart';
+import 'room_controller.dart';
+import 'system_line.dart';
+import 'time_label.dart';
 
 /// 방 시간(초) → arb select 값.
 String ttlKey(int ttl) => switch (ttl) {
@@ -21,6 +32,9 @@ String ttlKey(int ttl) => switch (ttl) {
   604800 => 'week',
   _ => 'day',
 };
+
+/// 입력 줄 위 안내 한 줄의 종류.
+enum _Notice { tooLong, unavailable }
 
 class RoomScreen extends StatefulWidget {
   const RoomScreen({super.key, required this.roomId});
@@ -31,38 +45,336 @@ class RoomScreen extends StatefulWidget {
   State<RoomScreen> createState() => _RoomScreenState();
 }
 
-class _RoomScreenState extends State<RoomScreen> {
-  RoomSummary? _room;
-  StreamSubscription<RoomChange>? _sub;
+class _RoomScreenState extends State<RoomScreen> with WidgetsBindingObserver {
+  RoomController? _c;
+
+  // 대화 기능이 없을 때(시험의 가짜 백엔드) 쓰는 방 이름·시간.
+  String? _legacyName;
+  int? _legacyTtl;
+
+  final TextEditingController _text = TextEditingController();
+  final FocusNode _focus = FocusNode();
+  final ScrollController _scroll = ScrollController();
+
+  _Notice? _notice;
+  String _noticeFor = '';
+
+  // 지금 화면에 붙어 있는 말풍선 묶음(메시지 id → 상태). 위로 올려 보는 중에 목록이 바뀌어도 보이던 글이
+  // 제자리에 있게 하는 데 쓴다([_captureAnchor]).
+  final Map<String, _ItemAnchorState> _items = {};
+
+  // 그린 뒤 만료된 글을 버리는 다시 계산이 이미 예약됐는지.
+  bool _staleScheduled = false;
+
+  // "맨 아래 따라가기"(S6b 최종 검정 F1). 켜져 있으면 새 글이 와도 맨 아래(최신)에 붙어 있고, 꺼져 있으면
+  // (사용자가 위로 올려 보는 중) 읽던 자리를 지킨다. 글을 보내거나 사용자가 끝까지 내리면 켜지고, 사용자가
+  // 위로 끌어 올리면 꺼진다. 화면 위치(pixels)만으로 판단하면 목록 높이 추정이 바로잡히며 맨 아래인데도
+  // 몇 px 떠 있을 때 "위로 올려 보는 중"으로 잘못 보게 되어 따로 둔다.
+  bool _follow = true;
+
+  // 이 화면이 스스로 스크롤을 옮기는 중인지(그때 나오는 스크롤 알림은 사용자 동작이 아니므로 무시).
+  bool _jumping = false;
+
+  // 사용자 스크롤(끌기·튕김)로 움직인 양의 누계. 자리 적기와 되돌리기 사이에 손가락이 움직인 만큼은
+  // 되돌리지 않으려고 쓴다.
+  double _userMoved = 0;
+
+  // 예약된 자리 되돌리기 묶음 번호. 보내기·맨 아래로 가기 때 올려서 이미 예약된 되돌리기를 취소한다.
+  int _restoreGen = 0;
+
+  // 끄는 중·튕겨 미끄러지는 중에 생긴 되돌릴 양. 그동안 스크롤을 옮기면 손가락·관성이 끊기므로(F2) 모아
+  // 두었다가 스크롤이 멈추면 한 번에 적용한다.
+  double _pendingShift = 0;
+
+  // 맨 아래 맞추기 묶음 번호(새로 시작하면 앞의 것은 멈춤).
+  int _bottomGen = 0;
 
   @override
   void initState() {
     super.initState();
-    final backend = PairingScope.of(context).backend;
-    _sub = backend.changes.listen((c) {
-      if (c.roomId == widget.roomId) unawaited(_load());
-    });
-    unawaited(_load());
+    WidgetsBinding.instance.addObserver(this);
+    final scope = PairingScope.of(context);
+    final chat = scope.chat;
+    if (chat != null) {
+      final c = _c = RoomController(roomId: widget.roomId, chat: chat);
+      c.addListener(_onController);
+      c.start();
+    } else {
+      unawaited(_loadLegacy(scope));
+    }
+    _text.addListener(_onText);
   }
 
-  Future<void> _load() async {
+  Future<void> _loadLegacy(PairingScope scope) async {
     try {
-      final r = await PairingScope.of(context).backend.room(widget.roomId);
-      if (mounted) setState(() => _room = r);
+      final r = await scope.backend.room(widget.roomId);
+      if (mounted && r != null) {
+        setState(() {
+          _legacyName = r.name;
+          _legacyTtl = r.ttl;
+        });
+      }
     } catch (_) {}
+  }
+
+  void _onController() {
+    if (!mounted) return;
+    // 더 보낼 수 없게 되면 키보드를 닫는다.
+    if ((_c?.peerGone ?? false) && _focus.hasFocus) _focus.unfocus();
+    // 글이 모두 사라져 목록이 없어지면(빈 방 두 줄) 다음 목록은 맨 아래에서 새로 시작하므로 따라가기를 다시
+    // 켠다. 꺼진 채로 두면 다시 생긴 목록에서 새 글이 화면 아래 밖으로 밀린다(S6b 최종 검정 2차 N1).
+    if (_c?.messages.isEmpty ?? false) {
+      _follow = true;
+      _pendingShift = 0;
+      _restoreGen++;
+    }
+    final anchor = _follow ? null : _captureAnchor();
+    setState(() {});
+    if (anchor != null) {
+      final gen = _restoreGen;
+      WidgetsBinding.instance.addPostFrameCallback(
+        (_) => _restore(anchor, gen),
+      );
+    } else if (_follow) {
+      // 맨 아래를 따라가는 중이면, 그린 뒤 높이 추정이 바로잡히며 조금 떠 있으면 다시 맨 아래로 맞춘다.
+      _settleBottom(++_bottomGen, _bottomTries, force: false);
+    }
+  }
+
+  // 위로 올려 보는 중이면, 바뀐 뒤에도 남는 말풍선 하나의 화면 위치를 적어 둔다 — 보이는 영역 가운데에 가장
+  // 가까운 것(가장자리 것은 바뀌면서 그려지지 않을 수 있음).
+  _Anchor? _captureAnchor() {
+    final c = _c;
+    if (c == null || !_scroll.hasClients) return null;
+    final view = _scroll.position.context.storageContext.findRenderObject();
+    if (view is! RenderBox || !view.hasSize) return null;
+    final top = view.localToGlobal(Offset.zero).dy;
+    final bottom = top + view.size.height;
+    final mid = (top + bottom) / 2;
+    final keep = {for (final m in c.messages) m.id};
+    _Anchor? best;
+    for (final e in _items.entries) {
+      if (!keep.contains(e.key)) continue;
+      final dy = e.value.globalTop();
+      if (dy == null || dy < top || dy > bottom) continue;
+      if (best == null || (dy - mid).abs() < (best.dy - mid).abs()) {
+        best = _Anchor(e.key, dy, _userMoved);
+      }
+    }
+    return best;
+  }
+
+  // 그린 뒤 그 말풍선이 (목록이 바뀌어서) 움직인 만큼 스크롤을 되돌린다(새 글이 아래에 붙거나 아래 글이 만료로
+  // 빠져도 읽던 자리가 흔들리지 않게, S6b 넓은 검정 8번). 목록은 뒤집혀 있어 offset 이 늘면 내용이 아래로
+  // 내려간다. 그사이 사용자가 스크롤한 만큼은 빼고 계산한다. 끄는 중·미끄러지는 중이면 바로 옮기지 않고
+  // 모아 둔다(F2).
+  void _restore(_Anchor a, int gen) {
+    if (!mounted || gen != _restoreGen || _follow || !_scroll.hasClients) {
+      return;
+    }
+    final dy = _items[a.id]?.globalTop();
+    if (dy == null) return;
+    final delta = a.dy - dy + (_userMoved - a.moved);
+    if (delta.abs() < 0.5) return;
+    if (_scroll.position.isScrollingNotifier.value) {
+      _pendingShift += delta;
+      return;
+    }
+    _shiftBy(delta);
+  }
+
+  // 스크롤을 [delta] 만큼 옮긴다(끝을 넘지 않게).
+  void _shiftBy(double delta) {
+    final p = _scroll.position;
+    _jump((p.pixels + delta).clamp(p.minScrollExtent, p.maxScrollExtent));
+  }
+
+  // 이 화면이 스스로 스크롤을 옮긴다(그때 나오는 알림은 [_onScroll] 이 사용자 동작으로 보지 않음).
+  void _jump(double to) {
+    _jumping = true;
+    try {
+      _scroll.jumpTo(to);
+    } finally {
+      _jumping = false;
+    }
+  }
+
+  // 스크롤 알림으로 "맨 아래 따라가기"를 켜고 끄며, 멈출 때 모아 둔 되돌리기를 적용한다.
+  bool _onScroll(ScrollNotification n) {
+    if (n.depth != 0 || _jumping) return false;
+    if (n is ScrollUpdateNotification) {
+      _userMoved += n.scrollDelta ?? 0;
+      _follow = n.metrics.pixels <= _atBottomSlack;
+    } else if (n is ScrollEndNotification) {
+      _follow = n.metrics.pixels <= _atBottomSlack;
+      if (_follow) {
+        _pendingShift = 0;
+      } else if (_pendingShift != 0) {
+        // 알림을 보내는 도중에 스크롤을 옮기지 않도록 다음 그림 뒤에 적용한다.
+        WidgetsBinding.instance.addPostFrameCallback((_) => _applyPending());
+        WidgetsBinding.instance.ensureVisualUpdate();
+      }
+    }
+    return false;
+  }
+
+  void _applyPending() {
+    if (!mounted || !_scroll.hasClients) return;
+    if (_follow) {
+      _pendingShift = 0;
+      return;
+    }
+    // 그새 다시 끌기 시작했으면 다음 멈춤까지 더 모아 둔다.
+    if (_scroll.position.isScrollingNotifier.value) return;
+    final d = _pendingShift;
+    _pendingShift = 0;
+    if (d.abs() >= 0.5) _shiftBy(d);
+  }
+
+  // 맨 아래로 간다: 예약된 되돌리기를 취소하고, 그린 뒤에도 높이 추정이 바로잡히며 떠 있으면 몇 그림 동안
+  // 다시 맞춘다(한 번의 jumpTo(0) 로는 4~25px 떠 있을 수 있었음, F1).
+  void _toBottom() {
+    _follow = true;
+    _restoreGen++;
+    _pendingShift = 0;
+    if (!_scroll.hasClients) return;
+    _jump(0);
+    _settleBottom(++_bottomGen, _bottomTries, force: true);
+  }
+
+  // 그린 뒤 맨 아래(0)가 아니면 다시 맞춘다. [force] 가 아니면(새 글이 온 때) 사용자가 끄는 중·미끄러지는
+  // 중에는 건드리지 않는다(F2).
+  void _settleBottom(int gen, int left, {required bool force}) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || gen != _bottomGen || !_follow || !_scroll.hasClients) {
+        return;
+      }
+      final p = _scroll.position;
+      if (p.pixels <= p.minScrollExtent) return;
+      if (!force && p.isScrollingNotifier.value) return;
+      _jump(p.minScrollExtent);
+      if (left > 1) _settleBottom(gen, left - 1, force: force);
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
+  }
+
+  /// 맨 아래 맞추기를 다시 해 보는 그림 수 한도.
+  static const int _bottomTries = 6;
+
+  // 그린 뒤 한 번 다시 계산한다(만료된 글의 참조를 버리고 링·타이머를 맞춤). 한 그림에 한 번만 예약.
+  void _dropStaleAfterFrame(RoomController c) {
+    if (_staleScheduled) return;
+    _staleScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _staleScheduled = false;
+      if (mounted) c.recompute();
+    });
+  }
+
+  /// 사용자가 스크롤을 이만큼 안쪽에서 멈추면 맨 아래를 보고 있다고 본다.
+  static const double _atBottomSlack = 0.5;
+
+  // 글을 고치면 입력 줄 위 안내 한 줄이 사라진다.
+  void _onText() {
+    if (_notice != null && _text.text != _noticeFor) {
+      setState(() => _notice = null);
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    // 뒤에 있는 동안 타이머가 늦을 수 있다: 앞으로 오면 바로 다시 계산하고 다시 읽는다.
+    if (state == AppLifecycleState.resumed) {
+      _c?.recompute();
+      unawaited(_c?.reload());
+    }
   }
 
   @override
   void dispose() {
-    unawaited(_sub?.cancel());
+    WidgetsBinding.instance.removeObserver(this);
+    _c?.removeListener(_onController);
+    _c?.dispose();
+    _text.dispose();
+    _focus.dispose();
+    _scroll.dispose();
     super.dispose();
+  }
+
+  Future<void> _send() async {
+    final c = _c;
+    if (c == null || c.sending) return;
+    final text = _text.text;
+    if (text.trim().isEmpty) return;
+    final r = await c.send(text);
+    if (!mounted || r == null) return;
+    switch (r) {
+      case SendResult.queued:
+        _clearSent(text);
+        setState(() => _notice = null);
+        // 보내면 맨 아래로 가고 따라가기를 켠다(엔진이 돌려주기 전에 알린 변경으로 예약된 되돌리기도 취소).
+        _toBottom();
+      case SendResult.empty:
+      case SendResult.recipientGone:
+        break;
+      case SendResult.tooLong:
+        setState(() {
+          _notice = _Notice.tooLong;
+          _noticeFor = _text.text;
+        });
+      case SendResult.unavailable:
+        setState(() {
+          _notice = _Notice.unavailable;
+          _noticeFor = _text.text;
+        });
+    }
+  }
+
+  // 보낸 글만 입력 칸에서 뺀다. 보내기를 기다리는 동안 더 쓴 글은 남긴다(S6b 넓은 검정 5번):
+  // 그대로면 비우고, 보낸 글 뒤에 이어 썼으면 이어 쓴 부분만 남기고, 그 밖에 고쳤으면 건드리지 않는다.
+  void _clearSent(String sent) {
+    final now = _text.text;
+    if (now == sent) {
+      _text.clear();
+    } else if (now.startsWith(sent)) {
+      final rest = now.substring(sent.length);
+      _text.value = TextEditingValue(
+        text: rest,
+        selection: TextSelection.collapsed(offset: rest.length),
+      );
+    }
+  }
+
+  Future<void> _openMenu(ChatMessage m, Rect anchor) async {
+    final c = _c;
+    if (c == null) return;
+    final l10n = AppLocalizations.of(context);
+    final picked = await showDeleteMenu(
+      context,
+      anchor: anchor,
+      label: c.peerGone
+          ? l10n.roomDeleteThisDevice
+          : l10n.roomDeleteForEveryone,
+      watch: c,
+      alive: () => c.contains(m.id),
+    );
+    if (picked == true && mounted) await c.delete(m.id);
   }
 
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
-    final room = _room;
-    final key = room == null ? 'day' : ttlKey(room.ttl);
+    final c = _c;
+    final name = c == null ? _legacyName : c.room?.name;
+    final ttl = c == null ? (_legacyTtl ?? fallbackTtlSeconds) : c.roomTtl;
+    final key = ttlKey(ttl);
+    // 방을 아직 못 읽었으면 방 시간 글을 비워 둔다(기본 24시간 글이 잠깐 틀리게 보이지 않게, S6b 넓은 검정
+    // 10번). 빈 글도 한 줄 높이라 머리 높이는 그대로다.
+    final ttlKnown = c == null ? _legacyTtl != null : c.room != null;
+    final remaining = c?.ringRemainingMs;
+    // 지난 다시 계산 뒤에 만료된 글이 남아 있으면(시계가 앞으로 바뀜·타이머 늦음) 이번 그림에서는
+    // [RoomController.messages] 가 거르고, 그린 뒤 다시 계산해 참조를 버리고 링·타이머를 맞춘다.
+    if (c != null && c.hasStale) _dropStaleAfterFrame(c);
     return Scaffold(
       backgroundColor: AppColors.bg,
       body: SafeArea(
@@ -77,62 +389,294 @@ class _RoomScreenState extends State<RoomScreen> {
                     child: Column(
                       children: [
                         Text(
-                          room?.name ?? '',
+                          name ?? '',
                           key: const Key('room.name'),
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: AppText.heading,
                         ),
                         Text(
-                          l10n.roomDisappears(key),
+                          ttlKnown ? l10n.roomDisappears(key) : '',
                           key: const Key('room.ttl'),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
                           style: AppText.caption,
                         ),
                       ],
                     ),
                   ),
-                  const SizedBox.square(
-                    dimension: 48,
-                    child: Center(child: RemainingRing(fraction: 0)),
+                  SizedBox.square(
+                    dimension: AppShape.minTap,
+                    child: Center(
+                      child: RemainingRing(
+                        key: const Key('room.ring'),
+                        size: AppShape.headerRingSize,
+                        fraction: c?.ringFraction ?? 0,
+                        semanticsLabel: l10n.ringLabel,
+                        semanticsValue: remaining == null
+                            ? null
+                            : remainingText(remaining, l10n),
+                      ),
+                    ),
                   ),
                 ],
               ),
             ),
             Container(height: 1, color: AppColors.line),
-            Expanded(
-              child: room == null
-                  ? const SizedBox.shrink()
-                  : Center(
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: AppSpace.screenH,
-                        ),
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Text(
-                              l10n.roomConnected(room.name),
-                              key: const Key('room.connected'),
-                              textAlign: TextAlign.center,
-                              style: AppText.body.copyWith(
-                                fontWeight: FontWeight.w500,
-                              ),
-                            ),
-                            const SizedBox(height: AppSpace.s4),
-                            Text(
-                              l10n.roomEmptyBody(key),
-                              key: const Key('room.emptyBody'),
-                              textAlign: TextAlign.center,
-                              style: AppText.caption,
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-            ),
+            Expanded(child: _body(context, l10n, name, key)),
+            ..._bottom(l10n),
           ],
         ),
       ),
     );
   }
+
+  Widget _body(
+    BuildContext context,
+    AppLocalizations l10n,
+    String? name,
+    String ttlKeyValue,
+  ) {
+    final c = _c;
+    if (c == null ? name == null : !c.loaded || c.room == null) {
+      return const SizedBox.shrink();
+    }
+    final messages = c?.messages ?? const <ChatMessage>[];
+    if (messages.isEmpty) {
+      return Center(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.symmetric(horizontal: AppSpace.screenH),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                l10n.roomConnected(name ?? ''),
+                key: const Key('room.connected'),
+                textAlign: TextAlign.center,
+                style: AppText.body.copyWith(fontWeight: FontWeight.w500),
+              ),
+              const SizedBox(height: AppSpace.s4),
+              Text(
+                l10n.roomEmptyBody(ttlKeyValue),
+                key: const Key('room.emptyBody'),
+                textAlign: TextAlign.center,
+                style: AppText.caption,
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+    final now = DateTime.fromMillisecondsSinceEpoch(c!.nowMs);
+    final n = messages.length;
+    // 메시지 id → 목록 위치. 새 글이 끼거나 빠져도 기존 줄을 다시 만들지 않고 옮겨 쓰게 해서(높이 추정 오차를
+    // 줄임, F1) 자리 지키기가 정확해진다.
+    final indexOf = <String, int>{
+      for (var k = 0; k < n; k++) messages[k].id: n - 1 - k,
+    };
+    return NotificationListener<ScrollNotification>(
+      onNotification: _onScroll,
+      child: _list(context, l10n, c, messages, now, indexOf),
+    );
+  }
+
+  Widget _list(
+    BuildContext context,
+    AppLocalizations l10n,
+    RoomController c,
+    List<ChatMessage> messages,
+    DateTime now,
+    Map<String, int> indexOf,
+  ) {
+    final n = messages.length;
+    return ListView.builder(
+      key: const Key('room.list'),
+      controller: _scroll,
+      // 맨 아래(최신)에 붙여 둔다. 새 메시지가 오면 맨 아래가 보이고, 위로 올려 보는 중이면 끌어내리지 않는다.
+      reverse: true,
+      // 좌우 20: 디자인의 말풍선 가장자리 여백(약 20)에 맞춤(S6b 넓은 검정 7번).
+      padding: const EdgeInsets.fromLTRB(
+        AppSpace.s20,
+        0,
+        AppSpace.s20,
+        AppSpace.s8,
+      ),
+      itemCount: n,
+      findChildIndexCallback: (key) {
+        if (key is! ValueKey<String>) return null;
+        const prefix = 'room.item.';
+        final v = key.value;
+        if (!v.startsWith(prefix)) return null;
+        return indexOf[v.substring(prefix.length)];
+      },
+      itemBuilder: (context, i) {
+        final k = n - 1 - i;
+        final m = messages[k];
+        // 스크롤로 새로 그려지는 줄은 마지막으로 거른 목록을 쓰므로, 그 사이 만료된 글은 여기서도 빼고 그린 뒤
+        // 다시 계산한다(S6b 넓은 검정 3번).
+        if (m.expiresAt <= c.clock.now().millisecondsSinceEpoch) {
+          _dropStaleAfterFrame(c);
+          return SizedBox.shrink(key: ValueKey('room.item.${m.id}'));
+        }
+        final prev = k == 0 ? null : messages[k - 1];
+        final sep = needsSeparator(prev?.sortAt, m.sortAt);
+        return _ItemAnchor(
+          key: ValueKey('room.item.${m.id}'),
+          id: m.id,
+          registry: _items,
+          child: Column(
+            crossAxisAlignment: m.fromMe
+                ? CrossAxisAlignment.end
+                : CrossAxisAlignment.start,
+            children: [
+              if (sep)
+                SystemLine(
+                  separatorTime(
+                    DateTime.fromMillisecondsSinceEpoch(m.sortAt),
+                    now,
+                    l10n,
+                  ),
+                  key: ValueKey('room.sep.${m.id}'),
+                )
+              else
+                SizedBox(
+                  height: prev!.fromMe == m.fromMe ? AppSpace.s8 : AppSpace.s12,
+                ),
+              MessageBubble(
+                key: ValueKey('room.msg.${m.id}'),
+                text: m.body ?? '',
+                fromMe: m.fromMe,
+                opacity: c.opacityOf(m),
+                onLongPress: m.fromMe ? (r) => _openMenu(m, r) : null,
+                longPressHint: m.fromMe
+                    ? (c.peerGone
+                          ? l10n.roomDeleteThisDevice
+                          : l10n.roomDeleteForEveryone)
+                    : null,
+              ),
+              if (c.failLineFor(m))
+                Semantics(
+                  button: true,
+                  child: GestureDetector(
+                    key: ValueKey('room.fail.${m.id}'),
+                    behavior: HitTestBehavior.opaque,
+                    onTap: () => unawaited(c.retry(m.id)),
+                    // 글자는 말풍선 바로 아래(위 4) 그대로 두고, 누르는 영역만 아래로 늘려 48 이상
+                    // (다시 보내기의 유일한 길이라, S6b 넓은 검정 2번).
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(
+                        minHeight: AppShape.minTap,
+                        minWidth: AppShape.minTap,
+                      ),
+                      child: Padding(
+                        padding: const EdgeInsets.only(top: AppSpace.s4),
+                        child: Text(l10n.roomSendFailed, style: AppText.error),
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  List<Widget> _bottom(AppLocalizations l10n) {
+    final c = _c;
+    if (c == null || !c.loaded || c.room == null) return const [];
+    if (c.peerGone) {
+      return [
+        SystemLine(
+          l10n.roomPeerGone,
+          key: const Key('room.peerGone'),
+          style: AppText.error,
+        ),
+      ];
+    }
+    final notice = _notice;
+    return [
+      if (notice != null)
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: AppSpace.screenH),
+          child: SystemLine(
+            notice == _Notice.tooLong
+                ? l10n.roomTooLong
+                : l10n.roomSendUnavailable,
+            key: const Key('room.notice'),
+            style: AppText.error,
+            vertical: AppSpace.s4,
+          ),
+        ),
+      Composer(
+        controller: _text,
+        focusNode: _focus,
+        hint: l10n.roomInputHint,
+        sendLabel: l10n.roomSend,
+        onSend: () => unawaited(_send()),
+      ),
+    ];
+  }
+}
+
+/// 화면 위치를 적어 둔 말풍선 하나.
+class _Anchor {
+  const _Anchor(this.id, this.dy, this.moved);
+
+  final String id;
+  final double dy;
+
+  /// 적을 때의 사용자 스크롤 누계([_RoomScreenState._userMoved]).
+  final double moved;
+}
+
+/// 말풍선 묶음 하나를 [registry] 에 올려 두어, 그 화면 위치를 찾을 수 있게 한다(글은 담지 않음, id 만).
+class _ItemAnchor extends StatefulWidget {
+  const _ItemAnchor({
+    super.key,
+    required this.id,
+    required this.registry,
+    required this.child,
+  });
+
+  final String id;
+  final Map<String, _ItemAnchorState> registry;
+  final Widget child;
+
+  @override
+  State<_ItemAnchor> createState() => _ItemAnchorState();
+}
+
+class _ItemAnchorState extends State<_ItemAnchor> {
+  @override
+  void initState() {
+    super.initState();
+    widget.registry[widget.id] = this;
+  }
+
+  @override
+  void didUpdateWidget(_ItemAnchor old) {
+    super.didUpdateWidget(old);
+    if (old.id != widget.id) {
+      if (old.registry[old.id] == this) old.registry.remove(old.id);
+      widget.registry[widget.id] = this;
+    }
+  }
+
+  @override
+  void dispose() {
+    if (widget.registry[widget.id] == this) widget.registry.remove(widget.id);
+    super.dispose();
+  }
+
+  /// 화면 위 윗변 y(그려져 있지 않으면 null).
+  double? globalTop() {
+    if (!mounted) return null;
+    final box = context.findRenderObject();
+    if (box is! RenderBox || !box.attached || !box.hasSize) return null;
+    return box.localToGlobal(Offset.zero).dy;
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
 }

@@ -182,4 +182,90 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get captureCameraNotice =>
       'Photos taken with another device\'s camera can\'t be blocked.';
+
+  @override
+  String get chatsRingHint =>
+      'The small ring shows time left until the next message disappears.';
+
+  @override
+  String get chatsCleared => 'Chat cleared';
+
+  @override
+  String get timeYesterday => 'Yesterday';
+
+  @override
+  String timeYesterdayAt(String time) {
+    return 'Yesterday $time';
+  }
+
+  @override
+  String timeWeekdayAt(String day, String time) {
+    return '$day $time';
+  }
+
+  @override
+  String get previewPhoto => 'Photo';
+
+  @override
+  String get roomInputHint => 'Message';
+
+  @override
+  String get roomSend => 'Send';
+
+  @override
+  String get roomSendFailed => 'Couldn\'t send. Tap to retry';
+
+  @override
+  String get roomSendUnavailable => 'Couldn\'t send';
+
+  @override
+  String get roomTooLong => 'Message is too long';
+
+  @override
+  String get roomPeerGone => 'Can\'t send to this person anymore';
+
+  @override
+  String get roomDeleteForEveryone => 'Delete for everyone';
+
+  @override
+  String get roomDeleteThisDevice => 'Delete from this device';
+
+  @override
+  String get ringLabel => 'Time left until the next message disappears';
+
+  @override
+  String get ringLessThanMinute => 'Less than a minute';
+
+  @override
+  String ringMinutes(int n) {
+    String _temp0 = intl.Intl.pluralLogic(
+      n,
+      locale: localeName,
+      other: '$n minutes',
+      one: '1 minute',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String ringHours(int n) {
+    String _temp0 = intl.Intl.pluralLogic(
+      n,
+      locale: localeName,
+      other: '$n hours',
+      one: '1 hour',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String ringDays(int n) {
+    String _temp0 = intl.Intl.pluralLogic(
+      n,
+      locale: localeName,
+      other: '$n days',
+      one: '1 day',
+    );
+    return '$_temp0';
+  }
 }

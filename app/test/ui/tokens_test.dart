@@ -41,12 +41,17 @@ void main() {
     expect(AppShape.bubbleRadius, 18);
     expect(
       AppShape.bubblePadding,
-      const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+      // S6b 넓은 검정 7번: 디자인을 잰 값으로 바꿈(좌우 15, 위아래 10.5).
+      const EdgeInsets.symmetric(horizontal: 15, vertical: 10.5),
     );
     expect(AppShape.inputHeight, 40);
     expect(AppShape.inputRadius, 20);
     expect(AppShape.sendButtonSize, 36);
+    expect(AppShape.sendIconSize, 18);
+    expect(AppShape.minTap, 48);
+    expect(AppShape.bubbleMaxWidthFactor, 0.75);
     expect(AppShape.ringSize, 16);
+    expect(AppShape.headerRingSize, 20);
     expect(AppShape.ringStroke, 1.5);
     expect(AppShape.sheetTopRadius, 24);
   });

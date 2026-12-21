@@ -27,10 +27,12 @@ import '../../crypto/b64u.dart';
 import '../../crypto/bytes.dart';
 import '../../crypto/crypto_failure.dart';
 import '../../crypto/payload.dart';
+import '../../core/clock.dart';
 import '../../crypto/primitives.dart';
 import '../../data/envelope_store.dart';
 import '../../data/repos/contact_repo.dart';
 import '../../data/repos/message_repo.dart';
+import '../../data/repos/room_repo.dart';
 import '../../data/storage.dart';
 import '../../net/envelope_receiver.dart' show RoomChange;
 
@@ -186,8 +188,15 @@ abstract interface class ChatService {
   /// 받기·보내기 상태·만료 sweep 으로 무엇이 바뀜.
   Stream<ChatChange> get changes;
 
+  /// 화면이 남은 시간·흐림·시각을 잴 때 쓰는 시계(S6b). 엔진이 "살아 있음"을 가릴 때 쓰는 것과 **같은**
+  /// 되감기 막기 시계라서, 화면과 엔진이 만료를 다르게 보는 일이 없다(제안).
+  Clock get clock;
+
   /// 대화 목록(정렬: 살아 있는 메시지가 있는 방은 마지막 시각 늦은 순, 사라진 대화는 그 아래 방 만든 때 늦은 순).
   Future<List<ChatSummary>> chats();
+
+  /// 방 하나의 요약(방 머리·더 보낼 수 없음·방 시간, S6b). 방이 없으면 null.
+  Future<ChatSummary?> chat(String roomId);
 
   /// 방의 살아 있는 메시지(화면 순서).
   Future<List<ChatMessage>> messages(String roomId);
@@ -250,28 +259,14 @@ class StorageChatService implements ChatService {
   // ------------------------------------------------------------ 목록
 
   @override
+  Clock get clock => _s.clock;
+
+  @override
   Future<List<ChatSummary>> chats() async {
     final out = <ChatSummary>[];
     for (final r in await _s.rooms.list()) {
-      final c = await _s.contacts.get(r.contactId);
-      if (c == null) continue;
-      _wipeToken(c);
-      final last = await _s.messages.lastAlive(r.id);
-      final first = await _s.messages.earliestAlive(r.id);
-      out.add(
-        ChatSummary(
-          roomId: r.id,
-          name: c.name,
-          roomTtl: r.ttl,
-          peerGone: r.peerGone,
-          roomCreated: r.created,
-          lastKind: last?.kind,
-          preview: last == null ? null : _preview(last),
-          lastSortAt: last?.sortAt,
-          earliestExpiresAt: first?.expiresAt,
-          earliestTtl: first?.ttl,
-        ),
-      );
+      final c = await _summary(r);
+      if (c != null) out.add(c);
     }
     out.sort((a, b) {
       final la = a.lastSortAt;
@@ -282,6 +277,35 @@ class StorageChatService implements ChatService {
       return b.roomCreated.compareTo(a.roomCreated);
     });
     return out;
+  }
+
+  @override
+  Future<ChatSummary?> chat(String roomId) async {
+    final r = await _s.rooms.get(roomId);
+    return r == null ? null : _summary(r);
+  }
+
+  // 방 하나의 요약(목록 한 줄·방 머리가 함께 씀). 상대 연락처가 없으면 null.
+  Future<ChatSummary?> _summary(Room r) async {
+    final c = await _s.contacts.get(r.contactId);
+    if (c == null) return null;
+    _wipeToken(c);
+    final last = await _s.messages.lastAlive(r.id);
+    final first = await _s.messages.earliestAlive(r.id);
+    final preview = last == null ? null : _preview(last);
+    _wipeMessage(last);
+    return ChatSummary(
+      roomId: r.id,
+      name: c.name,
+      roomTtl: r.ttl,
+      peerGone: r.peerGone,
+      roomCreated: r.created,
+      lastKind: last?.kind,
+      preview: preview,
+      lastSortAt: last?.sortAt,
+      earliestExpiresAt: first?.expiresAt,
+      earliestTtl: first?.ttl,
+    );
   }
 
   // 글은 첫 줄 앞 80 코드 포인트. 그 밖 종류는 null(화면이 종류 이름을 보여 줌).

@@ -235,6 +235,7 @@ Widget pairingApp({
   return Provider<Clock>.value(
     value: clock,
     child: MaterialApp(
+      debugShowCheckedModeBanner: false,
       theme: buildAppTheme(),
       locale: locale,
       localizationsDelegates: AppLocalizations.localizationsDelegates,

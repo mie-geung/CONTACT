@@ -391,6 +391,120 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Photos taken with another device\'s camera can\'t be blocked.'**
   String get captureCameraNotice;
+
+  /// 대화 목록 아래 가운데 작은 회색 설명(방이 하나 이상일 때). 영어·한국어 모두 디자인 문구 그대로(contact-v2-english 둘째, contact-v2-1 셋째).
+  ///
+  /// In en, this message translates to:
+  /// **'The small ring shows time left until the next message disappears.'**
+  String get chatsRingHint;
+
+  /// 대화 목록에서 살아 있는 메시지가 하나도 없는 방의 미리보기(더 연한 회색). 영어는 디자인 그대로, 한국어는 (제안).
+  ///
+  /// In en, this message translates to:
+  /// **'Chat cleared'**
+  String get chatsCleared;
+
+  /// 대화 목록 시각: 어제 받은 메시지(달력 날짜 기준). (제안)
+  ///
+  /// In en, this message translates to:
+  /// **'Yesterday'**
+  String get timeYesterday;
+
+  /// 대화방 시각 구분 줄: 어제. time = 기기 언어의 시각(예 4:10 PM). (제안)
+  ///
+  /// In en, this message translates to:
+  /// **'Yesterday {time}'**
+  String timeYesterdayAt(String time);
+
+  /// 대화방 시각 구분 줄: 2~6일 전(day = 요일) 또는 7일 이상 전(day = 날짜). time = 시각. (제안)
+  ///
+  /// In en, this message translates to:
+  /// **'{day} {time}'**
+  String timeWeekdayAt(String day, String time);
+
+  /// 대화 목록 미리보기: 마지막 메시지가 사진. 영어는 디자인 그대로, 한국어는 (제안).
+  ///
+  /// In en, this message translates to:
+  /// **'Photo'**
+  String get previewPhoto;
+
+  /// 대화방 입력 칸의 회색 안내 글자(디자인 그대로).
+  ///
+  /// In en, this message translates to:
+  /// **'Message'**
+  String get roomInputHint;
+
+  /// 대화방 보내기 원 버튼 이름표(화면 읽기용). (제안)
+  ///
+  /// In en, this message translates to:
+  /// **'Send'**
+  String get roomSend;
+
+  /// 내 말풍선 아래 오른쪽 작은 한 줄: 보내기 실패(또는 30초 넘게 보내는 중). 누르면 다시 보냄. (제안)
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t send. Tap to retry'**
+  String get roomSendFailed;
+
+  /// 입력 줄 바로 위 작은 한 줄: 기기 안 저장 실패 등으로 보내지 못함(글은 남음). (제안)
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t send'**
+  String get roomSendUnavailable;
+
+  /// 입력 줄 바로 위 작은 한 줄: 글이 너무 김(글은 남음, 고치면 사라짐). (제안)
+  ///
+  /// In en, this message translates to:
+  /// **'Message is too long'**
+  String get roomTooLong;
+
+  /// 입력 줄 자리의 가운데 한 줄: 상대가 서버에서 사라져 더 보낼 수 없음. (제안)
+  ///
+  /// In en, this message translates to:
+  /// **'Can\'t send to this person anymore'**
+  String get roomPeerGone;
+
+  /// 내 말풍선을 길게 누르면 나오는 작은 한 줄 메뉴. (제안)
+  ///
+  /// In en, this message translates to:
+  /// **'Delete for everyone'**
+  String get roomDeleteForEveryone;
+
+  /// 더 보낼 수 없는 방에서 길게 누르기 메뉴(내 기기에서만 지워짐). (제안)
+  ///
+  /// In en, this message translates to:
+  /// **'Delete from this device'**
+  String get roomDeleteThisDevice;
+
+  /// 남은 시간 링 이름표(화면 읽기용). (제안) 링 설명 디자인 문구에 맞춤.
+  ///
+  /// In en, this message translates to:
+  /// **'Time left until the next message disappears'**
+  String get ringLabel;
+
+  /// 링이 읽어 주는 남은 시간: 1분 미만. (제안)
+  ///
+  /// In en, this message translates to:
+  /// **'Less than a minute'**
+  String get ringLessThanMinute;
+
+  /// 링이 읽어 주는 남은 시간: N분(1~59). (제안)
+  ///
+  /// In en, this message translates to:
+  /// **'{n, plural, =1{1 minute} other{{n} minutes}}'**
+  String ringMinutes(int n);
+
+  /// 링이 읽어 주는 남은 시간: N시간(1~47). (제안)
+  ///
+  /// In en, this message translates to:
+  /// **'{n, plural, =1{1 hour} other{{n} hours}}'**
+  String ringHours(int n);
+
+  /// 링이 읽어 주는 남은 시간: N일(2 이상). (제안)
+  ///
+  /// In en, this message translates to:
+  /// **'{n, plural, =1{1 day} other{{n} days}}'**
+  String ringDays(int n);
 }
 
 class _AppLocalizationsDelegate

@@ -66,4 +66,42 @@ void main() {
     expect(en['captureCoverText'], 'Hidden while recording');
     expect(ko['captureCoverText'], '녹화 중에는 가려져요');
   });
+
+  test('l10n_new_keys_en_ko: 대화 화면(S6b) 문구', () {
+    const expected = {
+      'chatsRingHint': [
+        'The small ring shows time left until the next message disappears.',
+        '오른쪽 작은 원은 가장 먼저 사라질 메시지까지 남은 시간이에요.',
+      ],
+      'chatsCleared': ['Chat cleared', '사라진 대화'],
+      'timeYesterday': ['Yesterday', '어제'],
+      'timeYesterdayAt': ['Yesterday {time}', '어제 {time}'],
+      'timeWeekdayAt': ['{day} {time}', '{day} {time}'],
+      'previewPhoto': ['Photo', '사진'],
+      'roomInputHint': ['Message', '메시지'],
+      'roomSend': ['Send', '보내기'],
+      'roomSendFailed': ["Couldn't send. Tap to retry", '보내지 못했어요. 눌러서 다시'],
+      'roomSendUnavailable': ["Couldn't send", '보내지 못했어요'],
+      'roomTooLong': ['Message is too long', '글이 너무 길어요'],
+      'roomPeerGone': [
+        "Can't send to this person anymore",
+        '이 친구에게는 더 보낼 수 없어요',
+      ],
+      'roomDeleteForEveryone': ['Delete for everyone', '모두에게서 지우기'],
+      'roomDeleteThisDevice': ['Delete from this device', '이 기기에서 지우기'],
+      'ringLabel': [
+        'Time left until the next message disappears',
+        '가장 먼저 사라질 메시지까지 남은 시간',
+      ],
+      'ringLessThanMinute': ['Less than a minute', '1분 미만'],
+    };
+    expected.forEach((key, v) {
+      expect(en[key], v[0], reason: key);
+      expect(ko[key], v[1], reason: key);
+    });
+    for (final key in ['ringMinutes', 'ringHours', 'ringDays']) {
+      expect(en[key], contains('plural'), reason: key);
+      expect(ko[key], contains('plural'), reason: key);
+    }
+  });
 }
