@@ -37,9 +37,12 @@ NoNewPrivileges=yes
 CapabilityBoundingSet=
 # 인터넷 주소(IPv4·IPv6)만. 서버는 유닉스 소켓을 쓰지 않는다.
 RestrictAddressFamilies=AF_INET AF_INET6
-# 같은 기계(cloudflared)와만 주고받는다. S10(알림 발송)에서 APNs·FCM 로 나가는 연결이 생기면 이 두 줄을 푼다.
-IPAddressAllow=localhost
-IPAddressDeny=any
+# 나가는 IP 주소는 막지 않는다(S10a): 알림을 켜면 Apple(APNs)·Google(FCM·OAuth)로 나가야 하는데 Google 주소는
+# 정해져 있지 않고, 라즈베리파이는 보통 DNS 서버가 공유기(같은 망 사설 주소)라 사설 주소를 막으면 이름 찾기부터 실패한다.
+# 서버에는 사용자가 준 주소로 접속하는 기능이 없다: 나가는 곳은 코드에 박힌 세 곳(api.push.apple.com·
+# fcm.googleapis.com·oauth2.googleapis.com, APNs 개발용 api.sandbox.push.apple.com 포함)뿐이다.
+# 알림을 쓰지 않으면 README "알림 켜기" 절의 drop-in 으로 IPAddressAllow=localhost·IPAddressDeny=any 를 다시 넣어도 된다.
+# 알림 비밀 파일(LoadCredential=)은 여기 적지 않는다(없는 파일을 적으면 서비스가 시작하지 않음) — README 의 drop-in 으로.
 # 시스템 호출: 보통 서비스용 묶음에서 특권·자원 조정 호출을 뺀다. 이 기계의 기본 방식(ABI)만.
 SystemCallArchitectures=native
 SystemCallFilter=@system-service

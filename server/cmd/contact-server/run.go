@@ -139,7 +139,7 @@ func fixedErrorLog(logger *slog.Logger) *log.Logger {
 type runOpts struct {
 	clock    clock.Clock    // 비어 있으면 실제 시계
 	ready    func(net.Addr) // 실제로 받기 시작한 주소를 알려 줌(빈 포트를 쓰는 시험용)
-	notifier push.Notifier  // 비어 있으면 NoopNotifier(S10 전)
+	notifier push.Notifier  // 비어 있으면 설정대로 push.New(알림 값이 없으면 NoopNotifier)
 }
 
 // run 은 서버를 띄우고, ctx 가 끝나거나 SIGINT·SIGTERM 을 받으면 깔끔히 멈춘다.
@@ -154,7 +154,7 @@ func runWithReady(ctx context.Context, args []string, stdout, stderr io.Writer, 
 
 // runWith 는 설정 → 시계 확인 → umask 0077 → 폴더 확인 → store 열기 → blob 폴더 맞추기 → 청소 시작 → http 서버 순서로 띄운다.
 // 종료 순서: 신호 → srv.Shutdown(처리 중 요청을 10초까지 기다림, RegisterOnShutdown 으로 실시간 연결 모두 닫기)
-// → OnEnvelope 배달 고루틴 멈춤 → 청소 루프 멈춤 → wal_checkpoint(TRUNCATE) → DB 닫기.
+// → OnEnvelope 배달 고루틴 멈춤 → 알림 일꾼 멈춤 → 청소 루프 멈춤 → wal_checkpoint(TRUNCATE) → DB 닫기.
 func runWith(ctx context.Context, args []string, stdout, stderr io.Writer, opts runOpts) error {
 	cfg, err := config.Load(args, stderr)
 	if err != nil {
@@ -214,6 +214,33 @@ func runWith(ctx context.Context, args []string, stdout, stderr io.Writer, opts 
 		return err
 	}
 
+	// 알림(S10a): 설정에 APNs·FCM 값이 있을 때만 켠다. 비밀 파일 권한·형식이 틀리면 시작하지 않는다(종료 코드 2).
+	// 배달 고루틴(handler.StopDispatcher)을 먼저 멈춘 뒤 멈춘다: defer 는 거꾸로 돌므로 api.New 보다 먼저 등록한다.
+	// 받기 시작(Listen) 전에 만들어, 설정이 틀리면 포트를 열지 않고 끝낸다.
+	notifier := opts.notifier
+	if notifier == nil {
+		svc, err := push.New(push.Options{
+			Settings: push.Settings{
+				APNSKeyPath: cfg.APNSKeyPath, APNSKeyID: cfg.APNSKeyID, APNSTeamID: cfg.APNSTeamID, APNSTopic: cfg.APNSTopic,
+				FCMProjectID: cfg.FCMProjectID, FCMCredentialsPath: cfg.FCMCredentialsPath,
+			},
+			Store: st, Clock: clk, Log: logger, MaxDevices: cfg.MaxDevices,
+		})
+		if err != nil {
+			return fmt.Errorf("%w: %v", errUsage, err)
+		}
+		if svc != nil {
+			defer svc.Stop()
+			notifier = svc
+		}
+		logger.Info(fmt.Sprintf("알림: APNs %s, FCM %s", onOff(svc.APNsEnabled()), onOff(svc.FCMEnabled())))
+	}
+	stopPush := func() {
+		if s, ok := notifier.(*push.Service); ok {
+			s.Stop()
+		}
+	}
+
 	ln, err := net.Listen("tcp", cfg.Addr)
 	if err != nil {
 		// 플래그 모양은 맞지만 환경 문제(포트를 이미 씀·권한 없음)이므로 "잘못된 사용"(2)이 아닌 일반 오류(1).
@@ -241,7 +268,7 @@ func runWith(ctx context.Context, args []string, stdout, stderr io.Writer, opts 
 		DiskLimitBytes:  cfg.DiskLimitBytes,
 		MaxPendingBytes: cfg.MaxPendingBytes,
 		Blobs:           blobs,
-		Notifier:        opts.notifier,
+		Notifier:        notifier,
 		WS:              ws.Options{MaxTotal: cfg.MaxWSTotal},
 		Web:             webHandler,
 	})
@@ -287,6 +314,7 @@ func runWith(ctx context.Context, args []string, stdout, stderr io.Writer, opts 
 		// 멈추라고 하지 않았는데 끝났다 = 오류.
 		handler.CloseRealtime()
 		handler.StopDispatcher()
+		stopPush()
 		stopCleaning()
 		return fmt.Errorf("서버가 멈췄습니다: %w", err)
 	case <-ctx.Done():
@@ -303,6 +331,9 @@ func runWith(ctx context.Context, args []string, stdout, stderr io.Writer, opts 
 	// 배달 고루틴을 청소 루프·DB 보다 먼저 멈춘다(Notifier 가 닫힌 DB 를 읽지 않게).
 	handler.StopDispatcher()
 	logger.Info("종료 단계", "step", "배달 멈춤")
+	// 알림 일꾼을 멈춘다(보내는 중인 요청은 취소). DB 를 닫기 전에.
+	stopPush()
+	logger.Info("종료 단계", "step", "알림 멈춤")
 	stopCleaning()
 	logger.Info("종료 단계", "step", "청소 멈춤")
 	if err := closeStore(); err != nil {
@@ -315,6 +346,14 @@ func runWith(ctx context.Context, args []string, stdout, stderr io.Writer, opts 
 	}
 	fmt.Fprintln(stdout, "contact-server: 종료")
 	return nil
+}
+
+// onOff 는 시작 로그용 낱말이다.
+func onOff(on bool) string {
+	if on {
+		return "켬"
+	}
+	return "꺼짐"
 }
 
 // limitsFrom 은 설정 파일의 제한 값을 api.Limits 로 바꾼다.

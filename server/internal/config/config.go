@@ -60,7 +60,10 @@ type Config struct {
 	// S1b 넓은 검정 1번에서 보탬(제안): 열린 실시간 연결 수, IP(/64)당. 요청 동시 처리 수와 따로 센다.
 	MaxWSPerIP int `json:"max_ws_per_ip"`
 
-	// [S10 자리] 알림 발송 자격 증명. 지금은 읽기만 한다(빈 값 허용).
+	// 알림 발송 자격 증명(S10a, PROTOCOL 3.5). APNs 네 값은 모두 비면 꺼짐·모두 있으면 켬·일부만 있으면 시작 실패.
+	// FCM 은 fcm_credentials_path 가 있으면 켬(fcm_project_id 는 비면 서비스 계정 JSON 의 project_id).
+	// 경로 값 맨 앞의 ${CREDENTIALS_DIRECTORY} 는 systemd LoadCredential 폴더로 바뀐다(ExpandCredentials).
+	// 파일 내용 확인(권한·형식)은 push 패키지가 시작할 때 한다.
 	APNSKeyPath        string `json:"apns_key_path"`
 	APNSKeyID          string `json:"apns_key_id"`
 	APNSTeamID         string `json:"apns_team_id"`
@@ -164,7 +167,125 @@ func Load(args []string, stderr io.Writer) (Config, error) {
 	if err := cfg.Validate(); err != nil {
 		return def, err
 	}
+	if err := cfg.ExpandCredentials(os.Getenv); err != nil {
+		return def, err
+	}
 	return cfg, nil
+}
+
+// CredentialsDirVar 는 systemd 가 LoadCredential 로 넣은 비밀 파일 폴더를 알려 주는 환경 변수다.
+const CredentialsDirVar = "CREDENTIALS_DIRECTORY"
+
+// credentialsPrefix 는 경로 값 맨 앞에서만 바꾸는 글자다(다른 변수 확장은 하지 않는다).
+const credentialsPrefix = "${" + CredentialsDirVar + "}"
+
+// ExpandCredentials 는 apns_key_path·fcm_credentials_path 맨 앞의 ${CREDENTIALS_DIRECTORY} 를
+// 환경 변수 값으로 바꾼다. 그 글자로 시작하는데 변수가 비어 있으면 잘못된 사용(경로 값은 오류에 넣지 않음).
+func (c *Config) ExpandCredentials(getenv func(string) string) error {
+	for _, f := range []struct {
+		name string
+		p    *string
+	}{{"apns_key_path", &c.APNSKeyPath}, {"fcm_credentials_path", &c.FCMCredentialsPath}} {
+		rest, ok := strings.CutPrefix(*f.p, credentialsPrefix)
+		if !ok {
+			continue
+		}
+		dir := getenv(CredentialsDirVar)
+		if dir == "" {
+			return fmt.Errorf("%w: %s 가 ${%s} 를 쓰는데 그 환경 변수가 비어 있습니다(systemd LoadCredential 로 띄우세요)", ErrUsage, f.name, CredentialsDirVar)
+		}
+		*f.p = dir + rest
+	}
+	return nil
+}
+
+// APNSEnabled 는 APNs 네 값이 모두 있는지다(Validate 를 통과한 설정에서만 뜻이 있음).
+func (c Config) APNSEnabled() bool { return c.APNSKeyPath != "" }
+
+// FCMEnabled 는 FCM 서비스 계정 파일이 있는지다.
+func (c Config) FCMEnabled() bool { return c.FCMCredentialsPath != "" }
+
+// appleID 는 Apple Key ID·Team ID 모양(영문 대문자·숫자 정확히 10자)이다.
+func appleID(s string) bool {
+	if len(s) != 10 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		ch := s[i]
+		if !(ch >= 'A' && ch <= 'Z' || ch >= '0' && ch <= '9') {
+			return false
+		}
+	}
+	return true
+}
+
+// ValidFCMProjectID 는 Firebase(Google Cloud) 프로젝트 ID 모양인지 본다:
+// 소문자로 시작, 소문자·숫자·하이픈 6~30자, 하이픈으로 끝나지 않음. 주소 경로에 들어가므로 엄격히 본다.
+func ValidFCMProjectID(s string) bool {
+	if len(s) < 6 || len(s) > 30 || s[0] < 'a' || s[0] > 'z' || s[len(s)-1] == '-' {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		ch := s[i]
+		if !(ch >= 'a' && ch <= 'z' || ch >= '0' && ch <= '9' || ch == '-') {
+			return false
+		}
+	}
+	return true
+}
+
+// validatePush 는 알림 설정 모양을 본다(파일은 읽지 않음). 오류에는 필드 이름만 넣는다(값 없음).
+func (c Config) validatePush() error {
+	apns := []struct {
+		name, v string
+	}{{"apns_key_path", c.APNSKeyPath}, {"apns_key_id", c.APNSKeyID}, {"apns_team_id", c.APNSTeamID}, {"apns_topic", c.APNSTopic}}
+	var missing []string
+	for _, f := range apns {
+		if f.v == "" {
+			missing = append(missing, f.name)
+		}
+	}
+	if len(missing) > 0 && len(missing) < len(apns) {
+		return fmt.Errorf("%w: APNs 설정 일부가 비어 있습니다: %s (알림을 쓰지 않으면 네 값을 모두 비우세요)", ErrUsage, strings.Join(missing, ", "))
+	}
+	if len(missing) == 0 {
+		if !appleID(c.APNSKeyID) {
+			return fmt.Errorf("%w: apns_key_id 는 영문 대문자·숫자 10자여야 합니다", ErrUsage)
+		}
+		if !appleID(c.APNSTeamID) {
+			return fmt.Errorf("%w: apns_team_id 는 영문 대문자·숫자 10자여야 합니다", ErrUsage)
+		}
+		if !validTopic(c.APNSTopic) {
+			return fmt.Errorf("%w: apns_topic 모양이 틀렸습니다(번들 ID, 예: app.mie.contact)", ErrUsage)
+		}
+	}
+	if c.FCMProjectID != "" && c.FCMCredentialsPath == "" {
+		return fmt.Errorf("%w: FCM 설정 일부가 비어 있습니다: fcm_credentials_path", ErrUsage)
+	}
+	if c.FCMProjectID != "" && !ValidFCMProjectID(c.FCMProjectID) {
+		return fmt.Errorf("%w: fcm_project_id 모양이 틀렸습니다(소문자·숫자·하이픈 6~30자)", ErrUsage)
+	}
+	for name, p := range map[string]string{"apns_key_path": c.APNSKeyPath, "fcm_credentials_path": c.FCMCredentialsPath} {
+		if strings.ContainsRune(p, 0) {
+			return fmt.Errorf("%w: %s 는 쓸 수 없습니다", ErrUsage, name)
+		}
+	}
+	return nil
+}
+
+// validTopic 은 APNs topic(= iOS 번들 ID) 모양: 영문·숫자·점·하이픈 1~155자, 점·하이픈으로 시작하지 않음.
+// 헤더 값으로 나가므로 줄바꿈 등은 막는다.
+func validTopic(s string) bool {
+	if len(s) == 0 || len(s) > 155 || s[0] == '.' || s[0] == '-' {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		ch := s[i]
+		if !(ch >= 'a' && ch <= 'z' || ch >= 'A' && ch <= 'Z' || ch >= '0' && ch <= '9' || ch == '.' || ch == '-') {
+			return false
+		}
+	}
+	return true
 }
 
 // Validate 는 값이 쓸 수 있는 범위인지 본다.
@@ -218,7 +339,7 @@ func (c Config) Validate() error {
 			return fmt.Errorf("%w: %s 는 1 이상이어야 합니다", ErrUsage, name)
 		}
 	}
-	return nil
+	return c.validatePush()
 }
 
 // checkAddr 는 S0 규칙 그대로: 호스트:포트, 포트 0~65535, 호스트는 IP 나 localhost 또는 빈 값.

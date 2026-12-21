@@ -19,7 +19,8 @@ import (
 
 // SchemaVersion 은 지금 코드가 아는 DB 판(PRAGMA user_version)이다.
 // 판 1: 표 4개(S1a). 판 2: 받는 사람별 seq(devices.next_seq, envelopes.rseq — S1b 계획 확인).
-const SchemaVersion = 2
+// 판 3: 알림 토큰 색인 devices(push_token)(S10a 넓은 검정 2번).
+const SchemaVersion = 3
 
 // 오류.
 var (
@@ -184,10 +185,18 @@ var schemaV2 = []string{
 	`CREATE UNIQUE INDEX envelopes_to_rseq ON envelopes(to_id, rseq)`,
 }
 
-// migrations[i] 는 판 i → i+1 이전이다.
-var migrations = [][]string{schemaV1, schemaV2}
+// schemaV3 은 판 2 → 3 이전이다(S10a).
+// SetPush 가 "같은 토큰을 가진 다른 기기"를 찾을 때 devices 전체를 훑지 않게 push_token 색인을 만든다
+// (전체 훑기는 쓰기 잠금을 잡은 채라 기기가 많으면 그동안 봉투 보내기 등 모든 쓰기가 기다린다).
+// 토큰이 없는 기기(NULL)는 색인에 들어가지 않게 부분 색인으로.
+var schemaV3 = []string{
+	`CREATE INDEX devices_push_token ON devices(push_token) WHERE push_token IS NOT NULL`,
+}
 
-// migrate 는 판(user_version)을 보고 모자란 이전을 차례로 한다(0 → 1 → 2). 판마다 한 트랜잭션.
+// migrations[i] 는 판 i → i+1 이전이다.
+var migrations = [][]string{schemaV1, schemaV2, schemaV3}
+
+// migrate 는 판(user_version)을 보고 모자란 이전을 차례로 한다(0 → 1 → 2 → 3). 판마다 한 트랜잭션.
 // 코드보다 새 판이면 ErrNewerSchema(내려가는 이전은 없다).
 func (s *Store) migrate(ctx context.Context) error {
 	return migrateTo(ctx, s.w, SchemaVersion)

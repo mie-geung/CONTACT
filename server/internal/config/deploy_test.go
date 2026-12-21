@@ -46,6 +46,7 @@ func (c Config) withOps() Config {
 }
 
 // TestDeployServiceHardening: 서비스 파일에 보안 설정 줄이 모두 있고 값이 맞다(systemd 없이 줄 단위 확인).
+// S10a 에서 IPAddressAllow·IPAddressDeny 를 뺐다(없어야 통과).
 func TestDeployServiceHardening(t *testing.T) {
 	b, err := os.ReadFile(filepath.Join(deployDir, "contact-server.service"))
 	if err != nil {
@@ -75,8 +76,6 @@ func TestDeployServiceHardening(t *testing.T) {
 		"NoNewPrivileges":         "yes",
 		"CapabilityBoundingSet":   "",
 		"RestrictAddressFamilies": "AF_INET AF_INET6",
-		"IPAddressAllow":          "localhost",
-		"IPAddressDeny":           "any",
 		"SystemCallArchitectures": "native",
 		"SystemCallErrorNumber":   "EPERM",
 		"ProtectClock":            "yes",
@@ -103,6 +102,13 @@ func TestDeployServiceHardening(t *testing.T) {
 		vals := got[k]
 		if len(vals) != 1 || vals[0] != v {
 			t.Errorf("%s = %q, want %q", k, vals, v)
+		}
+	}
+	// S10a: 알림이 Apple·Google 로 나가야 하므로 IP 막기 두 줄은 없어야 하고(README 의 drop-in 으로만 다시 넣음),
+	// 비밀 파일은 서비스 파일 본문에 넣지 않는다(없는 파일을 LoadCredential 로 적으면 서비스가 시작하지 않음).
+	for _, k := range []string{"IPAddressAllow", "IPAddressDeny", "LoadCredential", "LoadCredentialEncrypted", "SetCredential"} {
+		if v, ok := got[k]; ok {
+			t.Errorf("%s 줄이 있으면 안 됨: %q", k, v)
 		}
 	}
 	// 시스템 호출 허용 목록은 두 줄(허용 묶음 → 그중 뺄 것) 순서 그대로(S1b 넓은 검정 4번).

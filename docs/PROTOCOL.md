@@ -90,7 +90,7 @@
 |---|---|---|---|
 | `POST /v1/devices` | 서명(등록용, 4.3) | `{"sign_pub":b64u32,"delivery_hash":b64u32}` | 새로: 201 `{"device_id":id}` / 이미 있음(같은 열쇠): 200 같은 본문, `delivery_hash`를 새 값으로 바꿈 |
 | `DELETE /v1/devices/me` | 서명 | 본문 없음 | 204. 기기·받을 봉투·받을 blob(파일 포함)·만든 초대·알림 토큰을 지우고 실시간 연결을 닫음 |
-| `PUT /v1/devices/me/push` | 서명 | `{"kind":"apns"\|"apns_sandbox"\|"fcm","token":문자열}` | 204 |
+| `PUT /v1/devices/me/push` | 서명 | `{"kind":"apns"\|"apns_sandbox"\|"fcm","token":문자열}` | 204. 같은 토큰을 가진 다른 기기의 토큰은 같은 트랜잭션에서 지운다(종류 상관없이 — 앱을 다시 깐 iPhone 은 토큰이 같을 수 있음, S10a). kind 가 `apns`·`apns_sandbox` 면 토큰을 소문자로 바꿔 저장한다(16진의 대소문자만 다른 같은 토큰도 같은 것으로 보게, S10a 넓은 검정 7번). 그래서 남의 푸시 토큰을 아는 기기는 그 기기의 알림을 끌 수 있다 — 토큰은 서버가 어디에도 내주지 않고 Apple/Google·그 기기만 알며, 앱이 열릴 때마다 토큰을 다시 넣으므로(S10b) 받아들인다(S10a 넓은 검정 8번, 제안) |
 | `DELETE /v1/devices/me/push` | 서명 | 없음 | 204 |
 | `POST /v1/envelopes` | 토큰 | `{"to":id,"ttl":3600\|86400\|604800,"body":b64u}` | 201 `{"id":b64u16,"server_ts":ms,"expires_at":ms}` |
 | `GET /v1/envelopes?after=<seq>&limit=<n>` | 서명 | `after` 기본 0, `limit` 1~100 기본 100 (body 합계 1MiB 상한 때문에 더 적게 올 수 있음 — 아래) | 200 `{"now":ms,"envelopes":[{"seq":int,"id":b64u16,"server_ts":ms,"expires_at":ms,"body":b64u}],"more":bool}` |
@@ -162,12 +162,21 @@
   - `ready.now`는 왕복 시간을 모르므로 시계 고치기(9장)에 쓰지 않는다. 그 밖의 프레임(모양이 다름, 1KiB 넘음, 바이너리)은 조용히 무시한다.
   - 앱이 앞에 있고 등록이 끝났을 때만 연결한다. 뒤로 가면 닫는다(코드 1000).
 
-### 3.5 알림 발송 (S10)
+### 3.5 알림 발송 (S10a)
 
-봉투가 들어왔을 때 받는 기기에 실시간 연결이 없고 알림 토큰이 있으면, 기기당 30초에 한 번까지:
-- APNs: `alert` 에 `loc-key: "NEW_MESSAGE"`, `sound: default`, `apns-collapse-id: new`, `apns-expiration: <봉투 expires_at 초>`, `apns-push-type: alert`, `apns-priority: 10`. 다른 데이터 없음.
-- FCM HTTP v1: 데이터 메시지 `{"k":"n"}` 만, `android.ttl` = 봉투 남은 시간, `android.priority: high`, `collapse_key: new`. 앱의 네이티브 서비스가 고정 문구 알림을 띄움.
-- 토큰이 무효라는 응답(APNs 410 / FCM UNREGISTERED)이면 토큰을 지운다.
+봉투가 들어왔을 때 받는 기기에 실시간 연결이 없고 알림 토큰이 있으면, 기기당 30초에 한 번까지(30초 안의 뒤 것은 버림 — 알림은 collapse 로 하나). 서버 설정에 그 종류(APNs/FCM)가 꺼져 있으면 보내지 않는다.
+- 보내기 직전 봉투 남은 시간 `left = expires_at − 지금`(ms)이 0 이하면 보내지 않는다. 토큰은 보내기 직전 DB 에서 읽는다(없으면 끝).
+- APNs: `POST https://api.push.apple.com/3/device/<token>`(kind `apns`) 또는 `https://api.sandbox.push.apple.com/…`(kind `apns_sandbox`), HTTP/2. 헤더 `authorization: bearer <ES256 JWT>`(머리 `{"alg":"ES256","kid":KeyID}`, 내용 `{"iss":TeamID,"iat":초}`, 50분마다 새로), `apns-topic: <번들 ID>`, `apns-push-type: alert`, `apns-priority: 10`, `apns-collapse-id: new`, `apns-expiration: <봉투 expires_at(ms) ÷ 1000, 내림>`. `apns-id` 는 보내지 않는다. 본문은 정확히 이 바이트:
+  `{"aps":{"alert":{"loc-key":"NEW_MESSAGE"},"sound":"default"}}`
+  토큰이 16진 문자열이 아니면 보내지 않고 지운다.
+- FCM HTTP v1: `POST https://fcm.googleapis.com/v1/projects/<project>/messages:send`, `authorization: Bearer <OAuth 접근 토큰>`(서비스 계정 RS256 JWT → `https://oauth2.googleapis.com/token`, scope `https://www.googleapis.com/auth/firebase.messaging`, 만료 5분 전 갱신). 본문 `{"message":{"token":T,"data":{"k":"n"},"android":{"priority":"high","ttl":"<left 초, 올림>s","collapse_key":"new"}}}` — `notification` 필드 없음(데이터 메시지). 앱의 네이티브 서비스가 고정 문구 알림을 띄움.
+- 알림 어디에도(본문·헤더·주소) 기기 ID·봉투 ID·보낸 사람·배달 토큰은 없다.
+- 토큰을 지우는 응답: APNs 410(`Unregistered`·`ExpiredToken`), 400 `BadDeviceToken`·`DeviceTokenNotForTopic`. FCM `UNREGISTERED`(404), `SENDER_ID_MISMATCH`(403) — 이유 낱말과 HTTP 상태가 **둘 다** 맞을 때만(예: 500 + `UNREGISTERED` 는 지우지 않음). FCM 400 `INVALID_ARGUMENT`·429·5xx·연결 실패는 지우지 않는다. 지울 때는 **보낸 그 토큰일 때만** 지운다(그 사이 앱이 새 토큰을 넣었으면 새 토큰은 남김).
+- 다시 보내기는 없다(앱은 열 때 가져오므로 잃는 것은 알림 하나). 예외: 인증 토큰 만료 — APNs 403 `ExpiredProviderToken`·`InvalidProviderToken` 이면 JWT 를 새로 만들어, FCM 401 이면 접근 토큰을 새로 받아 **한 번만** 다시.
+  - 다시 만들기 제한(S10a 넓은 검정 1번, 제안): APNs 는 그 JWT 가 20분 넘었을 때만(Apple: 20분보다 자주 바꾸지 말 것), FCM 은 그 접근 토큰을 받은 지 1분 넘었을 때만 새로 만들어 다시 보낸다. 아니면 다시 보내지 않는다.
+  - 인증 쉬기(제안): APNs 403 인증 오류, FCM 401, OAuth 실패(취소 말고)가 나면 그 공급자는 1분 쉰다(이어지면 두 배, 최대 20분, 한 번 성공하면 처음으로). 쉬는 동안 그 공급자 알림은 요청 없이 끝낸다(로그 종류 `apns_auth_paused`·`fcm_auth_paused`). 키가 폐기되거나 값이 틀렸을 때 알림마다 Apple·Google 에 요청을 쏟지 않게.
+- 대기열이 꽉 차 알림을 버리면 로그 종류 `queue_full`(같은 종류 1분에 한 번). 멈출 때 꽉 차 버린 개수 한 줄.
+- 요청 하나 10초 제한, 리다이렉트는 따라가지 않음, 응답 본문은 64KiB 까지만 읽음. 로그에는 오류 종류·상태 코드·이유 낱말(40자까지)만 남긴다.
 
 ### 3.6 요청 제한 (IP 기준, 메모리)
 

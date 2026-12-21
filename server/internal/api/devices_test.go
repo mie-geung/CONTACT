@@ -326,3 +326,36 @@ func TestLastSeenWrittenOncePerDay(t *testing.T) {
 		t.Fatalf("다음 날 두 번째 요청이 다시 씀: %d", day)
 	}
 }
+
+// TestAPNsTokenLowercased: APNs 토큰은 소문자로 맞춰 저장한다. 대소문자만 다른 같은 토큰을
+// 다시 깐 iPhone 이 보내도 옛 기기의 토큰이 지워진다(S10a 넓은 검정 7번). FCM 토큰은 그대로.
+func TestAPNsTokenLowercased(t *testing.T) {
+	e := newEnv(t, nil)
+	old, fresh, f := newDevice(t), newDevice(t), newDevice(t)
+	for _, d := range []*device{old, fresh, f} {
+		e.register(d)
+	}
+	put := func(d *device, kind, tok string) {
+		t.Helper()
+		b, _ := json.Marshal(map[string]string{"kind": kind, "token": tok})
+		if res := e.do(e.signedRequest(d, "PUT", "/v1/devices/me/push", b)); res.StatusCode != 204 {
+			t.Fatalf("PUT = %d", res.StatusCode)
+		}
+	}
+	ctx := context.Background()
+	put(old, "apns", "AB12CD")
+	if _, tok, _ := e.st.Push(ctx, old.id); tok != "ab12cd" {
+		t.Fatalf("저장된 APNs 토큰 = %q", tok)
+	}
+	put(fresh, "apns_sandbox", "ab12cD")
+	if _, tok, _ := e.st.Push(ctx, old.id); tok != "" {
+		t.Fatalf("대소문자만 다른 같은 토큰인데 옛 기기 것이 남음: %q", tok)
+	}
+	if k, tok, _ := e.st.Push(ctx, fresh.id); k != "apns_sandbox" || tok != "ab12cd" {
+		t.Fatalf("새 기기 = %q %q", k, tok)
+	}
+	put(f, "fcm", "Fcm:Token_AB")
+	if _, tok, _ := e.st.Push(ctx, f.id); tok != "Fcm:Token_AB" {
+		t.Fatalf("FCM 토큰이 바뀜: %q", tok)
+	}
+}
