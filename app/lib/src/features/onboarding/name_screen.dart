@@ -1,25 +1,30 @@
 // 화면 2: 이름 정하기. 디자인 `contact-v2-1` 두 번째·`contact-v2-english` 첫 번째.
 //
 // 위쪽 왼쪽 큰 제목(두 줄) → 회색 부제 → 밑줄만 있는 큰 입력 칸(자동 포커스) → 맨 아래 넓은 강조
-// 버튼 "시작하기". 등록이 실패하면 버튼 아래 작은 회색 한 줄.
+// 버튼 "시작하기". 등록이 실패하면 버튼 아래 작은 한 줄(실패 종류에 따라 문구가 다름).
+// 키보드가 올라오거나 글자를 크게 키워 화면이 모자라면 전체가 스크롤된다(버튼이 가려지지 않게).
 //
 // 이름 규칙(PROTOCOL 8장)은 S2 의 `canonicalizeName`·`isValidName` 을 그대로 쓴다. 버튼은 정리한
-// 이름이 규칙에 맞을 때만 눌린다. 입력 한도는 30 코드 포인트·UTF-8 120바이트이며 Flutter 의
-// `maxLength`(글자 묶음으로 셈)를 쓰지 않고 [NameInputFormatter] 로 직접 자른다.
+// 이름이 규칙에 맞을 때만 눌린다. 입력 한도는 **정리(NFC)한 뒤** 30 코드 포인트·UTF-8 120바이트이며
+// Flutter 의 `maxLength`(글자 묶음으로 셈)를 쓰지 않고 [NameInputFormatter] 로 직접 자른다.
 
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:unorm_dart/unorm_dart.dart' as unorm;
 
+import '../../app_state.dart';
 import '../../crypto/payload.dart';
 import '../../l10n/app_localizations.dart';
 import '../../ui/tokens.dart';
 import '../../ui/widgets/primary_button.dart';
 
-/// 이름 입력 거르개: 줄바꿈을 없애고 30 코드 포인트·120바이트에서 자른다.
+/// 이름 입력 거르개: 줄바꿈을 없애고, 정리(NFC)한 길이가 30 코드 포인트·120바이트를 넘지 않게
+/// 뒤에서부터 자른다. 분해된 글자(NFD, 예: 자모로 붙여 넣은 한글)는 먼저 NFC 로 합쳐 넣는다
+/// (자모 단위로 잘려 음절이 바뀌지 않게).
 ///
-/// 한글 등을 조합하는 중(composing)이면 자르지 않는다(조합이 깨짐). 조합이 끝나면 OS 가 한 번 더
+/// 한글 등을 조합하는 중(composing)이면 바꾸지 않는다(조합이 깨짐). 조합이 끝나면 OS 가 한 번 더
 /// 알려 주므로 그때 자른다. 그 사이 넘친 동안은 버튼이 비활성이다(`isValidName` 이 거부).
 class NameInputFormatter extends TextInputFormatter {
   const NameInputFormatter();
@@ -39,6 +44,13 @@ class NameInputFormatter extends TextInputFormatter {
     }
     final composing = value.composing;
     if (composing.isValid && !composing.isCollapsed) return value;
+    final composed = _nfc(value.text);
+    if (composed != value.text) {
+      value = TextEditingValue(
+        text: composed,
+        selection: TextSelection.collapsed(offset: composed.length),
+      );
+    }
     final cut = truncateName(value.text);
     if (cut.length == value.text.length) return value;
     final sel = value.selection;
@@ -55,19 +67,49 @@ class NameInputFormatter extends TextInputFormatter {
   }
 }
 
-/// [text] 의 앞에서부터 30 코드 포인트·UTF-8 120바이트까지만 남긴다(대리 쌍을 가르지 않음).
-String truncateName(String text) {
-  var cps = 0;
-  var bytes = 0;
-  var end = 0;
-  for (final r in text.runes) {
-    final b = utf8.encode(String.fromCharCode(r)).length;
-    if (cps + 1 > maxNameCodePoints || bytes + b > maxNameBytes) break;
-    cps++;
-    bytes += b;
-    end += r > 0xFFFF ? 2 : 1;
+// NFC 로 합친다. 실패하면(짝 없는 대리 문자 등) 그대로 둔다.
+String _nfc(String text) {
+  try {
+    return unorm.nfc(text);
+  } catch (_) {
+    return text;
   }
-  return text.substring(0, end);
+}
+
+// 정리한 이름이 한도(30 코드 포인트·120바이트) 안인지.
+bool _fits(String text) {
+  final c = canonicalizeName(text);
+  return c.runes.length <= maxNameCodePoints &&
+      utf8.encode(c).length <= maxNameBytes;
+}
+
+/// [text] 를 **정리한 결과**가 30 코드 포인트·UTF-8 120바이트 안에 들도록 뒤에서부터 코드 포인트
+/// 단위로 덜어 낸다(대리 쌍을 가르지 않음). 이미 안이면 그대로.
+String truncateName(String text) {
+  if (_fits(text)) return text;
+  // 각 코드 포인트가 끝나는 위치(UTF-16).
+  final ends = <int>[];
+  var pos = 0;
+  for (final r in text.runes) {
+    pos += r > 0xFFFF ? 2 : 1;
+    ends.add(pos);
+  }
+  // 맞는 가장 긴 앞부분을 반씩 나눠 찾는다(앞부분이 길수록 정리한 길이도 대체로 김).
+  var lo = 0; // 맞는 것으로 아는 코드 포인트 수
+  var hi = ends.length; // 맞지 않는 것으로 아는 코드 포인트 수
+  while (hi - lo > 1) {
+    final mid = (lo + hi) ~/ 2;
+    if (_fits(text.substring(0, ends[mid - 1]))) {
+      lo = mid;
+    } else {
+      hi = mid;
+    }
+  }
+  // 혹시 앞부분 길이와 정리한 길이가 어긋나도 한도는 반드시 지킨다.
+  while (lo > 0 && !_fits(text.substring(0, ends[lo - 1]))) {
+    lo--;
+  }
+  return lo == 0 ? '' : text.substring(0, ends[lo - 1]);
 }
 
 class NameScreen extends StatefulWidget {
@@ -75,18 +117,18 @@ class NameScreen extends StatefulWidget {
     super.key,
     this.prefill,
     required this.busy,
-    required this.failed,
+    this.error = RegisterError.none,
     required this.onSubmit,
   });
 
   /// 미리 채울 이름(등록 전에 꺼졌을 때).
   final String? prefill;
 
-  /// 등록 중(버튼 비활성).
+  /// 등록 중이거나 429 로 기다리는 중(버튼 비활성).
   final bool busy;
 
-  /// 마지막 등록 실패(한 줄 보이기).
-  final bool failed;
+  /// 마지막 등록 실패의 종류(버튼 아래 한 줄).
+  final RegisterError error;
 
   /// 시작하기(입력 그대로 넘김, 정리는 받는 쪽).
   final ValueChanged<String> onSubmit;
@@ -132,80 +174,104 @@ class _NameScreenState extends State<NameScreen> {
     const underline = UnderlineInputBorder(
       borderSide: BorderSide(color: AppColors.line),
     );
+    final errorText = switch (widget.error) {
+      RegisterError.none => '',
+      RegisterError.network => l10n.registerFailed,
+      RegisterError.rateLimited => l10n.registerRateLimited,
+      RegisterError.storage => l10n.registerSaveFailed,
+    };
     return Scaffold(
       backgroundColor: AppColors.bg,
       body: SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: AppSpace.screenH),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              const SizedBox(height: AppSpace.s48 + AppSpace.s24),
-              Semantics(
-                header: true,
-                child: Text(
-                  l10n.nameTitle,
-                  key: const Key('name.title'),
-                  style: AppText.title,
+        // 화면이 모자라면(키보드·큰 글자) 스크롤. 넉넉하면 버튼은 맨 아래.
+        child: CustomScrollView(
+          key: const Key('name.scroll'),
+          slivers: [
+            SliverFillRemaining(
+              hasScrollBody: false,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: AppSpace.screenH,
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    const SizedBox(height: AppSpace.s48 + AppSpace.s24),
+                    Semantics(
+                      header: true,
+                      child: Text(
+                        l10n.nameTitle,
+                        key: const Key('name.title'),
+                        style: AppText.title,
+                      ),
+                    ),
+                    const SizedBox(height: AppSpace.s12),
+                    Text(
+                      l10n.nameSubtitle,
+                      key: const Key('name.subtitle'),
+                      style: AppText.sub,
+                    ),
+                    const SizedBox(height: AppSpace.s48),
+                    Semantics(
+                      label: l10n.nameFieldLabel,
+                      child: TextField(
+                        key: const Key('name.field'),
+                        controller: _controller,
+                        autofocus: true,
+                        maxLines: 1,
+                        style: AppText.input,
+                        cursorColor: AppColors.ink,
+                        cursorWidth: 1.5,
+                        autocorrect: false,
+                        enableSuggestions: false,
+                        enableIMEPersonalizedLearning: false,
+                        textCapitalization: TextCapitalization.none,
+                        keyboardType: TextInputType.text,
+                        textInputAction: TextInputAction.done,
+                        inputFormatters: const [NameInputFormatter()],
+                        onSubmitted: (_) => _submit(),
+                        // 위 4 + 아래 12 여백으로 누르는 높이가 48 이상(Android 기준).
+                        decoration: const InputDecoration(
+                          isDense: true,
+                          filled: false,
+                          contentPadding: EdgeInsets.only(
+                            top: AppSpace.s4,
+                            bottom: AppSpace.s12,
+                          ),
+                          border: underline,
+                          enabledBorder: underline,
+                          focusedBorder: underline,
+                          disabledBorder: underline,
+                          counterText: '',
+                        ),
+                      ),
+                    ),
+                    const Spacer(),
+                    const SizedBox(height: AppSpace.s24),
+                    PrimaryButton(
+                      key: const Key('name.start'),
+                      label: l10n.getStarted,
+                      onPressed: _valid && !widget.busy ? _submit : null,
+                    ),
+                    Semantics(
+                      liveRegion: true,
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          vertical: AppSpace.s12,
+                        ),
+                        child: Text(
+                          errorText,
+                          key: const Key('name.error'),
+                          textAlign: TextAlign.center,
+                          style: AppText.error,
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
               ),
-              const SizedBox(height: AppSpace.s12),
-              Text(
-                l10n.nameSubtitle,
-                key: const Key('name.subtitle'),
-                style: AppText.sub,
-              ),
-              const SizedBox(height: AppSpace.s48),
-              Semantics(
-                label: l10n.nameFieldLabel,
-                child: TextField(
-                  key: const Key('name.field'),
-                  controller: _controller,
-                  autofocus: true,
-                  maxLines: 1,
-                  style: AppText.input,
-                  cursorColor: AppColors.ink,
-                  cursorWidth: 1.5,
-                  autocorrect: false,
-                  enableSuggestions: false,
-                  enableIMEPersonalizedLearning: false,
-                  textCapitalization: TextCapitalization.none,
-                  keyboardType: TextInputType.text,
-                  textInputAction: TextInputAction.done,
-                  inputFormatters: const [NameInputFormatter()],
-                  onSubmitted: (_) => _submit(),
-                  decoration: const InputDecoration(
-                    isDense: true,
-                    filled: false,
-                    contentPadding: EdgeInsets.only(bottom: AppSpace.s12),
-                    border: underline,
-                    enabledBorder: underline,
-                    focusedBorder: underline,
-                    disabledBorder: underline,
-                    counterText: '',
-                  ),
-                ),
-              ),
-              const Spacer(),
-              PrimaryButton(
-                key: const Key('name.start'),
-                label: l10n.getStarted,
-                onPressed: _valid && !widget.busy ? _submit : null,
-              ),
-              Semantics(
-                liveRegion: true,
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(vertical: AppSpace.s12),
-                  child: Text(
-                    widget.failed ? l10n.registerFailed : '',
-                    key: const Key('name.error'),
-                    textAlign: TextAlign.center,
-                    style: AppText.caption,
-                  ),
-                ),
-              ),
-            ],
-          ),
+            ),
+          ],
         ),
       ),
     );

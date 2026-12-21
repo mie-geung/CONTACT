@@ -14,11 +14,18 @@
 //      (기기 시계가 한 번 크게 앞으로 갔다 돌아온 경우) 최고 시각을 max(기기 시각, 서버 시각)으로
 //      낮추고 저장한 뒤 만료 타이머를 다시 건다. 기기 시계가 서버와 맞지 않으면 낮추지 않는다.
 //
+//      단, **지금까지 본 가장 큰 서버 시각**(기기 시계가 서버와 5분 안으로 맞았던 응답만 기록,
+//      저장해 둠)보다 아래로는 낮추지 않는다. 위조한 과거 서버 시각으로 최고 시각을 크게 되돌려
+//      메시지 수명을 늘리는 것을 막는다.
+//
 // 요청을 보낸 때부터 응답 머리를 받은 때까지 2초가 넘은 응답의 시각은 쓰지 않는다(너무 늦게 와서
-// 믿을 수 없음). 헤더가 없거나 10진수 정수가 아니면 무시한다.
+// 믿을 수 없음). 헤더가 없거나 10진수 정수가 아니면 무시한다. 상식 범위(2025-01-01 ~ 2100-01-01)
+// 밖의 시각도 무시한다(엉뚱하게 큰 값 하나로 앱 시계가 망가지지 않게).
 //
 // 한계(받아들임): 서버 시각을 믿는다(TLS 로 우리 서버만 보낼 수 있음). 서버가 미래 시각을 보내면
 // 메시지가 일찍 사라질 수 있으나, 서버는 어차피 봉투를 지울 수 있으므로 새 위험은 아니다.
+// 과거 시각을 위조하면(TLS 가로채기 필요) 최고 시각을 "지금까지 본 가장 큰 서버 시각"까지는
+// 낮출 수 있다 — 비행기 모드로 서버 응답을 막고 기기 시계를 되감는 것과 같은 정도다.
 
 import '../core/clock.dart';
 
@@ -33,6 +40,16 @@ const int lowerDeviceAgreeMs = 5 * 60 * 1000;
 
 /// 낮추기: 최고 시각이 서버 시각보다 이만큼 넘게 미래여야 함(10분).
 const int lowerMarginMs = 10 * 60 * 1000;
+
+/// 받아들이는 서버 시각의 가장 이른 값(2025-01-01 00:00 UTC, ms).
+const int minServerNowMs = 1735689600000;
+
+/// 받아들이는 서버 시각의 가장 늦은 값(2100-01-01 00:00 UTC, ms).
+const int maxServerNowMs = 4102444800000;
+
+/// 서버 시각이 상식 범위 안인지.
+bool isPlausibleServerNow(int ms) =>
+    ms >= minServerNowMs && ms <= maxServerNowMs;
 
 /// 최고 시각을 어떻게 할지.
 sealed class HighWaterDecision {
@@ -88,26 +105,47 @@ final class LowerHighWater extends HighWaterDecision {
 /// 최고 시각 판단(순수 함수).
 ///
 /// [tSrv] 서버 시각(`X-Contact-Now`), [tDev] 응답 받은 순간의 **기기 시계**, [hw] 지금 최고 시각,
-/// [rttMs] 요청 보낸 때부터 응답 머리까지 걸린 시간.
+/// [rttMs] 요청 보낸 때부터 응답 머리까지 걸린 시간, [maxSeen] 지금까지 본 가장 큰 서버 시각
+/// (없으면 0). 낮출 때는 max(기기 시각, 서버 시각, [maxSeen]) 아래로 내리지 않는다.
+/// 서버 시각이 상식 범위 밖이면 그대로 둔다.
 HighWaterDecision decideHighWater({
   required int tSrv,
   required int tDev,
   required int hw,
   required int rttMs,
+  int maxSeen = 0,
 }) {
   if (rttMs < 0 || rttMs > maxRoundTripMs) return const KeepHighWater();
+  if (!isPlausibleServerNow(tSrv)) return const KeepHighWater();
   if (tSrv > hw + raiseMarginMs) return RaiseHighWater(tSrv);
   if ((tDev - tSrv).abs() <= lowerDeviceAgreeMs && hw > tSrv + lowerMarginMs) {
-    return LowerHighWater(tDev > tSrv ? tDev : tSrv);
+    var target = tDev > tSrv ? tDev : tSrv;
+    if (maxSeen > target) target = maxSeen;
+    if (target < hw) return LowerHighWater(target);
   }
   return const KeepHighWater();
 }
 
-/// `X-Contact-Now` 헤더 값을 읽는다. 10진수(앞자리 0 없음, 부호 없음)가 아니면 null.
+/// "지금까지 본 가장 큰 서버 시각"으로 기록해도 되는 응답인지: 왕복 2초 안, 상식 범위 안,
+/// 기기 시계가 서버와 5분 안으로 맞음(기기 시계가 맞을 때만 기록해, 미래로 위조한 값 하나가
+/// 낮추기를 영영 막지 못하게 한다).
+bool canRecordServerSeen({
+  required int tSrv,
+  required int tDev,
+  required int rttMs,
+}) =>
+    rttMs >= 0 &&
+    rttMs <= maxRoundTripMs &&
+    isPlausibleServerNow(tSrv) &&
+    (tDev - tSrv).abs() <= lowerDeviceAgreeMs;
+
+/// `X-Contact-Now` 헤더 값을 읽는다. 10진수(앞자리 0 없음, 부호 없음)가 아니거나 상식 범위
+/// ([minServerNowMs] ~ [maxServerNowMs]) 밖이면 null.
 int? parseServerNow(String? value) {
   if (value == null) return null;
-  if (!RegExp(r'^(0|[1-9][0-9]{0,15})$').hasMatch(value)) return null;
-  return int.parse(value);
+  if (!RegExp(r'^[1-9][0-9]{12}$').hasMatch(value)) return null;
+  final v = int.parse(value);
+  return isPlausibleServerNow(v) ? v : null;
 }
 
 /// 최고 시각을 실제로 바꾸는 쪽(앱: MonotonicClock + 저장 + 만료 엔진). 테스트는 가짜.
@@ -120,6 +158,12 @@ abstract interface class HighWaterControl {
 
   /// 낮추고 → 저장 → 만료 타이머 다시.
   Future<void> lowerTo(int ms);
+
+  /// 지금까지 본 가장 큰 서버 시각(ms, 없으면 0). 저장된 값을 읽는다.
+  Future<int> maxServerSeen();
+
+  /// 가장 큰 서버 시각을 [ms] 로 올려 저장한다(더 클 때만).
+  Future<void> recordServerSeen(int ms);
 }
 
 /// 서버 시계 차이와 최고 시각 고치기를 맡는다.
@@ -148,24 +192,39 @@ class ServerTime {
   int serverNowMs() => clock.now().millisecondsSinceEpoch + _offsetMs;
 
   /// `clock_skew` 응답 본문의 `now` 로 offset 만 고친다(왕복 시간과 상관없이, 다시 보내기 전).
+  /// 상식 범위 밖이면 무시한다.
   void adoptSkewNow(int serverNow) {
-    _offsetMs = serverNow - clock.now().millisecondsSinceEpoch;
-    _measured = true;
+    if (!isPlausibleServerNow(serverNow)) return;
+    _setOffset(serverNow);
   }
 
-  /// 응답 하나의 서버 시각을 반영한다. 왕복이 2초를 넘으면 아무것도 하지 않는다.
-  /// 최고 시각 저장·sweep 이 실패해도 요청은 실패시키지 않는다(다음 응답에서 다시).
-  Future<void> observe({required int serverNow, required int rttMs}) async {
-    if (rttMs < 0 || rttMs > maxRoundTripMs) return;
+  // 앞의 observe 가 끝난 뒤에 다음 것을 한다(올리기·낮추기가 섞이지 않게).
+  Future<void> _queue = Future<void>.value();
+
+  /// 응답 하나의 서버 시각을 반영한다. 왕복이 2초를 넘거나 시각이 상식 범위 밖이면 아무것도
+  /// 하지 않는다. 최고 시각 저장·sweep 이 실패해도 예외를 내지 않는다(다음 응답에서 다시).
+  /// 여러 응답이 동시에 와도 하나씩 차례로 처리한다.
+  Future<void> observe({required int serverNow, required int rttMs}) {
+    if (rttMs < 0 || rttMs > maxRoundTripMs) return Future<void>.value();
+    if (!isPlausibleServerNow(serverNow)) return Future<void>.value();
+    final next = _queue.then((_) => _observe(serverNow, rttMs));
+    _queue = next;
+    return next;
+  }
+
+  Future<void> _observe(int serverNow, int rttMs) async {
     final c = control;
     if (c != null) {
-      final decision = decideHighWater(
-        tSrv: serverNow,
-        tDev: deviceClock.now().millisecondsSinceEpoch,
-        hw: c.highWaterMs,
-        rttMs: rttMs,
-      );
       try {
+        final tDev = deviceClock.now().millisecondsSinceEpoch;
+        final seen = await c.maxServerSeen();
+        final decision = decideHighWater(
+          tSrv: serverNow,
+          tDev: tDev,
+          hw: c.highWaterMs,
+          rttMs: rttMs,
+          maxSeen: seen,
+        );
         switch (decision) {
           case RaiseHighWater(:final toMs):
             await c.raiseTo(toMs);
@@ -174,12 +233,24 @@ class ServerTime {
           case KeepHighWater():
             break;
         }
+        if (serverNow > seen &&
+            canRecordServerSeen(tSrv: serverNow, tDev: tDev, rttMs: rttMs)) {
+          await c.recordServerSeen(serverNow);
+        }
       } catch (_) {
         // 저장 실패 등. 내용은 남기지 않는다.
       }
     }
     // offset 은 최고 시각을 고친 뒤의 앱 시계로 잰다(올렸다면 Clock.now() 가 바뀌었으므로).
-    _offsetMs = serverNow - clock.now().millisecondsSinceEpoch;
-    _measured = true;
+    _setOffset(serverNow);
+  }
+
+  void _setOffset(int serverNow) {
+    try {
+      _offsetMs = serverNow - clock.now().millisecondsSinceEpoch;
+      _measured = true;
+    } catch (_) {
+      // 앱 시계를 읽지 못함(있어서는 안 되는 일). 예외를 요청 밖으로 내지 않는다.
+    }
   }
 }

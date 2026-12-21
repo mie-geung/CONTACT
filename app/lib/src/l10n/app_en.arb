@@ -44,6 +44,14 @@
   "@registerFailed": {
     "description": "(제안) 서버 등록이 실패했을 때 시작하기 버튼 아래 작은 회색 한 줄."
   },
+  "registerRateLimited": "Too many tries. Wait a moment, then try again.",
+  "@registerRateLimited": {
+    "description": "(제안) 서버가 등록 요청이 너무 많다고(429) 했을 때 버튼 아래 한 줄. 기다리는 동안 버튼은 잠시 꺼진다."
+  },
+  "registerSaveFailed": "Couldn't save on this phone. Try again.",
+  "@registerSaveFailed": {
+    "description": "(제안) 등록 중 기기 안 저장(열쇠·내 정보)이 실패했을 때 버튼 아래 한 줄."
+  },
   "chatsTitle": "Chats",
   "@chatsTitle": {
     "description": "화면 3(대화 목록) 큰 제목."

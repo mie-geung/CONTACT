@@ -28,6 +28,7 @@ import 'crypto/identity.dart';
 import 'crypto/payload.dart';
 import 'data/bootstrap.dart';
 import 'data/repos/identity_repo.dart';
+import 'data/repos/settings_repo.dart';
 import 'net/api_client.dart';
 import 'net/server_time.dart';
 
@@ -39,6 +40,27 @@ enum BootFailureKind {
   /// 저장소(비밀 보관함·DB)를 열지 못함. 다시 시도·처음부터 다시.
   storage,
 }
+
+/// 마지막 등록 실패의 종류(버튼 아래 한 줄을 고를 때).
+enum RegisterError {
+  /// 실패 없음.
+  none,
+
+  /// 연결 실패·서버 오류 등.
+  network,
+
+  /// 서버가 요청이 너무 많다고 함(429). `Retry-After` 동안 버튼을 잠시 끈다.
+  rateLimited,
+
+  /// 기기 안 저장(열쇠·내 정보) 실패.
+  storage,
+}
+
+/// 429 에 `Retry-After` 가 없을 때 기다릴 시간.
+const Duration defaultRegisterRetryAfter = Duration(seconds: 30);
+
+/// 429 로 버튼을 끄는 가장 긴 시간(서버가 엉뚱하게 긴 값을 줘도 앱이 멈춘 듯 보이지 않게).
+const Duration maxRegisterRetryAfter = Duration(minutes: 10);
 
 /// 앱이 지금 어느 단계인지.
 sealed class AppPhase {
@@ -130,6 +152,7 @@ class StorageSession implements AppSession, HighWaterControl {
 
   late final ProfileStore _profile = RepoProfileStore(_r.storage.identity);
   bool _observing = false;
+  int? _maxServerSeen;
 
   @override
   ResetReason get resetReason => _r.resetReason;
@@ -146,8 +169,10 @@ class StorageSession implements AppSession, HighWaterControl {
   @override
   int get highWaterMs => _r.clock.highWaterMs;
 
+  // 상식 범위 밖의 시각으로는 최고 시각을 바꾸지 않는다(ServerTime 이 이미 거르지만 한 번 더).
   @override
   Future<void> raiseTo(int ms) async {
+    if (!isPlausibleServerNow(ms)) return;
     _r.clock.raiseHighWaterTo(ms);
     await _r.highWater.save();
     await _r.engine.sweep();
@@ -155,9 +180,26 @@ class StorageSession implements AppSession, HighWaterControl {
 
   @override
   Future<void> lowerTo(int ms) async {
+    if (!isPlausibleServerNow(ms)) return;
     _r.clock.lowerHighWaterTo(ms);
     await _r.highWater.save();
     await _r.engine.scheduleNext();
+  }
+
+  @override
+  Future<int> maxServerSeen() async {
+    final cached = _maxServerSeen;
+    if (cached != null) return cached;
+    final v = await _r.storage.settings.getInt(SettingKeys.maxServerSeen);
+    return _maxServerSeen = (v != null && isPlausibleServerNow(v)) ? v : 0;
+  }
+
+  @override
+  Future<void> recordServerSeen(int ms) async {
+    if (!isPlausibleServerNow(ms)) return;
+    if (ms <= await maxServerSeen()) return;
+    await _r.storage.settings.setInt(SettingKeys.maxServerSeen, ms);
+    _maxServerSeen = ms;
   }
 
   @override
@@ -218,7 +260,8 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
   ApiClient? _api;
   ServerTime? _time;
   bool _registering = false;
-  bool _registerFailed = false;
+  RegisterError _registerError = RegisterError.none;
+  Timer? _retryAfterTimer;
   bool _wiping = false;
   bool _wipeFailed = false;
   bool _started = false;
@@ -230,7 +273,13 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
   bool get registering => _registering;
 
   /// 마지막 등록이 실패(버튼 아래 한 줄).
-  bool get registerFailed => _registerFailed;
+  bool get registerFailed => _registerError != RegisterError.none;
+
+  /// 마지막 등록 실패의 종류.
+  RegisterError get registerError => _registerError;
+
+  /// 429 를 받아 `Retry-After` 동안 기다리는 중(버튼 비활성).
+  bool get registerWaiting => _retryAfterTimer != null;
 
   /// "처음부터 다시" 중.
   bool get wiping => _wiping;
@@ -361,19 +410,25 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
   Future<void> register(String rawName) async {
     final s = _session;
     final api = _api;
-    if (_registering || _phase is! NeedsName || s == null || api == null) {
+    if (_registering ||
+        registerWaiting ||
+        _phase is! NeedsName ||
+        s == null ||
+        api == null) {
       return;
     }
     final name = canonicalizeName(rawName);
     if (!isValidName(name)) return;
     _registering = true;
-    _registerFailed = false;
+    _registerError = RegisterError.none;
     _notify();
 
     IdentityKeys? keys;
     SecretBytes? token;
     Uint8List? tokenCopy;
     var ok = false;
+    var error = RegisterError.none;
+    Duration? retryAfter;
     try {
       final store = s.profile;
       keys = await store.loadKeys();
@@ -412,9 +467,17 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
         MyProfile(name: name, deliveryToken: tokenCopy, registered: true),
       );
       ok = true;
+    } on ApiException catch (e) {
+      // 네트워크·429·5xx. 열쇠·토큰은 저장돼 있으므로 다시 누르면 같은 것으로 등록.
+      if (e.kind == ApiErrorKind.rateLimited) {
+        error = RegisterError.rateLimited;
+        retryAfter = e.retryAfter ?? defaultRegisterRetryAfter;
+      } else {
+        error = RegisterError.network;
+      }
     } catch (_) {
-      // 네트워크·429·5xx·저장 오류. 열쇠·토큰은 저장돼 있으므로 다시 누르면 같은 것으로 등록.
-      ok = false;
+      // 기기 안 저장 실패 등(내용은 내지 않음).
+      error = RegisterError.storage;
     } finally {
       if (tokenCopy != null) wipe(tokenCopy);
       token?.destroy();
@@ -425,7 +488,18 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
     if (ok) {
       _set(const Ready());
     } else {
-      _registerFailed = true;
+      _registerError = error;
+      final wait = retryAfter;
+      if (wait != null) {
+        _retryAfterTimer?.cancel();
+        _retryAfterTimer = Timer(
+          wait > maxRegisterRetryAfter ? maxRegisterRetryAfter : wait,
+          () {
+            _retryAfterTimer = null;
+            _notify();
+          },
+        );
+      }
       _notify();
     }
   }
@@ -444,11 +518,18 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
     }
   }
 
-  /// 앱 위젯이 사라질 때: 관찰 해제·저장소 닫기.
+  /// 앱 위젯이 사라질 때: 관찰 해제·서버 연결 닫기·저장소 닫기.
   Future<void> shutdown() async {
     if (_disposed) return;
     _disposed = true;
     WidgetsBinding.instance.removeObserver(this);
+    _retryAfterTimer?.cancel();
+    _retryAfterTimer = null;
+    final api = _api;
+    _api = null;
+    try {
+      api?.close();
+    } catch (_) {}
     final s = _session;
     _session = null;
     if (s != null) await _closeQuietly(s);

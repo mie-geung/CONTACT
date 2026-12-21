@@ -13,6 +13,10 @@
 // - `unknown_device`(서버가 90일 미사용 등으로 기기를 지움): 같은 열쇠·같은 `delivery_hash` 로
 //   등록을 한 번 하고 원래 요청을 한 번 다시 보낸다. 동시에 여러 요청이 받아도 재등록은 한 번.
 //   배달 토큰은 새로 만들지 않는다(친구가 가진 토큰이 계속 통하게).
+//   재등록이 실패하거나 재등록 직후에도 `unknown_device` 가 오면 1분부터 두 배씩(최대 1시간)
+//   재등록을 쉬고 그동안은 `unknown_device` 오류를 그대로 돌려준다(서버의 등록 한도를 아낌).
+// - 서버 시각으로 최고 시각을 고치는 일(sweep 포함)은 응답 본문을 다 읽은 **뒤**에 한다
+//   (시간 한도 밖). 오래 걸려도 서버가 이미 처리한 요청이 시간 초과로 실패하지 않게.
 // - 요청·응답 내용·헤더·ID 는 로그에 찍지 않는다. 오류는 종류만 담는다.
 
 import 'dart:async';
@@ -168,7 +172,14 @@ abstract interface class ApiClient {
 
   /// `POST /v1/envelopes/ack`. 지운 개수.
   Future<int> ack(DeviceAuth auth, List<String> ids);
+
+  /// 연결을 닫는다(앱이 끝날 때). 그 뒤로는 쓰지 않는다.
+  void close();
 }
+
+/// 재등록 쉬기: 처음 1분, 실패할 때마다 두 배, 최대 1시간.
+const Duration reregisterBackoffMin = Duration(minutes: 1);
+const Duration reregisterBackoffMax = Duration(hours: 1);
 
 /// 가져오기 한 번의 최대 개수.
 const int maxFetchLimit = 100;
@@ -252,10 +263,14 @@ class HttpApiClient implements ApiClient {
   final Map<String, Future<void>> _reregistering = {};
   final Map<String, int> _registrations = {};
 
+  // 재등록 쉬기: 기기마다 다음 재등록을 해도 되는 시각(ticker 마이크로초)과 지금 쉬는 길이.
+  final Map<String, int> _reregisterNotBefore = {};
+  final Map<String, Duration> _reregisterBackoff = {};
+
   /// 서버 시각 정보.
   ServerTime get time => _time;
 
-  /// 연결을 닫는다.
+  @override
   void close() => _client.close();
 
   @override
@@ -349,7 +364,10 @@ class HttpApiClient implements ApiClient {
     while (true) {
       final generation = _registrations[auth.deviceId] ?? 0;
       final r = await _once(auth, method, requestUri, body);
-      if (r.status >= 200 && r.status < 300) return r;
+      if (r.status >= 200 && r.status < 300) {
+        if (reregistered) _clearReregisterBackoff(auth.deviceId);
+        return r;
+      }
       final err = _errorOf(r);
       if (err.kind == ApiErrorKind.clockSkew &&
           !skewRetried &&
@@ -358,16 +376,45 @@ class HttpApiClient implements ApiClient {
         _time.adoptSkewNow(err.serverNow!);
         continue;
       }
-      if (err.kind == ApiErrorKind.unknownDevice &&
-          !register &&
-          reregister &&
-          !reregistered) {
+      if (err.kind == ApiErrorKind.unknownDevice && !register && reregister) {
+        if (reregistered) {
+          // 재등록했는데도 모르는 기기라고 함 → 한동안 쉰다.
+          _noteReregisterFailure(auth.deviceId);
+          throw err;
+        }
+        if (_reregisterPaused(auth.deviceId)) throw err;
         reregistered = true;
-        await _reregister(auth, generation);
+        try {
+          await _reregister(auth, generation);
+        } catch (_) {
+          _noteReregisterFailure(auth.deviceId);
+          rethrow;
+        }
         continue;
       }
+      if (reregistered) _clearReregisterBackoff(auth.deviceId);
       throw err;
     }
+  }
+
+  bool _reregisterPaused(String key) {
+    final until = _reregisterNotBefore[key];
+    return until != null && _ticker() < until;
+  }
+
+  // 실패를 적는다. 이미 쉬는 중이면(동시에 여러 요청이 같은 실패를 봄) 한 번만 늘린다.
+  void _noteReregisterFailure(String key) {
+    if (_reregisterPaused(key)) return;
+    final prev = _reregisterBackoff[key];
+    var next = prev == null ? reregisterBackoffMin : prev * 2;
+    if (next > reregisterBackoffMax) next = reregisterBackoffMax;
+    _reregisterBackoff[key] = next;
+    _reregisterNotBefore[key] = _ticker() + next.inMicroseconds;
+  }
+
+  void _clearReregisterBackoff(String key) {
+    _reregisterBackoff.remove(key);
+    _reregisterNotBefore.remove(key);
   }
 
   /// 재등록을 한 번만: 진행 중이면 함께 기다리고, 내 요청을 보낸 뒤 이미 누가 다시 등록했으면
@@ -417,15 +464,21 @@ class HttpApiClient implements ApiClient {
       final started = _ticker();
       final streamed = await _client.send(req).timeout(timeout);
       final rttMs = (_ticker() - started) ~/ 1000;
+      // 시각은 머리를 받은 때 재고, 최고 시각 고치기는 본문을 다 읽은 뒤에 한다.
       final now = parseServerNow(streamed.headers['x-contact-now']);
-      if (now != null) {
-        await _time.observe(serverNow: now, rttMs: rttMs);
-      }
       final declared = streamed.contentLength;
       if (declared != null && declared > maxResponseBytes) {
         throw const ApiException(ApiErrorKind.badResponse);
       }
       final bytes = await _readCapped(streamed.stream).timeout(timeout);
+      timer.cancel();
+      if (now != null) {
+        try {
+          await _time.observe(serverNow: now, rttMs: rttMs);
+        } catch (_) {
+          // observe 는 예외를 내지 않지만, 나더라도 요청은 실패시키지 않는다.
+        }
+      }
       return _Resp(streamed.statusCode, streamed.headers, bytes);
     } on ApiException {
       rethrow;
@@ -480,7 +533,7 @@ class HttpApiClient implements ApiClient {
     int? now;
     if (kind == ApiErrorKind.clockSkew) {
       final v = m?['now'];
-      if (v is int && v >= 0) now = v;
+      if (v is int && isPlausibleServerNow(v)) now = v;
     }
     Duration? retryAfter;
     if (kind == ApiErrorKind.rateLimited) {

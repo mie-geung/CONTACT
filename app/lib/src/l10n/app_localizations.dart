@@ -164,6 +164,18 @@ abstract class AppLocalizations {
   /// **'Couldn\'t connect. Try again.'**
   String get registerFailed;
 
+  /// (제안) 서버가 등록 요청이 너무 많다고(429) 했을 때 버튼 아래 한 줄. 기다리는 동안 버튼은 잠시 꺼진다.
+  ///
+  /// In en, this message translates to:
+  /// **'Too many tries. Wait a moment, then try again.'**
+  String get registerRateLimited;
+
+  /// (제안) 등록 중 기기 안 저장(열쇠·내 정보)이 실패했을 때 버튼 아래 한 줄.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t save on this phone. Try again.'**
+  String get registerSaveFailed;
+
   /// 화면 3(대화 목록) 큰 제목.
   ///
   /// In en, this message translates to:

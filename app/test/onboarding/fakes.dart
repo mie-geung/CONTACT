@@ -104,6 +104,16 @@ class FakeSession implements AppSession, HighWaterControl {
   @override
   Future<void> lowerTo(int ms) async {}
 
+  int maxSeen = 0;
+
+  @override
+  Future<int> maxServerSeen() async => maxSeen;
+
+  @override
+  Future<void> recordServerSeen(int ms) async {
+    if (ms > maxSeen) maxSeen = ms;
+  }
+
   @override
   void startLifecycle() => lifecycleStarted = true;
 

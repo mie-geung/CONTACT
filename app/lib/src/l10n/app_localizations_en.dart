@@ -42,6 +42,13 @@ class AppLocalizationsEn extends AppLocalizations {
   String get registerFailed => 'Couldn\'t connect. Try again.';
 
   @override
+  String get registerRateLimited =>
+      'Too many tries. Wait a moment, then try again.';
+
+  @override
+  String get registerSaveFailed => 'Couldn\'t save on this phone. Try again.';
+
+  @override
   String get chatsTitle => 'Chats';
 
   @override

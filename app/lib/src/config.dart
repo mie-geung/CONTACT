@@ -77,6 +77,36 @@ ConfigResult parseAppConfig({
 // 주소에 쓰면 안 되는 글자(공백·제어 문자·역슬래시). Uri.parse 가 조용히 고쳐 받는 것을 막는다.
 final RegExp _badUrlChars = RegExp(r'[\s\\\x00-\x1f\x7f]');
 
+// 호스트 이름의 한 부분(라벨): 영문·숫자·`-`, 1~63자, 앞뒤 `-` 없음.
+final RegExp _hostLabel = RegExp(r'^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$');
+
+/// 호스트가 쓸 수 있는 모양인지: 영문 소문자·숫자·`-`·`.` 로 된 이름(한글 등 다른 글자 도메인은
+/// punycode `xn--…` 로 적어야 함, 전체 253자 이하) 또는 IP 주소(IPv4, IPv6). 빌드 설정 실수를
+/// "연결 실패"가 아니라 "설정 오류" 화면으로 바로 알리려는 것.
+bool isValidHost(String host) {
+  if (host.isEmpty || host.length > 253) return false;
+  if (host.contains(':')) {
+    try {
+      Uri.parseIPv6Address(host);
+      return true;
+    } on FormatException {
+      return false;
+    }
+  }
+  if (RegExp(r'^[0-9.]+$').hasMatch(host)) {
+    try {
+      Uri.parseIPv4Address(host);
+      return true;
+    } on FormatException {
+      return false;
+    }
+  }
+  final labels = host.toLowerCase().split('.');
+  // 맨 끝 라벨이 숫자만이면 IP 를 잘못 적은 것으로 본다.
+  if (RegExp(r'^[0-9]+$').hasMatch(labels.last)) return false;
+  return labels.every(_hostLabel.hasMatch);
+}
+
 /// 서버 주소가 origin 모양이면 정리한 값(`scheme://host[:port]`, 소문자 scheme·host)을, 아니면 null.
 /// 끝의 `/` 하나는 없앤다. 릴리스는 https 만.
 String? parseServerOrigin(String raw, {required bool release}) {
@@ -92,12 +122,15 @@ String? parseServerOrigin(String raw, {required bool release}) {
   final scheme = u.scheme.toLowerCase();
   if (scheme != 'https' && (release || scheme != 'http')) return null;
   if (u.host.isEmpty || u.userInfo.isNotEmpty) return null;
+  if (!isValidHost(u.host)) return null;
   if (u.hasQuery || u.hasFragment || s.contains('?') || s.contains('#')) {
     return null;
   }
   if (u.path.isNotEmpty) return null;
-  // 원문에 `@` 가 있으면(빈 사용자 정보 `https://@host` 등) 받지 않는다.
-  if (s.substring(scheme.length + 3).contains('@')) return null;
+  // 원문에 `@` 가 있으면(빈 사용자 정보 `https://@host` 등) 받지 않는다. `%` 도 받지 않는다
+  // (Uri.parse 가 호스트의 `%41` 을 조용히 풀어 받으므로).
+  final rest = s.substring(scheme.length + 3);
+  if (rest.contains('@') || rest.contains('%')) return null;
   if (u.hasPort && (u.port < 1 || u.port > 65535)) return null;
   final port = u.hasPort ? ':${u.port}' : '';
   final host = u.host.contains(':') ? '[${u.host}]' : u.host;
@@ -117,11 +150,11 @@ Uri? parseWebBase(String raw, {required bool release}) {
   final scheme = u.scheme.toLowerCase();
   if (scheme != 'https' && (release || scheme != 'http')) return null;
   if (u.host.isEmpty || u.userInfo.isNotEmpty) return null;
+  if (!isValidHost(u.host)) return null;
   if (u.hasQuery || u.hasFragment || raw.contains('?') || raw.contains('#')) {
     return null;
   }
-  if (raw.substring(scheme.length + 3).split('/').first.contains('@')) {
-    return null;
-  }
+  final authority = raw.substring(scheme.length + 3).split('/').first;
+  if (authority.contains('@') || authority.contains('%')) return null;
   return u;
 }

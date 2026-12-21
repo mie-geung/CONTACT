@@ -9,6 +9,9 @@ abstract final class SettingKeys {
   /// 시계 최고 시각(ms) — 되감기 막기(PROTOCOL 9장).
   static const String clockHighWater = 'clock_high_water';
 
+  /// 지금까지 본 가장 큰 서버 시각(ms) — 최고 시각을 이보다 아래로 낮추지 않는다(PROTOCOL 9장).
+  static const String maxServerSeen = 'max_server_seen';
+
   /// 마지막 VACUUM 시각(ms).
   static const String lastVacuum = 'last_vacuum';
 

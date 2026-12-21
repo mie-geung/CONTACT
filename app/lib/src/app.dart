@@ -90,8 +90,8 @@ class AppRoot extends StatelessWidget {
           ),
           NeedsName(:final prefill) => NameScreen(
             prefill: prefill,
-            busy: controller.registering,
-            failed: controller.registerFailed,
+            busy: controller.registering || controller.registerWaiting,
+            error: controller.registerError,
             onSubmit: controller.register,
           ),
           Ready() => const ChatsScreen(),

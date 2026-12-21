@@ -31,6 +31,16 @@ class _Control implements HighWaterControl {
     calls.add('save');
     calls.add('scheduleNext');
   }
+
+  int maxSeen = 0;
+
+  @override
+  Future<int> maxServerSeen() async => maxSeen;
+
+  @override
+  Future<void> recordServerSeen(int ms) async {
+    if (ms > maxSeen) maxSeen = ms;
+  }
 }
 
 void main() {
@@ -134,10 +144,10 @@ void main() {
 
   test('X-Contact-Now 읽기: 10진수만', () {
     expect(parseServerNow('1766307600000'), 1766307600000);
-    expect(parseServerNow('0'), 0);
     for (final bad in [
       null,
       '',
+      '0',
       '-1',
       '+1',
       '01',
@@ -160,4 +170,143 @@ void main() {
     expect(st.offsetMs, -3600000);
     expect(st.serverNowMs(), t - 3600000);
   });
+
+  test('server_now_out_of_range_ignored', () async {
+    // 16자리·Dart DateTime 한계·0·범위 바로 밖 → 읽기에서 버림.
+    for (final bad in [
+      '9999999999999999',
+      '8640000000000000',
+      '0',
+      '${minServerNowMs - 1}',
+      '${maxServerNowMs + 1}',
+    ]) {
+      expect(parseServerNow(bad), isNull, reason: bad);
+    }
+    expect(parseServerNow('$minServerNowMs'), minServerNowMs);
+    expect(parseServerNow('$maxServerNowMs'), maxServerNowMs);
+    // 판단 함수도 범위 밖이면 그대로.
+    expect(
+      decideHighWater(tSrv: 8640000000000000, tDev: t, hw: t, rttMs: 10),
+      const KeepHighWater(),
+    );
+    // observe 에 바로 넣어도 최고 시각·offset 이 그대로이고, 다음 정상 값은 쓴다.
+    final device = FakeClock(
+      DateTime.fromMillisecondsSinceEpoch(t, isUtc: true),
+    );
+    final clock = MonotonicClock(device, highWaterMs: t);
+    final c = _Control(clock);
+    final st = ServerTime(clock: clock, deviceClock: device, control: c);
+    for (final v in [9999999999999999, 8640000000000000, 0]) {
+      await st.observe(serverNow: v, rttMs: 10);
+      st.adoptSkewNow(v);
+    }
+    expect(c.calls, isEmpty);
+    expect(clock.highWaterMs, t);
+    expect(st.measured, isFalse);
+    expect(st.serverNowMs(), t);
+    await st.observe(serverNow: t + 1000, rttMs: 10);
+    expect(st.serverNowMs(), t + 1000);
+  });
+
+  test('lower_never_below_max_seen_server_time', () async {
+    // 표: 낮출 곳은 max(기기, 서버, 본 적 있는 최대 서버 시각).
+    final table = <(int, int, int, int, HighWaterDecision)>[
+      // 본 적 있는 값이 더 크면 거기까지만.
+      (t, t, t + 3 * 3600000, t + 3600000, const LowerHighWater(t + 3600000)),
+      // 본 적 있는 값이 최고 시각 이상이면 낮추지 않음.
+      (t, t, t + 3 * 3600000, t + 3 * 3600000, const KeepHighWater()),
+      (t, t, t + 3 * 3600000, t + 4 * 3600000, const KeepHighWater()),
+      // 본 적 있는 값이 작으면 예전과 같음.
+      (t, t, t + 3 * 3600000, t - 3600000, const LowerHighWater(t)),
+    ];
+    for (final (srv, dev, hw, seen, want) in table) {
+      expect(
+        decideHighWater(tSrv: srv, tDev: dev, hw: hw, rttMs: 10, maxSeen: seen),
+        want,
+        reason: '($srv, $dev, $hw, $seen)',
+      );
+    }
+
+    // 장면(검정 H3): 정상 응답으로 t 를 본 뒤, 30분 지나 기기 시계를 30일 되감고 서버 응답을
+    // 되감은 시각으로 위조 → 최고 시각은 본 적 있는 t 아래로 내려가지 않는다.
+    const day = 86400000;
+    final device = FakeClock(
+      DateTime.fromMillisecondsSinceEpoch(t, isUtc: true),
+    );
+    final clock = MonotonicClock(device, highWaterMs: t);
+    final c = _Control(clock);
+    final st = ServerTime(clock: clock, deviceClock: device, control: c);
+    await st.observe(serverNow: t, rttMs: 10);
+    expect(c.maxSeen, t);
+    device.advance(const Duration(minutes: 30));
+    clock.now();
+    device.set(device.now().subtract(const Duration(days: 30)));
+    await st.observe(serverNow: t + 30 * min - 30 * day, rttMs: 10);
+    expect(clock.highWaterMs, greaterThanOrEqualTo(t));
+    // 본 적 있는 값은 줄지 않는다.
+    expect(c.maxSeen, t);
+  });
+
+  test('미래로 위조한 서버 시각은 "본 적 있는 최대"로 기록하지 않음', () async {
+    final device = FakeClock(
+      DateTime.fromMillisecondsSinceEpoch(t, isUtc: true),
+    );
+    final clock = MonotonicClock(device, highWaterMs: t);
+    final c = _Control(clock);
+    final st = ServerTime(clock: clock, deviceClock: device, control: c);
+    // 기기 시계와 맞지 않는 미래 값: 올리기는 하지만(받아들인 한계) 기록은 안 함.
+    await st.observe(serverNow: t + 365 * 86400000, rttMs: 10);
+    expect(c.maxSeen, 0);
+    // 그래서 다음 정상 응답에서 낮추기로 돌아온다.
+    await st.observe(serverNow: t + 1000, rttMs: 10);
+    expect(clock.highWaterMs, t + 1000);
+    expect(c.maxSeen, t + 1000);
+    // 왕복 2초 넘으면 기록 안 함.
+    await st.observe(serverNow: t + 2000, rttMs: 2001);
+    expect(c.maxSeen, t + 1000);
+  });
+
+  test('동시에 온 observe 는 하나씩 차례로', () async {
+    final device = FakeClock(
+      DateTime.fromMillisecondsSinceEpoch(t, isUtc: true),
+    );
+    final clock = MonotonicClock(device, highWaterMs: t);
+    final c = _SlowControl(clock);
+    final st = ServerTime(clock: clock, deviceClock: device, control: c);
+    final a = st.observe(serverNow: t + 3600000, rttMs: 10);
+    final b = st.observe(serverNow: t + 7200000, rttMs: 10);
+    await Future.wait([a, b]);
+    expect(c.events, [
+      'start ${t + 3600000}',
+      'end ${t + 3600000}',
+      'start ${t + 7200000}',
+      'end ${t + 7200000}',
+    ]);
+  });
+}
+
+class _SlowControl implements HighWaterControl {
+  _SlowControl(this.clock);
+  final MonotonicClock clock;
+  final List<String> events = [];
+
+  @override
+  int get highWaterMs => clock.highWaterMs;
+
+  @override
+  Future<void> raiseTo(int ms) async {
+    events.add('start $ms');
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    clock.raiseHighWaterTo(ms);
+    events.add('end $ms');
+  }
+
+  @override
+  Future<void> lowerTo(int ms) async {}
+
+  @override
+  Future<int> maxServerSeen() async => 0;
+
+  @override
+  Future<void> recordServerSeen(int ms) async {}
 }

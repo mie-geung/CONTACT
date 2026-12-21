@@ -97,4 +97,37 @@ void main() {
     final r = loadAppConfig();
     expect(r.config!.serverOrigin, debugDefaultServer);
   });
+
+  test('config_rejects_bad_host_chars', () {
+    for (final bad in [
+      'https://example.com;x',
+      'https://exa_mple.com',
+      'https://-bad-.com',
+      'https://bad-.com',
+      'https://a..b',
+      'https://example.com.',
+      'https://.example.com',
+      'https://例え.jp',
+      'https://exa%41mple.com',
+      'https://${'a' * 64}.com',
+      'https://999.1.1.1',
+      'https://1.2.3',
+      'https://[::zz]',
+    ]) {
+      expect(_p(bad).error, 'server_invalid', reason: bad);
+      expect(_p('https://ok.example', web: bad).error, 'web_base_invalid');
+    }
+    for (final (good, want) in [
+      ('https://contact.example', 'https://contact.example'),
+      ('https://xn--r8jz45g.jp', 'https://xn--r8jz45g.jp'),
+      ('https://My-Server.Example:8443', 'https://my-server.example:8443'),
+      ('https://${'a' * 63}.com', 'https://${'a' * 63}.com'),
+      ('https://192.168.0.10', 'https://192.168.0.10'),
+      ('https://[::1]:8080', 'https://[::1]:8080'),
+      ('https://localhost', 'https://localhost'),
+    ]) {
+      expect(_p(good).config?.serverOrigin, want, reason: good);
+    }
+    expect(isValidHost('a' * 254), isFalse);
+  });
 }

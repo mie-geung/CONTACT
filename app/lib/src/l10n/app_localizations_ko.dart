@@ -42,6 +42,12 @@ class AppLocalizationsKo extends AppLocalizations {
   String get registerFailed => '연결하지 못했어요. 다시 시도해 주세요.';
 
   @override
+  String get registerRateLimited => '시도가 너무 많아요. 잠시 뒤에 다시 시도해 주세요.';
+
+  @override
+  String get registerSaveFailed => '이 기기에 저장하지 못했어요. 다시 시도해 주세요.';
+
+  @override
   String get chatsTitle => '대화';
 
   @override

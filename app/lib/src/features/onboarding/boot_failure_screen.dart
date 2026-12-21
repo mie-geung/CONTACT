@@ -108,7 +108,7 @@ class BootFailureScreen extends StatelessWidget {
                       wipeFailed ? l10n.startOverFailed : '',
                       key: const Key('bootFailure.wipeError'),
                       textAlign: TextAlign.center,
-                      style: AppText.caption,
+                      style: AppText.error,
                     ),
                   ),
                 ),

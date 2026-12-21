@@ -11,6 +11,8 @@
   "nameSubtitle": "가입도, 전화번호도 필요 없어요.",
   "nameFieldLabel": "이름",
   "registerFailed": "연결하지 못했어요. 다시 시도해 주세요.",
+  "registerRateLimited": "시도가 너무 많아요. 잠시 뒤에 다시 시도해 주세요.",
+  "registerSaveFailed": "이 기기에 저장하지 못했어요. 다시 시도해 주세요.",
   "chatsTitle": "대화",
   "chatsEmpty": "+ 를 눌러 친구를 연결하세요",
   "bootFailed": "저장된 데이터를 열지 못했어요.",

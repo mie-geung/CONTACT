@@ -283,4 +283,10 @@ class FakeApiClient implements ApiClient {
 
   @override
   Future<int> ack(DeviceAuth auth, List<String> ids) async => 0;
+
+  /// close() 를 부른 횟수.
+  int closes = 0;
+
+  @override
+  void close() => closes++;
 }

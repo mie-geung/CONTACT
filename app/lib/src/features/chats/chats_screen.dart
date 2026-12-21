@@ -13,7 +13,7 @@ import '../../ui/tokens.dart';
 class ChatsScreen extends StatelessWidget {
   const ChatsScreen({super.key});
 
-  /// 제목 줄 높이(+·톱니 버튼 자리, 누르기 쉬운 48).
+  /// 제목 줄 최소 높이(+·톱니 버튼 자리, 누르기 쉬운 48). 글자를 키우면 더 높아진다.
   static const double headerHeight = 48;
 
   @override
@@ -22,35 +22,40 @@ class ChatsScreen extends StatelessWidget {
     return Scaffold(
       backgroundColor: AppColors.bg,
       body: SafeArea(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(
-                AppSpace.screenH,
-                AppSpace.s8,
-                AppSpace.screenH,
-                0,
-              ),
-              child: SizedBox(
-                key: const Key('chats.header'),
-                height: headerHeight,
-                child: Row(
-                  children: [
-                    Semantics(
-                      header: true,
-                      child: Text(
-                        l10n.chatsTitle,
-                        key: const Key('chats.title'),
-                        style: AppText.display,
+        // 글자를 아주 크게 키워 화면이 모자라면 스크롤된다(넉넉하면 빈 문구는 가운데).
+        child: CustomScrollView(
+          slivers: [
+            SliverToBoxAdapter(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(
+                  AppSpace.screenH,
+                  AppSpace.s8,
+                  AppSpace.screenH,
+                  0,
+                ),
+                child: ConstrainedBox(
+                  key: const Key('chats.header'),
+                  constraints: const BoxConstraints(minHeight: headerHeight),
+                  child: Row(
+                    children: [
+                      // 글자를 아주 크게 키워도 넘치지 않게 남는 너비 안에서 줄을 바꾼다.
+                      Flexible(
+                        child: Semantics(
+                          header: true,
+                          child: Text(
+                            l10n.chatsTitle,
+                            key: const Key('chats.title'),
+                            style: AppText.display,
+                          ),
+                        ),
                       ),
-                    ),
-                    const Spacer(),
-                  ],
+                    ],
+                  ),
                 ),
               ),
             ),
-            Expanded(
+            SliverFillRemaining(
+              hasScrollBody: false,
               child: Center(
                 child: Padding(
                   padding: const EdgeInsets.symmetric(

@@ -304,8 +304,15 @@ void main() {
     );
   });
 
-  testWidgets('429·5xx 도 같은 한 줄', (tester) async {
-    for (final k in [ApiErrorKind.rateLimited, ApiErrorKind.internal]) {
+  testWidgets('5xx·연결 실패는 같은 한 줄, 429 는 다른 한 줄', (tester) async {
+    for (final (k, text) in [
+      (ApiErrorKind.internal, "Couldn't connect. Try again."),
+      (ApiErrorKind.serverFull, "Couldn't connect. Try again."),
+      (
+        ApiErrorKind.rateLimited,
+        'Too many tries. Wait a moment, then try again.',
+      ),
+    ]) {
       final h = Harness();
       h.api.registerFailures.add(apiError(k));
       await h.pump(tester);
@@ -313,8 +320,9 @@ void main() {
       await tester.pump();
       await tester.tap(_start);
       await Harness.settle(tester);
-      expect(find.text("Couldn't connect. Try again."), findsOneWidget);
+      expect(find.text(text), findsOneWidget, reason: k.name);
       await tester.pumpWidget(Container());
+      await Harness.settle(tester);
     }
   });
 

@@ -489,4 +489,181 @@ void main() {
     expect(() => env.api.ack(auth, []), throwsArgumentError);
     expect(() => env.api.ack(auth, ['bad']), throwsArgumentError);
   });
+
+  test('reregister_backs_off_after_failure', () async {
+    final auth = await newAuth();
+    final log = <String>[];
+    var registerStatus = 429;
+    var knownAfterRegister = false;
+    final ticker = FakeTicker();
+    final time = ServerTime(
+      clock: FakeClock(DateTime.fromMillisecondsSinceEpoch(t0, isUtc: true)),
+      deviceClock: FakeClock(
+        DateTime.fromMillisecondsSinceEpoch(t0, isUtc: true),
+      ),
+    );
+    final api = HttpApiClient(
+      origin: 'https://contact.example',
+      time: time,
+      ticker: ticker.call,
+      client: MockClient((req) async {
+        log.add('${req.method} ${req.url.path}');
+        if (req.url.path == '/v1/devices') {
+          if (registerStatus == 429) {
+            return _json(429, {'error': 'rate_limited'});
+          }
+          knownAfterRegister = true;
+          return _json(200, {'device_id': auth.deviceId});
+        }
+        if (knownAfterRegister) {
+          return _json(200, {'envelopes': [], 'more': false});
+        }
+        return _json(401, {'error': 'unknown_device'});
+      }),
+    );
+    int regs() => log.where((e) => e == 'POST /v1/devices').length;
+
+    // 첫 재등록이 429 로 실패 → 1분 쉼: 그동안 10번 가져와도 등록은 더 하지 않음.
+    await expectLater(api.fetchPage(auth), throwsApi(ApiErrorKind.rateLimited));
+    expect(regs(), 1);
+    for (var i = 0; i < 10; i++) {
+      await expectLater(
+        api.fetchPage(auth),
+        throwsApi(ApiErrorKind.unknownDevice),
+      );
+    }
+    expect(regs(), 1);
+    // 1분 지나면 다시 한 번 시도 → 또 실패 → 이번엔 2분 쉼.
+    ticker.addMs(60 * 1000);
+    await expectLater(api.fetchPage(auth), throwsApi(ApiErrorKind.rateLimited));
+    expect(regs(), 2);
+    ticker.addMs(60 * 1000);
+    await expectLater(
+      api.fetchPage(auth),
+      throwsApi(ApiErrorKind.unknownDevice),
+    );
+    expect(regs(), 2);
+    // 2분 다 지나면 재등록 성공 → 쉬기 풀림.
+    ticker.addMs(60 * 1000);
+    registerStatus = 200;
+    final page = await api.fetchPage(auth);
+    expect(page.envelopes, isEmpty);
+    expect(regs(), 3);
+  });
+
+  test('재등록 직후에도 unknown_device 면 쉰다', () async {
+    final auth = await newAuth();
+    final log = <String>[];
+    final env = Env(
+      client: MockClient((req) async {
+        log.add('${req.method} ${req.url.path}');
+        if (req.url.path == '/v1/devices') {
+          return _json(200, {'device_id': auth.deviceId});
+        }
+        return _json(401, {'error': 'unknown_device'});
+      }),
+    );
+    for (var i = 0; i < 10; i++) {
+      await expectLater(
+        env.api.fetchPage(auth),
+        throwsApi(ApiErrorKind.unknownDevice),
+      );
+    }
+    // 처음 한 번만 등록(요청 = 가져오기 1 + 등록 1 + 다시 1 + 쉬는 동안 9).
+    expect(log.where((e) => e == 'POST /v1/devices'), hasLength(1));
+    expect(log, hasLength(12));
+  });
+
+  test('느린 최고 시각 고치기(sweep)가 요청을 시간 초과로 만들지 않는다', () async {
+    final device = FakeClock(
+      DateTime.fromMillisecondsSinceEpoch(t0, isUtc: true),
+    );
+    final clock = MonotonicClock(device, highWaterMs: t0);
+    final control = _SlowControl(clock, const Duration(milliseconds: 300));
+    final time = ServerTime(
+      clock: clock,
+      deviceClock: device,
+      control: control,
+    );
+    final auth = await newAuth();
+    // 실제 HTTP(끊기 타이머가 실제로 연결을 끊는지까지 확인).
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    server.listen((req) async {
+      await req.drain<void>();
+      req.response.headers.set('X-Contact-Now', '${t0 + 3600000}');
+      req.response.headers.contentType = ContentType.json;
+      req.response.write('{"deleted":1}');
+      await req.response.close();
+    });
+    final api = HttpApiClient(
+      origin: 'http://127.0.0.1:${server.port}',
+      time: time,
+      timeout: const Duration(milliseconds: 100),
+    );
+    try {
+      // 서버 시각이 1시간 앞 → 올리기(300ms 걸림). 한도 100ms 여도 요청은 성공.
+      expect(await api.ack(auth, ['AAAAAAAAAAAAAAAAAAAAAA']), 1);
+    } finally {
+      api.close();
+      await server.close(force: true);
+    }
+    expect(control.raised, t0 + 3600000);
+  });
+
+  test('범위 밖 X-Contact-Now·clock_skew now 는 무시하고 다음 요청 정상', () async {
+    final auth = await newAuth();
+    var n = 0;
+    final env = Env(
+      client: MockClient((req) async {
+        n++;
+        if (n == 1) {
+          return _json(
+            200,
+            {'deleted': 0},
+            headers: {'x-contact-now': '9999999999999999'},
+          );
+        }
+        if (n == 2) {
+          return _json(401, {'error': 'clock_skew', 'now': 8640000000000000});
+        }
+        return _json(200, {'deleted': 0}, headers: {'x-contact-now': '$t0'});
+      }),
+    );
+    expect(await env.api.ack(auth, ['AAAAAAAAAAAAAAAAAAAAAA']), 0);
+    expect(env.time.measured, isFalse);
+    // 범위 밖 now 로는 다시 보내지 않고 오류.
+    await expectLater(
+      env.api.ack(auth, ['AAAAAAAAAAAAAAAAAAAAAA']),
+      throwsApi(ApiErrorKind.clockSkew),
+    );
+    expect(env.time.serverNowMs(), t0);
+    expect(await env.api.ack(auth, ['AAAAAAAAAAAAAAAAAAAAAA']), 0);
+    expect(env.time.measured, isTrue);
+  });
+}
+
+class _SlowControl implements HighWaterControl {
+  _SlowControl(this.clock, this.delay);
+  final MonotonicClock clock;
+  final Duration delay;
+  int? raised;
+
+  @override
+  int get highWaterMs => clock.highWaterMs;
+
+  @override
+  Future<void> raiseTo(int ms) async {
+    await Future<void>.delayed(delay);
+    clock.raiseHighWaterTo(ms);
+    raised = ms;
+  }
+
+  @override
+  Future<void> lowerTo(int ms) async {}
+
+  @override
+  Future<int> maxServerSeen() async => 0;
+
+  @override
+  Future<void> recordServerSeen(int ms) async {}
 }
