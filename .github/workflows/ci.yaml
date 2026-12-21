@@ -32,6 +32,7 @@ jobs:
       app: ${{ steps.filter.outputs.app == 'true' || github.event_name != 'pull_request' }}
       ios: ${{ steps.filter.outputs.ios == 'true' || github.event_name != 'pull_request' }}
       server: ${{ steps.filter.outputs.server == 'true' || github.event_name != 'pull_request' }}
+      web: ${{ steps.filter.outputs.web == 'true' || github.event_name != 'pull_request' }}
       docs: ${{ steps.filter.outputs.docs }}
     steps:
       - uses: actions/checkout@v4
@@ -49,10 +50,29 @@ jobs:
             server:
               - 'server/**'
               - '.github/workflows/**'
+            web:
+              - 'web/**'
+              - '.github/workflows/**'
             docs:
               - 'docs/**'
               - 'web/**'
               - '*.md'
+
+  # 초대 웹 페이지(web/) 시험: node 내장 시험만(외부 패키지 없음, S5).
+  web:
+    needs: changes
+    if: needs.changes.outputs.web == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: 웹 시험 (node --test)
+        run: node --test web/test/*.test.mjs
 
   server:
     needs: changes
@@ -245,7 +265,7 @@ jobs:
   # 건너뜀(skipped)은 통과로 본다.
   ci-ok:
     if: always()
-    needs: [changes, server, app, e2e, android-build, ios-build]
+    needs: [changes, web, server, app, e2e, android-build, ios-build]
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
