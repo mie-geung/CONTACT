@@ -65,7 +65,7 @@ class OutboxRepo {
 
   Future<String> insert(OutboxDraft d, {DatabaseExecutor? ex}) async {
     final now = _s.nowMs();
-    if (d.expiresAt <= now) throw const StorageException('already_expired');
+    _s.checkExpiresAt(d.expiresAt);
     if (!allowedTtls.contains(d.ttl)) throw const StorageException('bad_ttl');
     final id = newRowId();
     final bucket = expiryBucketOf(d.expiresAt);
@@ -79,6 +79,7 @@ class OutboxRepo {
         'envelope',
         id,
         d.envelope,
+        ex: ex,
       ),
       'ttl': d.ttl,
       'expires_at': d.expiresAt,

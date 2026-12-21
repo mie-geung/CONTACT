@@ -72,6 +72,18 @@ class MonotonicClock implements Clock {
   /// 지금 시각(ms).
   int nowMs() => now().millisecondsSinceEpoch;
 
+  /// 최고 시각을 [ms] 로 **올린다**(더 높을 때만).
+  ///
+  /// (제안) 앱이 멈춰 있는 동안(뒤로 간 뒤 OS 가 멈춤·강제 종료) 흐른 시간은 앱이 보지 못해 최고
+  /// 시각에 들어가지 않는다. 그 사이 기기 시계를 되감으면 저장된 최고 시각 이후에 만료된 것이
+  /// 다시 보일 수 있다(PROTOCOL 9장 한계). 서버 응답 시각(왕복 2초 이하, `X-Contact-Now`)이
+  /// 최고 시각보다 늦으면 S4 가 이것으로 올린다. S3 안에서는 부르지 않는다.
+  void raiseHighWaterTo(int ms) {
+    if (ms > _highWaterMs) {
+      _highWaterMs = ms;
+    }
+  }
+
   /// 최고 시각을 [ms] 로 **낮춘다**(더 낮을 때만).
   ///
   /// (제안) 기기 시계가 한 번 크게 앞으로 잘못 갔다 돌아오면 최고 시각이 미래에 묶여 모든

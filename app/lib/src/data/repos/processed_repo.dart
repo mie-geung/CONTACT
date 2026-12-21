@@ -20,14 +20,17 @@ class ProcessedRepo {
     return rows.isNotEmpty;
   }
 
+  /// 처리한 봉투 ID 를 둔다. 만료가 [maxExpiryAheadMs] 보다 멀면 그 한계로 줄인다(서버도 그 전에
+  /// 봉투를 지우므로 더 오래 둘 까닭이 없다. 받기 트랜잭션을 실패시키지 않으려고 거부 대신 줄임).
   Future<void> add(
     String envelopeId,
     int expiresAt, {
     DatabaseExecutor? ex,
   }) async {
+    final limit = _s.nowMs() + maxExpiryAheadMs;
     await (ex ?? _s.db).insert('processed', {
       'envelope_id': envelopeId,
-      'expires_at': expiresAt,
+      'expires_at': expiresAt > limit ? limit : expiresAt,
     }, conflictAlgorithm: ConflictAlgorithm.ignore);
   }
 

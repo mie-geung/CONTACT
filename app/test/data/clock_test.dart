@@ -101,4 +101,16 @@ void main() {
         .toList();
     expect(callers, isEmpty);
   });
+
+  test('clock_raise_high_water_from_server_time', () {
+    // S3 넓은 검정 4번: 앱이 못 본 시간(멈춤·강제 종료 중)을 서버 시각으로 채울 수 있다.
+    final device = FakeClock(_at(base));
+    final clock = MonotonicClock(device, highWaterMs: base);
+    clock.raiseHighWaterTo(base + 3 * hourMs);
+    expect(clock.nowMs(), base + 3 * hourMs);
+    clock.raiseHighWaterTo(base + hourMs); // 내리는 데는 쓰지 않는다
+    expect(clock.highWaterMs, base + 3 * hourMs);
+    device.set(_at(base + 4 * hourMs));
+    expect(clock.nowMs(), base + 4 * hourMs); // 기기 시계가 더 늦으면 그대로 따라감
+  });
 }

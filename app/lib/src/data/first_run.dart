@@ -78,3 +78,27 @@ Future<bool> ensureFirstRun({
   file.writeAsBytesSync(fresh, flush: true);
   return true;
 }
+
+/// SecretStore 를 "첫 실행 짝 값만 남기고" 모두 비운다(DB 를 새로 만들어야 할 때, Bootstrap).
+///
+/// 보관함 이름 목록을 읽지 않고(목록 읽기는 모든 비밀 값을 풀어 올림) `deleteAll` 뒤 짝 값을 다시
+/// 쓴다. 짝 값은 표시 파일 `first_run` 에서 읽는다. 다시 쓰기 전에 꺼지면 다음 실행이 첫 실행으로
+/// 보고 모두 지우므로 결과는 같다. 보관함 오류면 [BootstrapException](아직 아무 파일도 지우지 않음).
+Future<void> resetSecretsKeepingMarker({
+  required SecretStore secrets,
+  required String appSupportDir,
+}) async {
+  final file = File(p.join(appSupportDir, firstRunFileName));
+  final Uint8List marker;
+  try {
+    marker = file.readAsBytesSync();
+  } on FileSystemException {
+    throw const BootstrapException('first_run_file');
+  }
+  try {
+    await secrets.deleteAll();
+    await secrets.write(firstRunMarkerName, marker);
+  } on SecretStoreException {
+    throw const BootstrapException('secret_store');
+  }
+}

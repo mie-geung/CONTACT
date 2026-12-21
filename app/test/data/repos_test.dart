@@ -255,4 +255,83 @@ void main() {
     await s.contacts.setBlocked(pair.contact.id, false);
     expect(await s.contacts.isBlocked(pair.contact.id), isFalse);
   });
+
+  test('expiry_too_far_rejected', () async {
+    // S3 넓은 검정 8번: 지금 + 7일 + 10분보다 먼 만료는 계산 실수 → 저장하지 않는다.
+    final env = await TestEnv.create();
+    addTearDown(env.dispose);
+    final r = await env.boot();
+    final s = r.storage;
+    final f = await addFriend(r);
+    final limit = base + maxExpiryAheadMs;
+    await s.messages.insert(draft(f.roomId, expiresAt: limit));
+    await expectLater(
+      s.messages.insert(draft(f.roomId, expiresAt: limit + 1)),
+      throwsA(
+        isA<StorageException>().having((e) => e.kind, 'kind', 'expiry_too_far'),
+      ),
+    );
+    await expectLater(
+      s.outbox.insert(outboxDraft(f.roomId, expiresAt: base + 3650 * dayMsT)),
+      throwsA(isA<StorageException>()),
+    );
+    await expectLater(
+      s.rooms.setPending(
+        f.roomId,
+        PendingRequest(req: 'q', to: 3600, fromMe: true, expiresAt: limit + 1),
+      ),
+      throwsA(isA<StorageException>()),
+    );
+    // 처리한 봉투 ID 는 받기를 실패시키지 않도록 한계로 줄여 둔다.
+    await s.processed.add('far', base + 3650 * dayMsT);
+    final row = await s.db.query('processed');
+    expect(row.single['expires_at'], limit);
+    // 10년 뒤 만료 칸의 열쇠도 만들어지지 않았다.
+    final names = env.secrets.names.where((n) => n.startsWith('exp_'));
+    expect(names, hasLength(1));
+  });
+
+  test('photo_name_must_be_media_name', () async {
+    // S3 넓은 검정 5번: 만료 때 지울 수 있는 모양의 이름만 받는다.
+    final env = await TestEnv.create();
+    addTearDown(env.dispose);
+    final r = await env.boot();
+    final s = r.storage;
+    final f = await addFriend(r);
+    for (final bad in [
+      '../outside.txt',
+      '/etc/passwd',
+      '${s.mediaDir}/${s.newMediaName()}',
+      'short',
+      '${s.newMediaName()}x',
+    ]) {
+      await expectLater(
+        s.messages.insert(
+          draft(
+            f.roomId,
+            expiresAt: base + hourMs,
+            photoName: bad,
+            photoKey: [1],
+          ),
+        ),
+        throwsA(
+          isA<StorageException>().having(
+            (e) => e.kind,
+            'kind',
+            'bad_photo_name',
+          ),
+        ),
+        reason: bad,
+      );
+    }
+    expect(await s.db.query('messages'), isEmpty);
+    await s.messages.insert(
+      draft(
+        f.roomId,
+        expiresAt: base + hourMs,
+        photoName: s.newMediaName(),
+        photoKey: [1],
+      ),
+    );
+  });
 }

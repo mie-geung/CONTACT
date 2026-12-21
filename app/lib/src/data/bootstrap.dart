@@ -33,6 +33,21 @@ export 'first_run.dart' show BootstrapException;
 /// SecretStore 이름.
 const String dbKeyName = 'db_key';
 
+/// 이번 시작에서 저장소를 새로 시작했다면 그 까닭.
+enum ResetReason {
+  /// 새로 시작하지 않음(지난 데이터 그대로).
+  none,
+
+  /// 첫 실행(새로 설치·짝 값 다름): SecretStore·DB·사진 모두 지움.
+  firstRun,
+
+  /// `db_key` 가 없었다: DB 를 읽을 수 없어 SecretStore(짝 값 빼고)·DB·사진을 지움.
+  dbKeyMissing,
+
+  /// DB 파일이 없었다: SecretStore(짝 값 빼고)·사진을 지움(신분 열쇠만 남은 어긋난 상태 막기).
+  dbMissing,
+}
+
 /// 시작이 끝난 저장소 묶음.
 class BootResult {
   const BootResult({
@@ -41,7 +56,7 @@ class BootResult {
     required this.engine,
     required this.envelopes,
     required this.highWater,
-    required this.wipedOnFirstRun,
+    required this.resetReason,
   });
 
   final Storage storage;
@@ -50,8 +65,11 @@ class BootResult {
   final EnvelopeStore envelopes;
   final HighWaterKeeper highWater;
 
+  /// 이번 시작에서 새로 시작했다면 그 까닭(S4 가 "신분 없음" 화면 등을 고를 때 씀).
+  final ResetReason resetReason;
+
   /// 이번 실행에서 첫 실행 처리로 모두 지웠는지.
-  final bool wipedOnFirstRun;
+  bool get wipedOnFirstRun => resetReason == ResetReason.firstRun;
 }
 
 class Bootstrap {
@@ -96,19 +114,34 @@ class Bootstrap {
       wipeFiles: _wipeFiles,
     );
 
-    // 2. db_key. 없는데 DB 가 있으면 그 DB 는 읽을 수 없으므로 지운다.
+    // 2. db_key. 없거나 DB 파일이 없으면 남은 것을 쓸 수 없다(DB 는 db_key 없이 못 읽고, 신분
+    //    열쇠·칸 열쇠는 DB 없이 짝이 맞지 않는다) → SecretStore(짝 값 빼고)와 DB·사진을 지우고
+    //    새로 시작한다(S3 넓은 검정 6번). 보관함 읽기 오류면 아무것도 지우지 않는다.
+    var reason = wiped ? ResetReason.firstRun : ResetReason.none;
     SecretBytes dbKey;
     try {
-      final stored = await secrets.read(dbKeyName);
+      var stored = await secrets.read(dbKeyName);
+      if (!wiped && (stored == null || !File(dbPath).existsSync())) {
+        reason = stored == null
+            ? ResetReason.dbKeyMissing
+            : ResetReason.dbMissing;
+        if (stored != null) wipe(stored);
+        stored = null;
+        await resetSecretsKeepingMarker(
+          secrets: secrets,
+          appSupportDir: appSupportDir,
+        );
+        await _wipeFiles();
+      }
       if (stored == null) {
-        if (File(dbPath).existsSync() || Directory(mediaDir).existsSync()) {
-          await _wipeFiles();
-        }
         final fresh = randomBytes(32);
         await secrets.write(dbKeyName, fresh);
         dbKey = SecretBytes.adopt(fresh);
       } else {
-        if (stored.length != 32) throw const BootstrapException('bad_db_key');
+        if (stored.length != 32) {
+          wipe(stored);
+          throw const BootstrapException('bad_db_key');
+        }
         dbKey = SecretBytes.adopt(stored);
       }
     } on SecretStoreException {
@@ -128,42 +161,57 @@ class Bootstrap {
       rethrow;
     }
 
-    // 4. 최고 시각을 읽어 MonotonicClock 준비.
-    final hwRows = await db.query(
-      'settings',
-      columns: ['value'],
-      where: 'key = ?',
-      whereArgs: [SettingKeys.clockHighWater],
-    );
-    final hw = hwRows.isEmpty
-        ? 0
-        : int.tryParse(hwRows.first['value'] as String) ?? 0;
-    final clock = MonotonicClock(deviceClock, highWaterMs: hw);
+    // 4~6. 여기서 실패하면 DB 를 닫고 열쇠를 메모리에서 지운 뒤 다시 던진다(다시 시도할 때
+    //      같은 파일에 연결이 둘 생기지 않게, S3 넓은 검정 10번).
+    Storage? storage;
+    ExpiryEngine? engine;
+    try {
+      // 4. 최고 시각을 읽어 MonotonicClock 준비.
+      final hwRows = await db.query(
+        'settings',
+        columns: ['value'],
+        where: 'key = ?',
+        whereArgs: [SettingKeys.clockHighWater],
+      );
+      final hw = hwRows.isEmpty
+          ? 0
+          : int.tryParse(hwRows.first['value'] as String) ?? 0;
+      final clock = MonotonicClock(deviceClock, highWaterMs: hw);
 
-    final storage = Storage(
-      db: db,
-      dbKey: dbKey,
-      secrets: secrets,
-      clock: clock,
-      mediaDir: mediaDir,
-    );
-    final envelopes = EnvelopeStore(storage);
-    final engine = ExpiryEngine(storage, envelopes: envelopes);
+      final s = storage = Storage(
+        db: db,
+        dbKey: dbKey,
+        secrets: secrets,
+        clock: clock,
+        mediaDir: mediaDir,
+      );
+      final envelopes = EnvelopeStore(s);
+      final e = engine = ExpiryEngine(s, envelopes: envelopes);
 
-    // 5. 칸 열쇠와 DB 맞추기 → 6. 첫 sweep → 다음 만료 타이머.
-    await engine.reconcileKeys();
-    await engine.sweep();
-    await engine.scheduleNext();
+      // 5. 칸 열쇠와 DB 맞추기 → 6. 첫 sweep → 다음 만료 타이머.
+      await e.reconcileKeys();
+      await e.sweep();
+      await e.scheduleNext();
 
-    final keeper = HighWaterKeeper(clock, storage.settings);
-    await keeper.save();
-    return BootResult(
-      storage: storage,
-      clock: clock,
-      engine: engine,
-      envelopes: envelopes,
-      highWater: keeper,
-      wipedOnFirstRun: wiped,
-    );
+      final keeper = HighWaterKeeper(clock, s.settings);
+      await keeper.save();
+      return BootResult(
+        storage: s,
+        clock: clock,
+        engine: e,
+        envelopes: envelopes,
+        highWater: keeper,
+        resetReason: reason,
+      );
+    } catch (_) {
+      await engine?.dispose();
+      if (storage != null) {
+        await storage.close();
+      } else {
+        await db.close();
+        dbKey.destroy();
+      }
+      rethrow;
+    }
   }
 }

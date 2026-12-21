@@ -129,15 +129,14 @@ class RoomRepo {
     );
   }
 
-  /// 요청을 둔다. 이미 만료된 요청은 넣지 않는다.
+  /// 요청을 둔다. 이미 만료된 요청('already_expired')·만료가 너무 먼 요청('expiry_too_far')은
+  /// 넣지 않는다.
   Future<void> setPending(
     String id,
     PendingRequest p, {
     DatabaseExecutor? ex,
   }) async {
-    if (p.expiresAt <= _s.nowMs()) {
-      throw const StorageException('already_expired');
-    }
+    _s.checkExpiresAt(p.expiresAt);
     if (!allowedTtls.contains(p.to)) throw const StorageException('bad_ttl');
     await (ex ?? _s.db).update(
       'rooms',

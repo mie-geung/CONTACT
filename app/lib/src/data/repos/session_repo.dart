@@ -9,7 +9,10 @@
 // 2. 쓸 때 `WHERE id = ? AND ver = ?` 로 읽을 때의 판이 그대로인지 확인하고, 아니면
 //    [StaleSessionException] 으로 트랜잭션 전체를 되돌린다.
 // DB 에서 읽을 때는 `restoreSession`(시작자 ID·DHs 공개 열쇠까지 확인)을 쓰고, 실패하면 그 세션을
-// 쓰지 않는다(지우지 않고 settings 의 개수만 셈, 내용은 로그에 남기지 않음).
+// 쓰지 않는다(지우지 않고 settings 의 개수만 셈 — 앱 실행마다 세션 하나에 한 번, 내용은 로그에
+// 남기지 않음).
+// `prune_at` = 세션 안 가장 오래된 건너뛴 열쇠가 7일이 되는 때. 쓸 때마다 다시 계산해 두므로 sweep
+// 은 그때가 된 세션만 풀어 정리한다(모든 세션을 매번 풀지 않음, S3 넓은 검정 7번).
 
 import 'dart:typed_data';
 
@@ -17,6 +20,7 @@ import 'package:sqflite/sqflite.dart';
 
 import '../../crypto/bytes.dart';
 import '../../crypto/crypto_failure.dart';
+import '../../crypto/ratchet.dart' show skippedKeyLifetimeMs;
 import '../../crypto/session.dart';
 import '../field_cipher.dart';
 import '../storage.dart';
@@ -57,10 +61,22 @@ class StoredSession {
   String toString() => 'StoredSession($id, ver: $ver, …)';
 }
 
+/// 세션의 건너뛴 열쇠 중 가장 오래된 것이 7일(정리할 때)이 되는 시각. 없으면 null.
+int? skippedPruneAt(Session session) {
+  int? oldest;
+  for (final k in session.ratchet.skipped) {
+    if (oldest == null || k.storedAtMs < oldest) oldest = k.storedAtMs;
+  }
+  return oldest == null ? null : oldest + skippedKeyLifetimeMs;
+}
+
 class SessionRepo {
   SessionRepo(this._s);
 
   final Storage _s;
+
+  // 이번 실행에서 되살리기 실패를 이미 센 세션(같은 세션을 여러 번 세지 않게).
+  final Set<String> _countedFailures = {};
 
   Future<StoredSession?> _row(
     Map<String, Object?> r,
@@ -85,8 +101,10 @@ class SessionRepo {
         receiveOnlySince: r['receive_only_since'] as int?,
       );
     } on CryptoFailure {
-      // 되살리지 못한 세션은 쓰지 않는다. 지우지는 않고 개수만 센다.
-      await _s.settings.increment(SettingKeys.sessionRestoreFailures, ex: ex);
+      // 되살리지 못한 세션은 쓰지 않는다. 지우지는 않고 개수만 센다(세션마다 한 번).
+      if (_countedFailures.add(id)) {
+        await _s.settings.increment(SettingKeys.sessionRestoreFailures, ex: ex);
+      }
       return null;
     } finally {
       if (plain != null) wipe(plain);
@@ -135,11 +153,13 @@ class SessionRepo {
     return out;
   }
 
-  /// 모든 세션 id 와 상대 잠금 이름(sweep 의 건너뛴 열쇠 정리용).
-  Future<List<({String id, String lockKey})>> allWithLockKeys() async {
+  /// 건너뛴 열쇠 정리 때가 된(`prune_at <= nowMs`) 세션 id 와 상대 잠금 이름(sweep 용).
+  Future<List<({String id, String lockKey})>> dueForPrune(int nowMs) async {
     final rows = await _s.db.rawQuery(
       'SELECT s.id AS id, c.device_id AS device_id '
-      'FROM sessions s JOIN contacts c ON c.id = s.contact_id',
+      'FROM sessions s JOIN contacts c ON c.id = s.contact_id '
+      'WHERE s.prune_at IS NOT NULL AND s.prune_at <= ?',
+      [nowMs],
     );
     return [
       for (final r in rows)
@@ -153,6 +173,8 @@ class SessionRepo {
   /// 새 세션을 넣는다(트랜잭션 [txn] 안에서). 같은 상대·같은 시작자의 보내기 후보가 있으면
   /// 그것을 받기 전용으로 돌린다. [retireOthers] 면(재연결, PROTOCOL 7장) 그 상대의 다른 후보도
   /// 모두 받기 전용으로 돌린다 — 같은 트랜잭션이므로 후보가 둘인 순간이 없다.
+  /// 받기 전용으로 돌릴 때 판(`ver`)도 올린다([markReceiveOnly] 와 같은 까닭: 옛 판을 읽어 둔
+  /// 보내기가 받기 전용 세션에 저장·발송되지 않게, S3 넓은 검정 3번).
   Future<String> insert(
     DatabaseExecutor txn, {
     required String contactId,
@@ -161,13 +183,11 @@ class SessionRepo {
   }) async {
     final now = _s.nowMs();
     final initiator = Uint8List.fromList(session.initiatorDeviceId);
-    await txn.update(
-      'sessions',
-      {'send_candidate': 0, 'receive_only_since': now},
-      where: retireOthers
-          ? 'contact_id = ? AND send_candidate = 1'
-          : 'contact_id = ? AND send_candidate = 1 AND initiator_device_id = ?',
-      whereArgs: retireOthers ? [contactId] : [contactId, initiator],
+    await txn.rawUpdate(
+      'UPDATE sessions SET send_candidate = 0, receive_only_since = ?, '
+      'ver = ver + 1 WHERE contact_id = ? AND send_candidate = 1'
+      '${retireOthers ? '' : ' AND initiator_device_id = ?'}',
+      [now, contactId, if (!retireOthers) initiator],
     );
     final id = newRowId();
     await txn.insert('sessions', {
@@ -178,6 +198,7 @@ class SessionRepo {
       'send_candidate': 1,
       'receive_only_since': null,
       'ver': 1,
+      'prune_at': skippedPruneAt(session),
       'created': now,
     });
     return id;
@@ -201,8 +222,9 @@ class SessionRepo {
   }) async {
     final box = await _seal(id, session);
     final n = await txn.rawUpdate(
-      'UPDATE sessions SET state = ?, ver = ver + 1 WHERE id = ? AND ver = ?',
-      [box, id, expectedVer],
+      'UPDATE sessions SET state = ?, ver = ver + 1, prune_at = ? '
+      'WHERE id = ? AND ver = ?',
+      [box, skippedPruneAt(session), id, expectedVer],
     );
     if (n != 1) throw const StaleSessionException();
     return expectedVer + 1;
@@ -214,6 +236,16 @@ class SessionRepo {
       'UPDATE sessions SET send_candidate = 0, receive_only_since = ?, '
       'ver = ver + 1 WHERE id = ? AND send_candidate = 1',
       [_s.nowMs(), id],
+    );
+  }
+
+  /// 정리 시각만 고친다(상태는 그대로라 판을 올리지 않음). [pruneAt] 이 null 이면 정리할 것 없음.
+  Future<void> setPruneAt(String id, int? pruneAt) async {
+    await _s.db.update(
+      'sessions',
+      {'prune_at': pruneAt},
+      where: 'id = ?',
+      whereArgs: [id],
     );
   }
 

@@ -11,8 +11,11 @@
 
 import 'dart:typed_data';
 
+import 'package:meta/meta.dart';
 import 'package:sqflite/sqflite.dart';
 
+import '../crypto/identity.dart';
+import '../crypto/payload.dart';
 import '../crypto/session.dart';
 import 'repos/contact_repo.dart';
 import 'repos/message_repo.dart';
@@ -127,6 +130,10 @@ class EnvelopeStore {
   final Storage _s;
 
   /// 상대 [lockKey] 의 일을 한 줄로 돌린다(세션을 읽고-바꾸고-쓰는 모든 일은 이 안에서).
+  ///
+  /// 주의: 잠금은 다시 들어갈 수 없다. 이 안에서 같은 상대 잠금을 잡는 일 —
+  /// [encryptAndSave]·[saveStartedSession]·만료 엔진 `sweep()`(건너뛴 열쇠 정리가 상대 잠금을
+  /// 잡음) — 을 **기다리면 영원히 멈춘다**.
   Future<T> withPeerLock<T>(String lockKey, Future<T> Function() task) =>
       _s.peerLocks.run(lockKey, task);
 
@@ -136,6 +143,10 @@ class EnvelopeStore {
   /// 보낸 메시지를 한 트랜잭션으로 저장한다. [read] 는 암호화에 쓴 세션(읽은 판 포함).
   /// 판이 바뀌었으면 [StaleSessionException], 그 밖의 실패도 예외 — 어느 쪽이든 아무것도
   /// 저장되지 않고 봉투 바이트도 돌려주지 않는다(그 봉투는 보내면 안 됨).
+  ///
+  /// 앱 코드는 [encryptAndSave] 만 쓴다(잠금·세션 고르기·암호화를 함께 함). 이 함수를 따로 부르면
+  /// 커밋 전 봉투 바이트를 이미 손에 쥔 상태가 되므로 테스트에서만 쓴다(S3 넓은 검정 13번).
+  @visibleForTesting
   Future<SentEnvelope> saveSentEnvelope({
     required StoredSession read,
     required SessionSendResult sent,
@@ -171,29 +182,38 @@ class EnvelopeStore {
         expiresAt: r.expiresAt,
       );
 
-  /// 상대 잠금 안에서: 보낼 세션 고르기(보내기 후보만) → [encrypt](보통 `sessionSend`) →
-  /// [saveSentEnvelope]. 커밋된 뒤에만 봉투를 돌려준다. 세션이 없으면
-  /// [StorageException]('no_session').
+  /// 상대 잠금 안에서: 보낼 세션 고르기(보내기 후보만) → `sessionSend`([me] 로 [payload] 를
+  /// 암호화·봉인) → 저장. **커밋된 뒤에만** 봉투를 돌려준다 — 암호화를 이 함수 안에서 하므로
+  /// 부르는 쪽은 커밋 전 봉투 바이트를 볼 길이 없다. 세션이 없으면 [StorageException]('no_session').
   Future<SentEnvelope> encryptAndSave({
     required Contact contact,
-    required Future<SessionSendResult> Function(Session session) encrypt,
+    required IdentityKeys me,
+    required Payload payload,
     required SendRequest request,
   }) => withPeerLock(contact.lockKey, () async {
     final chosen = await _s.sessions.chooseForSend(contact.id);
     if (chosen == null) throw const StorageException('no_session');
-    final sent = await encrypt(chosen.session);
+    SessionSendResult? sent;
     try {
+      sent = await sessionSend(
+        session: chosen.session,
+        me: me,
+        payload: payload,
+        nowMs: _s.nowMs(),
+      );
       return await saveSentEnvelope(read: chosen, sent: sent, request: request);
     } finally {
       // 저장했든 못 했든 메모리의 상태 복사본은 0으로 덮는다(최선 노력).
       chosen.session.ratchet.destroy();
-      sent.session.ratchet.destroy();
+      sent?.session.ratchet.destroy();
     }
   });
 
   /// I 쪽 시작 저장: `startSession` 결과(새 세션 + hello 봉투)를 친구·방(없으면)과 함께 저장한다.
   /// [reconnect] 면 그 상대의 옛 보내기 후보를 같은 트랜잭션에서 받기 전용으로 돌린다(7장).
   /// [request] 의 roomId 는 무시하고 이 함수가 정한 방을 쓴다.
+  /// 상대 잠금을 **이 함수가 잡는다**(같은 상대의 보내기와 겹치지 않게). 그러니 [withPeerLock]
+  /// 안에서 부르지 않는다.
   Future<({SentEnvelope sent, String contactId, String roomId})>
   saveStartedSession({
     required SessionSendResult started,
@@ -206,6 +226,35 @@ class EnvelopeStore {
     if ((contactId == null) == (newContact == null)) {
       throw ArgumentError('contactId 또는 newContact 하나만');
     }
+    final String lockKey;
+    if (newContact != null) {
+      lockKey = peerLockKey(newContact.deviceId);
+    } else {
+      final c = await _s.contacts.get(contactId!);
+      if (c == null) throw const StorageException('no_contact');
+      lockKey = c.lockKey;
+    }
+    return withPeerLock(
+      lockKey,
+      () => _saveStarted(
+        started: started,
+        request: request,
+        roomTtl: roomTtl,
+        contactId: contactId,
+        newContact: newContact,
+        reconnect: reconnect,
+      ),
+    );
+  }
+
+  Future<({SentEnvelope sent, String contactId, String roomId})> _saveStarted({
+    required SessionSendResult started,
+    required SendRequest Function(String roomId) request,
+    required int roomTtl,
+    required String? contactId,
+    required ContactDraft? newContact,
+    required bool reconnect,
+  }) async {
     late String cid;
     late String roomId;
     late String sessionId;
@@ -341,15 +390,22 @@ class EnvelopeStore {
 
   // ------------------------------------------------------------ 만료 엔진용
 
-  /// 7일 지난 건너뛴 열쇠를 세션에서 뺀다(상대 잠금 안에서, `ver` 확인). 지운 세션 수.
+  /// 7일 지난 건너뛴 열쇠를 세션에서 뺀다(상대 잠금 안에서, `ver` 확인). 정리 때(`prune_at`)가 된
+  /// 세션만 푼다. 정리한 세션 수.
   Future<int> pruneSkippedKeys(int nowMs) async {
     var changed = 0;
-    for (final e in await _s.sessions.allWithLockKeys()) {
+    for (final e in await _s.sessions.dueForPrune(nowMs)) {
       final did = await withPeerLock(e.lockKey, () async {
         final stored = await _s.sessions.load(e.id);
-        if (stored == null) return false;
+        if (stored == null) {
+          // 되살리지 못한 세션은 정리할 수 없다. 정리 시각을 지워 타이머가 계속 깨지 않게.
+          await _s.sessions.setPruneAt(e.id, null);
+          return false;
+        }
         final pruned = pruneSessionSkipped(stored.session, nowMs);
         if (pruned == null) {
+          // 정리할 것이 없다: 정리 시각만 바로잡는다(상태는 그대로).
+          await _s.sessions.setPruneAt(e.id, skippedPruneAt(stored.session));
           stored.session.ratchet.destroy();
           return false;
         }

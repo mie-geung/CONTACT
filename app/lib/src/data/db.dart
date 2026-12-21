@@ -86,9 +86,11 @@ const List<String> _schemaV1 = [
     send_candidate INTEGER NOT NULL CHECK (send_candidate IN (0, 1)),
     receive_only_since INTEGER,
     ver INTEGER NOT NULL DEFAULT 1,
+    prune_at INTEGER,         -- 가장 오래된 건너뛴 열쇠가 7일이 되는 때(없으면 NULL)
     created INTEGER NOT NULL,
     CHECK ((send_candidate = 1) = (receive_only_since IS NULL))
   )''',
+  'CREATE INDEX sessions_prune ON sessions(prune_at)',
   // 보내기 후보에는 시작자마다 세션이 하나뿐(PROTOCOL 7장). DB 가 직접 막는다.
   '''
   CREATE UNIQUE INDEX sessions_one_candidate
@@ -129,6 +131,9 @@ const List<String> _schemaV1 = [
   )''',
   'CREATE INDEX processed_expires ON processed(expires_at)',
   'CREATE TABLE file_trash(path TEXT PRIMARY KEY)',
+  // 열쇠가 있을 수 있는 만료 칸 번호(값 없음). 보관함 전체를 읽지 않고 칸 열쇠를 찾기 위해
+  // (expiry_keys.dart, S3 넓은 검정 2번).
+  'CREATE TABLE expiry_key_buckets(bucket INTEGER PRIMARY KEY)',
   'CREATE TABLE settings(key TEXT PRIMARY KEY, value TEXT NOT NULL)',
 ];
 

@@ -32,9 +32,9 @@ dependencies:
   path_provider: ^2.1.7
   # 화면 사이에 상태를 나눠 쓰기
   provider: ^6.1.2
-  # 이름 NFC 정규화(Dart 기본 라이브러리에 없음, 순수 Dart).
   # 기기 안 DB(SQLite, S3).
   sqflite: ^2.4.8
+  # 이름 NFC 정규화(Dart 기본 라이브러리에 없음, 순수 Dart).
   unorm_dart: ^0.3.4
 
 dev_dependencies:

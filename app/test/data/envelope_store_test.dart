@@ -1,5 +1,6 @@
 // 보내기·받기 저장과 세션 쓰기 규칙(PROTOCOL 6.3·7·11·13장, S3).
 
+import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:contact/src/crypto/b64u.dart';
@@ -32,12 +33,8 @@ Future<SentEnvelope> aliceSends(
   final id = msgId ?? payload.id;
   return pair.a.envelopes.encryptAndSave(
     contact: pair.contact,
-    encrypt: (session) => sessionSend(
-      session: session,
-      me: pair.alice,
-      payload: payload,
-      nowMs: now,
-    ),
+    me: pair.alice,
+    payload: payload,
     request: SendRequest(
       roomId: pair.roomId,
       msgId: id,
@@ -145,22 +142,14 @@ void main() {
     final s = pair.a.storage;
     final ver = await rawVer(s, pair.aliceSessionId);
     // 저장 실패를 흉내: 이미 만료된 outbox 행 → 트랜잭션 전체가 되돌려진다.
-    Uint8List? produced;
+    // 암호화는 encryptAndSave 안에서 하므로 부르는 쪽이 봉투 바이트를 볼 길(콜백)이 없다.
     Object? error;
     SentEnvelope? got;
     try {
       got = await pair.a.envelopes.encryptAndSave(
         contact: pair.contact,
-        encrypt: (session) async {
-          final r = await sessionSend(
-            session: session,
-            me: pair.alice,
-            payload: text('never sent'),
-            nowMs: s.nowMs(),
-          );
-          produced = r.body;
-          return r;
-        },
+        me: pair.alice,
+        payload: text('never sent'),
         request: SendRequest(
           roomId: pair.roomId,
           msgId: newMsgId(),
@@ -171,7 +160,6 @@ void main() {
     } catch (e) {
       error = e;
     }
-    expect(produced, isNotNull); // 암호화는 되었지만
     expect(got, isNull); // 부르는 쪽은 봉투 바이트를 받지 못했다
     expect(error, isA<StorageException>());
     expect(await rawVer(s, pair.aliceSessionId), ver);
@@ -370,10 +358,8 @@ void main() {
     );
     expect(await s.sessions.load(pair.aliceSessionId), isNull);
     expect(await s.sessions.chooseForSend(pair.contact.id), isNull);
-    expect(
-      await s.settings.getInt(SettingKeys.sessionRestoreFailures),
-      greaterThanOrEqualTo(2),
-    );
+    // 두 번 읽었지만 같은 세션이므로 한 번만 센다(S3 넓은 검정 7번: 시도 수가 아니라 실패 개수).
+    expect(await s.settings.getInt(SettingKeys.sessionRestoreFailures), 1);
     // 지우지는 않는다.
     expect(await countRows(s, 'sessions'), 1);
     // 다른 행의 암호문을 옮겨 붙여도(aad 불일치) 쓰지 않는다.
@@ -383,9 +369,13 @@ void main() {
       where: 'id = ?',
       whereArgs: [pair.aliceSessionId],
     );
-    final n = await s.settings.getInt(SettingKeys.sessionRestoreFailures);
     expect(await s.sessions.load(pair.aliceSessionId), isNull);
-    expect(await s.settings.getInt(SettingKeys.sessionRestoreFailures), n! + 1);
+    expect(await s.settings.getInt(SettingKeys.sessionRestoreFailures), 1);
+    // sweep 을 여러 번 해도 개수가 늘지 않는다.
+    for (var i = 0; i < 3; i++) {
+      await pair.a.engine.sweep();
+    }
+    expect(await s.settings.getInt(SettingKeys.sessionRestoreFailures), 1);
   });
 
   test('reconnect_marks_old_session_receive_only', () async {
@@ -548,5 +538,99 @@ void main() {
     final aliceSmaller =
         compareBytes(pair.alice.deviceId, pair.bob.deviceId) < 0;
     expect(chosen.id, aliceSmaller ? res.sent.sessionId : again);
+  });
+
+  test('retire_bumps_ver_so_stale_send_rejected', () async {
+    // S3 넓은 검정 3번: 재연결로 옛 세션이 받기 전용이 되면 판이 올라, 그 전에 읽어 둔 보내기는
+    // 받기 전용 세션에 저장·발송되지 않는다.
+    final env = await TestEnv.create();
+    addTearDown(env.dispose);
+    final pair = await connectedPair(env);
+    final s = pair.a.storage;
+    final old = (await s.sessions.load(pair.aliceSessionId))!;
+    final bobCard = await makeCard(r: pair.bob, ttl: 86400);
+    final mine = await startSession(
+      me: pair.alice,
+      card: bobCard.card,
+      hello: hello(ttl: 86400),
+      nowMs: s.nowMs(),
+    );
+    await pair.a.envelopes.saveStartedSession(
+      started: mine,
+      contactId: pair.contact.id,
+      roomTtl: 86400,
+      reconnect: true,
+      request: (roomId) => SendRequest(
+        roomId: roomId,
+        msgId: newMsgId(),
+        ttl: 86400,
+        expiresAt: s.nowMs() + dayMsT,
+      ),
+    );
+    expect(await rawVer(s, pair.aliceSessionId), old.ver + 1);
+    final outbox = await countRows(s, 'outbox');
+    final late = await sessionSend(
+      session: old.session,
+      me: pair.alice,
+      payload: text('late'),
+      nowMs: s.nowMs(),
+    );
+    await expectLater(
+      pair.a.envelopes.saveSentEnvelope(
+        read: old,
+        sent: late,
+        request: SendRequest(
+          roomId: pair.roomId,
+          msgId: newMsgId(),
+          ttl: 86400,
+          expiresAt: s.nowMs() + hourMs,
+        ),
+      ),
+      throwsA(isA<StaleSessionException>()),
+    );
+    expect(await countRows(s, 'outbox'), outbox);
+  });
+
+  test('save_started_session_takes_peer_lock', () async {
+    // S3 넓은 검정 3번: 시작 저장도 같은 상대의 다른 세션 일과 한 줄로 선다.
+    final env = await TestEnv.create();
+    addTearDown(env.dispose);
+    final pair = await connectedPair(env);
+    final s = pair.a.storage;
+    final bobCard = await makeCard(r: pair.bob, ttl: 86400);
+    final mine = await startSession(
+      me: pair.alice,
+      card: bobCard.card,
+      hello: hello(ttl: 86400),
+      nowMs: s.nowMs(),
+    );
+    final release = Completer<void>();
+    final held = pair.a.envelopes.withPeerLock(
+      pair.contact.lockKey,
+      () => release.future,
+    );
+    var done = false;
+    final saving = pair.a.envelopes
+        .saveStartedSession(
+          started: mine,
+          contactId: pair.contact.id,
+          roomTtl: 86400,
+          reconnect: true,
+          request: (roomId) => SendRequest(
+            roomId: roomId,
+            msgId: newMsgId(),
+            ttl: 86400,
+            expiresAt: s.nowMs() + dayMsT,
+          ),
+        )
+        .then((_) => done = true);
+    await Future<void>.delayed(const Duration(milliseconds: 200));
+    expect(done, isFalse); // 잠금이 풀리기를 기다린다
+    expect(await countRows(s, 'sessions'), 1);
+    release.complete();
+    await held;
+    await saving;
+    expect(done, isTrue);
+    expect(await countRows(s, 'sessions'), 2);
   });
 }

@@ -5,6 +5,7 @@ import 'package:contact/src/data/expiry_keys.dart';
 import 'package:contact/src/data/field_cipher.dart';
 import 'package:contact/src/data/secret_store.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 import 'storage_helpers.dart';
 
@@ -41,13 +42,15 @@ void main() {
 
   test('expiry_key_created_once_under_concurrency', () async {
     final store = MemorySecretStore();
-    final keys = ExpiryKeys(store);
+    final reg = MemoryExpiryKeyRegistry();
+    final keys = ExpiryKeys(store, reg);
     final got = await Future.wait([
       for (var i = 0; i < 20; i++) keys.keyForWrite(7),
     ]);
     for (final k in got) {
       expect(k, got.first);
     }
+    expect(reg.buckets, {7}); // 칸 번호는 목록에 있다
     keys.clearCache();
     expect(await keys.keyForRead(7), got.first);
   });
@@ -84,7 +87,7 @@ void main() {
     // 열쇠 지우기 단계만 따로 확인.
     final kept = await r.storage.expiryKeys.deleteKey(
       b,
-      stillEmpty: () async => (await r.storage.db.query(
+      stillEmpty: (ex) async => (await ex!.query(
         'messages',
         where: 'exp_bucket = ?',
         whereArgs: [b],
@@ -176,10 +179,19 @@ void main() {
     final b = expiryBucketOf(e);
     await r.storage.messages.insert(draft(f.roomId, expiresAt: e));
     await env.shutdown(r);
-    // 짝 행이 없는 열쇠(지난 칸·미래 칸 모두)
-    await env.secrets.write('exp_${b + 50}', List.filled(32, 1));
-    await env.secrets.write('exp_${b - 50}', List.filled(32, 1));
+    // 짝 행이 없는 열쇠(지난 칸·미래 칸 모두): 열쇠를 만든 트랜잭션의 행이 지워졌거나 되돌려진
+    // 경우처럼, 목록 표에는 번호가 있고 보관함에 열쇠가 있다.
+    for (final x in [b + 50, b - 50]) {
+      await env.secrets.write('exp_$x', List.filled(32, 1));
+    }
     await env.secrets.write('unrelated', [1]);
+    final raw = await databaseFactoryFfi.openDatabase(env.dbPath);
+    for (final x in [b + 50, b - 50]) {
+      await raw.insert('expiry_key_buckets', {'bucket': x});
+    }
+    // 행·열쇠는 있는데 목록 표에서 빠진 칸(옛 판 등) → 시작 때 채운다.
+    await raw.delete('expiry_key_buckets', where: 'bucket = ?', whereArgs: [b]);
+    await raw.close();
     final r2 = await env.boot();
     final names = env.secrets.names;
     expect(names, contains('exp_$b'));
@@ -187,6 +199,8 @@ void main() {
     expect(names, isNot(contains('exp_${b - 50}')));
     expect(names, contains('unrelated'));
     expect(await r2.storage.db.query('messages'), hasLength(1));
+    final listed = await r2.storage.db.query('expiry_key_buckets');
+    expect(listed.map((e) => e['bucket']).toSet(), {b});
   });
 
   test('no_key_after_bucket_end', () async {

@@ -2,9 +2,11 @@
 
 import 'dart:async';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:contact/src/core/clock.dart';
 import 'package:contact/src/crypto/primitives.dart';
+import 'package:contact/src/data/expiry_keys.dart';
 import 'package:contact/src/data/repos/opk_repo.dart';
 import 'package:contact/src/data/repos/room_repo.dart';
 import 'package:contact/src/data/repos/settings_repo.dart';
@@ -178,20 +180,27 @@ void main() {
     final r = await env.boot();
     final s = r.storage;
     final name = s.newMediaName();
-    // 파일 자리에 비어 있지 않은 폴더 → deleteSync 가 실패함(지우기 실패 흉내).
-    final dir = s.mediaFile(name)!.path;
-    final blocker = Directory(dir)..createSync(recursive: true);
-    File('$dir/x').writeAsBytesSync([1]);
+    s.mediaFile(name)!.writeAsBytesSync([1, 2]);
+    // 지우기 실패 흉내(기기 I/O 오류 등).
+    s.fileTrash.deleteFile = (_) => throw const FileSystemException('busy');
     await s.fileTrash.add(name);
     await r.engine.sweep();
     expect(await s.fileTrash.list(), [name]);
-    // 막던 것이 사라지면 다음 sweep 에서 지워진다.
-    blocker.deleteSync(recursive: true);
-    s.mediaFile(name)!.writeAsBytesSync([1, 2]);
+    expect(s.mediaFile(name)!.existsSync(), isTrue);
+    // 실패가 사라지면 다음 sweep 에서 지워진다.
+    s.fileTrash.deleteFile = (f) => f.deleteSync();
     final rep = await r.engine.sweep();
     expect(rep.files, 1);
     expect(await s.fileTrash.list(), isEmpty);
     expect(s.mediaFile(name)!.existsSync(), isFalse);
+    // 같은 이름이 파일이 아니라 폴더면(앱이 만든 사진이 아님) 지우지 않고 목록에서만 뺀다 —
+    // sweep 마다 헛되이 다시 시도하지 않게(S3 넓은 검정 5번).
+    final dirName = s.newMediaName();
+    final dir = Directory(s.mediaFile(dirName)!.path)..createSync();
+    await s.fileTrash.add(dirName);
+    await r.engine.sweep();
+    expect(await s.fileTrash.list(), isEmpty);
+    expect(dir.existsSync(), isTrue);
     // 폴더 밖 경로는 지우지 않는다.
     await s.fileTrash.add('../db/contact.db');
     await r.engine.sweep();
@@ -263,5 +272,152 @@ void main() {
       await r.storage.settings.getInt(SettingKeys.lastVacuum),
       base + dayMsT,
     );
+  });
+
+  test('backoff_ms_doubles_to_one_hour', () {
+    expect(backoffMs(keyRetryBaseMs, 1), 60000);
+    expect(backoffMs(keyRetryBaseMs, 2), 120000);
+    expect(backoffMs(keyRetryBaseMs, 6), 1920000);
+    expect(backoffMs(keyRetryBaseMs, 7), maxRetryMs);
+    expect(backoffMs(overdueRetryBaseMs, 1), 1000);
+    expect(backoffMs(overdueRetryBaseMs, 1000), maxRetryMs);
+  });
+
+  test('timer_no_busy_loop_when_key_delete_fails', () async {
+    // S3 넓은 검정 1번: 칸 열쇠 지우기가 계속 실패해도 타이머가 0ms 로 헛돌지 않는다.
+    final env = await TestEnv.create();
+    addTearDown(env.dispose);
+    final r = await env.boot();
+    final f = await addFriend(r);
+    final e = base + 20 * 60000;
+    final b = expiryBucketOf(e);
+    await r.storage.messages.insert(draft(f.roomId, expiresAt: e));
+    env.advance(expiryBucketEndMs(b) - base); // 칸이 끝남
+    env.secrets.failDeletes = true; // 보관함 지우기가 계속 실패
+    final before = r.engine.sweepCount;
+    await r.engine.scheduleNext(); // 마감이 지났으니 바로 깬다
+    // 실제 시간 1초 동안 sweep 횟수를 센다(고치기 전에는 수백 번).
+    await Future<void>.delayed(const Duration(seconds: 1));
+    expect(r.engine.sweepCount - before, 1);
+    expect(env.secrets.peek('exp_$b'), isNotNull);
+    final now = r.storage.nowMs();
+    // 다음 시도는 1분 뒤, 또 실패하면 2분 뒤.
+    expect(r.engine.timer.deadline, now + keyRetryBaseMs);
+    expect(await r.engine.nextDeadline(), now + keyRetryBaseMs);
+    env.advance(keyRetryBaseMs);
+    await r.engine.sweep();
+    expect(
+      await r.engine.nextDeadline(),
+      r.storage.nowMs() + 2 * keyRetryBaseMs,
+    );
+    // 보관함이 낫고 다시 시도할 때가 되면 지워진다.
+    env.secrets.failDeletes = false;
+    env.advance(2 * keyRetryBaseMs);
+    final rep = await r.engine.sweep();
+    expect(rep.keys, 1);
+    expect(env.secrets.peek('exp_$b'), isNull);
+    expect(await r.engine.nextDeadline(), isNull);
+  });
+
+  test('bucket_key_deleted_even_if_secret_list_fails', () async {
+    // S3 넓은 검정 2번: 보관함을 읽을 수 없어도(목록·값 모두) 끝난 칸 열쇠는 지운다.
+    final env = await TestEnv.create();
+    addTearDown(env.dispose);
+    final r = await env.boot();
+    final f = await addFriend(r);
+    final e = base + 20 * 60000;
+    final b = expiryBucketOf(e);
+    await r.storage.messages.insert(draft(f.roomId, expiresAt: e));
+    env.advance(expiryBucketEndMs(b) - base);
+    env.secrets.failAllReads = true;
+    final rep = await r.engine.sweep();
+    expect(rep.messages, 1);
+    expect(rep.keys, 1);
+    expect(env.secrets.names, isNot(contains('exp_$b')));
+    expect(await r.storage.db.query('expiry_key_buckets'), isEmpty);
+  });
+
+  test('sweep_does_not_read_all_secret_values', () async {
+    // S3 넓은 검정 2번: sweep·다음 마감 계산·타이머 걸기는 보관함의 비밀 값을 읽지 않는다.
+    final env = await TestEnv.create();
+    addTearDown(env.dispose);
+    final pair = await connectedPair(env);
+    final r = pair.a;
+    for (var i = 0; i < 5; i++) {
+      await r.storage.messages.insert(
+        draft(pair.roomId, expiresAt: base + (i + 1) * hourMs),
+      );
+    }
+    env.secrets.readCalls = 0;
+    for (var i = 0; i < 6; i++) {
+      env.advance(hourMs);
+      await r.engine.sweep();
+      await r.engine.nextDeadline();
+      await r.engine.scheduleNext();
+    }
+    expect(env.secrets.readCalls, 0);
+    // 끝난 다섯 칸의 열쇠는 지워지고, 연결 줄(하루 뒤 만료)의 칸만 남는다.
+    expect(env.secrets.names.where((n) => n.startsWith('exp_')).toSet(), {
+      expiryKeyName(expiryBucketOf(base + dayMsT)),
+    });
+    // 앱 코드 어디에서도 보관함 전체 읽기(readAll)를 부르지 않는다.
+    final callers = Directory('lib')
+        .listSync(recursive: true)
+        .whereType<File>()
+        .where((f) => f.path.endsWith('.dart'))
+        .where((f) => RegExp(r'\.readAll\(').hasMatch(f.readAsStringSync()))
+        .toList();
+    expect(callers, isEmpty);
+  });
+
+  test('sweep_restores_only_sessions_due_for_prune', () async {
+    // S3 넓은 검정 7번: 건너뛴 열쇠가 없는 세션은 sweep 이 풀지 않는다(되살리기 실패 개수도 그대로).
+    final env = await TestEnv.create();
+    addTearDown(env.dispose);
+    final pair = await connectedPair(env);
+    final s = pair.a.storage;
+    final row = (await s.db.query(
+      'sessions',
+      where: 'id = ?',
+      whereArgs: [pair.aliceSessionId],
+    )).single;
+    expect(row['prune_at'], isNull);
+    await s.db.update(
+      'sessions',
+      {'state': Uint8List.fromList(List.filled(80, 7))}, // 풀 수 없는 상태
+      where: 'id = ?',
+      whereArgs: [pair.aliceSessionId],
+    );
+    for (var i = 0; i < 3; i++) {
+      await pair.a.engine.sweep();
+    }
+    expect(await s.settings.getInt(SettingKeys.sessionRestoreFailures), isNull);
+  });
+
+  test('skipped_key_prune_at_sets_deadline', () async {
+    final env = await TestEnv.create();
+    addTearDown(env.dispose);
+    final pair = await connectedPair(env);
+    final s = pair.a.storage;
+    await pair.bobSends('one');
+    final second = await pair.bobSends('two');
+    final at = s.nowMs();
+    await pair.aliceReceives(second, envelopeId: 'env-2');
+    final row = (await s.db.query(
+      'sessions',
+      where: 'id = ?',
+      whereArgs: [pair.aliceSessionId],
+    )).single;
+    expect(row['prune_at'], at + 7 * dayMsT);
+    // 지운 뒤에는 정리 시각도 없어진다.
+    env.advance(7 * dayMsT);
+    final rep = await pair.a.engine.sweep();
+    expect(rep.prunedSessions, 1);
+    final after = (await s.db.query(
+      'sessions',
+      where: 'id = ?',
+      whereArgs: [pair.aliceSessionId],
+    )).single;
+    expect(after['prune_at'], isNull);
   });
 }

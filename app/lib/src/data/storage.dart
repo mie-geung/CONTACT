@@ -35,6 +35,11 @@ class StorageException implements Exception {
   String toString() => 'StorageException($kind)';
 }
 
+/// 저장할 수 있는 가장 먼 만료: 지금 + 7일(가장 긴 방 시간) + 10분 여유(PROTOCOL 9·13장).
+/// 받은 메시지 만료는 `처리한 때 + ttl` 을 넘지 않고 보낸 메시지는 `보낸 때 + ttl` 이므로
+/// 이보다 먼 값은 계산 실수다. 그런 행을 받아 주면 "정한 시간이 지나면 흔적 없음"이 깨진다.
+const int maxExpiryAheadMs = 7 * 24 * 3600 * 1000 + 10 * 60 * 1000;
+
 /// 열린 저장소 묶음.
 class Storage {
   Storage({
@@ -45,7 +50,7 @@ class Storage {
     required this.mediaDir,
     ExpiryKeys? expiryKeys,
   }) : _dbKey = dbKey,
-       expiryKeys = expiryKeys ?? ExpiryKeys(secrets) {
+       expiryKeys = expiryKeys ?? ExpiryKeys(secrets, DbExpiryKeyRegistry(db)) {
     settings = SettingsRepo(this);
     identity = IdentityRepo(this);
     contacts = ContactRepo(this);
@@ -86,6 +91,19 @@ class Storage {
   /// 지금 시각(ms).
   int nowMs() => clock.now().millisecondsSinceEpoch;
 
+  /// 만료 시각이 저장할 수 있는 범위인지 확인한다. 이미 지났으면
+  /// `StorageException('already_expired')`, 너무 멀면 `StorageException('expiry_too_far')`.
+  void checkExpiresAt(int expiresAt) {
+    final now = nowMs();
+    if (expiresAt <= now) throw const StorageException('already_expired');
+    if (expiresAt > now + maxExpiryAheadMs) {
+      throw const StorageException('expiry_too_far');
+    }
+  }
+
+  /// [name] 이 사진 파일 이름 모양(b64u 22글자)인지.
+  static bool isMediaName(String name) => _mediaName.hasMatch(name);
+
   /// `db_key` 로 암호화(오래 가는 값).
   Future<Uint8List> sealLong(
     String table,
@@ -114,15 +132,22 @@ class Storage {
     box: box,
   );
 
-  /// 만료 칸 [bucket] 열쇠로 암호화(없으면 열쇠를 만든다).
+  /// 만료 칸 [bucket] 열쇠로 암호화(없으면 열쇠를 만든다). 행을 트랜잭션 안에서 넣으면 그
+  /// 트랜잭션을 [ex] 로 넘긴다(칸 번호 목록 표도 같은 트랜잭션에 들어가야 하고, 트랜잭션 중에
+  /// 바깥 DB 를 쓰면 기다리다 멈춘다). 이미 끝난 칸이면 `StorageException('already_expired')`
+  /// (지운 칸에 새 열쇠를 만들지 않게).
   Future<Uint8List> sealExpiring(
     int bucket,
     String table,
     String column,
     String rowId,
-    List<int> plaintext,
-  ) async {
-    final key = await expiryKeys.keyForWrite(bucket);
+    List<int> plaintext, {
+    DatabaseExecutor? ex,
+  }) async {
+    if (nowMs() >= expiryBucketEndMs(bucket)) {
+      throw const StorageException('already_expired');
+    }
+    final key = await expiryKeys.keyForWrite(bucket, ex: ex);
     try {
       return await encryptField(
         key: key,

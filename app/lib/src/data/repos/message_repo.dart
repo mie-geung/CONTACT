@@ -110,10 +110,14 @@ class MessageRepo {
 
   final Storage _s;
 
-  /// 메시지를 넣고 행 ID 를 돌려준다. 이미 만료된 것은 [StorageException]('already_expired').
+  /// 메시지를 넣고 행 ID 를 돌려준다. 이미 만료된 것은 [StorageException]('already_expired'),
+  /// 만료가 너무 먼 것은 ('expiry_too_far'), 사진 이름이 [Storage.newMediaName] 모양이 아니면
+  /// ('bad_photo_name') — 그런 이름은 만료 때 파일을 지울 수 없어 흔적이 남기 때문이다.
   Future<String> insert(MessageDraft d, {DatabaseExecutor? ex}) async {
-    if (d.expiresAt <= _s.nowMs()) {
-      throw const StorageException('already_expired');
+    _s.checkExpiresAt(d.expiresAt);
+    final photo = d.photoName;
+    if (photo != null && !Storage.isMediaName(photo)) {
+      throw const StorageException('bad_photo_name');
     }
     final id = newRowId();
     final bucket = expiryBucketOf(d.expiresAt);
@@ -125,7 +129,14 @@ class MessageRepo {
       'kind': d.kind,
       'body': d.body == null
           ? null
-          : await _s.sealExpiring(bucket, 'messages', 'body', id, d.body!),
+          : await _s.sealExpiring(
+              bucket,
+              'messages',
+              'body',
+              id,
+              d.body!,
+              ex: ex,
+            ),
       'photo_key': d.photoKey == null
           ? null
           : await _s.sealExpiring(
@@ -134,6 +145,7 @@ class MessageRepo {
               'photo_key',
               id,
               d.photoKey!,
+              ex: ex,
             ),
       'photo_path': d.photoName,
       'server_ts': d.serverTs,

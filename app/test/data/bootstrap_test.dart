@@ -2,6 +2,7 @@
 
 import 'dart:io';
 
+import 'package:contact/src/data/bootstrap.dart';
 import 'package:contact/src/data/db.dart';
 import 'package:contact/src/data/first_run.dart';
 import 'package:contact/src/data/repos/identity_repo.dart';
@@ -74,16 +75,78 @@ void main() {
     final env = await TestEnv.create();
     addTearDown(env.dispose);
     final r = await env.boot();
-    await addFriend(r);
+    final p2 = await connectedPair(env, booted: r); // 신분 열쇠·칸 열쇠가 보관함에 생김
+    expect(p2.alice, isNotNull);
     final media = File(p.join(r.storage.mediaDir, r.storage.newMediaName()))
       ..writeAsBytesSync([1, 2, 3]);
+    final marker = env.secrets.peek('first_run_marker');
     await env.shutdown(r);
     await env.secrets.delete('db_key'); // 열쇠만 사라짐(표시는 맞음)
     final r2 = await env.boot();
     expect(r2.wipedOnFirstRun, isFalse);
+    expect(r2.resetReason, ResetReason.dbKeyMissing);
     expect(await r2.storage.contacts.list(), isEmpty);
     expect(media.existsSync(), isFalse);
     expect(env.secrets.peek('db_key'), isNotNull);
+    // S3 넓은 검정 6번: 신분 열쇠·칸 열쇠도 함께 지워 "신분만 남은" 어긋난 상태가 없다.
+    expect(env.secrets.names, {'first_run_marker', 'db_key'});
+    expect(env.secrets.peek('first_run_marker'), marker);
+    expect(await r2.storage.identity.loadKeys(), isNull);
+    // 다음 실행은 그대로(첫 실행으로 보지 않음).
+    await env.shutdown(r2);
+    final r3 = await env.boot();
+    expect(r3.resetReason, ResetReason.none);
+  });
+
+  test('db_file_missing_resets_secrets', () async {
+    final env = await TestEnv.create();
+    addTearDown(env.dispose);
+    final r = await env.boot();
+    await connectedPair(env, booted: r);
+    await env.shutdown(r);
+    Directory(p.dirname(env.dbPath)).deleteSync(recursive: true);
+    final r2 = await env.boot();
+    expect(r2.resetReason, ResetReason.dbMissing);
+    expect(env.secrets.names, {'first_run_marker', 'db_key'});
+    expect(await r2.storage.identity.loadKeys(), isNull);
+  });
+
+  test('bootstrap_failure_after_open_closes_db', () async {
+    // S3 넓은 검정 10번: DB 를 연 뒤 단계가 실패하면 DB 를 닫고 다시 던진다.
+    final env = await TestEnv.create();
+    addTearDown(env.dispose);
+    final r = await env.boot();
+    await env.shutdown(r);
+    // 칸 목록 표를 없애 맞추기 단계가 실패하게 만든다.
+    final raw = await databaseFactoryFfi.openDatabase(env.dbPath);
+    await raw.execute('DROP TABLE expiry_key_buckets');
+    await raw.close();
+    int openHandles() {
+      if (!Platform.isLinux) return 0;
+      var n = 0;
+      for (final e in Directory('/proc/self/fd').listSync()) {
+        try {
+          if (Link(e.path).targetSync() == env.dbPath) n++;
+        } on FileSystemException {
+          // 그사이 닫힌 번호
+        }
+      }
+      return n;
+    }
+
+    final before = openHandles();
+    for (var i = 0; i < 3; i++) {
+      await expectLater(env.boot(), throwsA(anything));
+    }
+    expect(openHandles(), before);
+    // 표를 되살리면 다시 시작할 수 있다(같은 파일에 연결이 쌓여 있지 않음).
+    final raw2 = await databaseFactoryFfi.openDatabase(env.dbPath);
+    await raw2.execute(
+      'CREATE TABLE expiry_key_buckets(bucket INTEGER PRIMARY KEY)',
+    );
+    await raw2.close();
+    final r2 = await env.boot();
+    expect(r2.resetReason, ResetReason.none);
   });
 
   test('secret_store_read_error_does_not_wipe', () async {
@@ -144,6 +207,7 @@ void main() {
       'processed',
       'file_trash',
       'settings',
+      'expiry_key_buckets',
     });
     final msgCols = (await r.storage.db.rawQuery(
       'PRAGMA table_info(messages)',
@@ -160,6 +224,7 @@ void main() {
         'send_candidate',
         'receive_only_since',
         'ver',
+        'prune_at',
       ]),
     );
     // 더 새 판의 DB 는 열지 않는다.

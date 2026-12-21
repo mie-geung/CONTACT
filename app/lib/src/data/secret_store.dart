@@ -8,6 +8,10 @@
 // - 읽기 오류([SecretStoreException]): 잠긴 기기 등 잠깐의 문제일 수 있다 → 아무것도 지우지 않는다.
 //   이것을 "없음"으로 착각하면 사용자의 데이터를 통째로 날리게 된다.
 //
+// 목록 읽기(이름 목록)는 일부러 두지 않는다: 플러그인의 `readAll` 은 이름만이 아니라 **모든 값을
+// 풀어** 돌려주고(신분 열쇠·db_key 가 지울 수 없는 문자열로 메모리에 퍼짐), Android 에서는 항목
+// 하나만 깨져도 전체가 실패한다(S3 넓은 검정 2번). 칸 열쇠 목록은 DB 표로 안다(expiry_keys.dart).
+//
 // 플러그인은 이 인터페이스 뒤에 두고, 테스트는 [MemorySecretStore] 를 쓴다(CLAUDE.md).
 // 값·이름을 로그에 찍지 않는다.
 
@@ -21,7 +25,7 @@ import '../crypto/crypto_failure.dart';
 class SecretStoreException implements Exception {
   const SecretStoreException(this.kind);
 
-  /// 'read', 'write', 'delete', 'list', 'delete_all', 'bad_value' 중 하나.
+  /// 'read', 'write', 'delete', 'delete_all', 'bad_value' 중 하나.
   final String kind;
 
   @override
@@ -38,9 +42,6 @@ abstract interface class SecretStore {
 
   /// [name] 을 지운다(없어도 성공). 실패하면 [SecretStoreException].
   Future<void> delete(String name);
-
-  /// 저장된 이름 목록. 실패하면 [SecretStoreException].
-  Future<Set<String>> readAllKeys();
 
   /// 모두 지운다(첫 실행). 실패하면 [SecretStoreException].
   Future<void> deleteAll();
@@ -102,16 +103,6 @@ class SecureSecretStore implements SecretStore {
   }
 
   @override
-  Future<Set<String>> readAllKeys() async {
-    try {
-      final all = await _storage.readAll();
-      return all.keys.toSet();
-    } on PlatformException {
-      throw const SecretStoreException('list');
-    }
-  }
-
-  @override
   Future<void> deleteAll() async {
     try {
       await _storage.deleteAll();
@@ -128,8 +119,11 @@ class MemorySecretStore implements SecretStore {
   /// 이 이름들은 읽을 때 오류를 낸다.
   final Set<String> failReadsOf = {};
 
-  /// true 면 모든 읽기(목록 포함)가 오류.
+  /// true 면 모든 읽기가 오류.
   bool failAllReads = false;
+
+  /// 지금까지 [read] 가 불린 횟수(비밀 값을 읽었는지 확인용).
+  int readCalls = 0;
 
   /// true 면 쓰기가 오류.
   bool failWrites = false;
@@ -145,6 +139,7 @@ class MemorySecretStore implements SecretStore {
 
   @override
   Future<Uint8List?> read(String name) async {
+    readCalls++;
     if (failAllReads || failReadsOf.contains(name)) {
       throw const SecretStoreException('read');
     }
@@ -162,12 +157,6 @@ class MemorySecretStore implements SecretStore {
   Future<void> delete(String name) async {
     if (failDeletes) throw const SecretStoreException('delete');
     _values.remove(name);
-  }
-
-  @override
-  Future<Set<String>> readAllKeys() async {
-    if (failAllReads) throw const SecretStoreException('list');
-    return _values.keys.toSet();
   }
 
   @override
