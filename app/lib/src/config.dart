@@ -1,0 +1,127 @@
+// 앱 설정 값(S4). 빌드할 때 `--dart-define=이름=값` 으로 넣는다.
+//
+// - `CONTACT_SERVER`: 우체통 서버 주소. **origin 만**(`https://host[:port]`). 경로·쿼리·`#`·
+//   사용자 정보는 받지 않는다. 요청 서명은 요청 줄의 경로를 그대로 쓰므로(PROTOCOL 4.2) 주소에
+//   경로가 붙으면 서버가 보는 경로와 앱이 서명한 경로가 달라져 모든 요청이 실패한다.
+// - `CONTACT_WEB_BASE`: 초대 링크 웹 주소(S5 가 씀). 이 단계에서는 읽고 검사만 한다.
+//
+// 릴리스 앱은 https 만 쓴다(통신 내용을 중간에서 못 보게). 값이 비었거나 http 이거나 모양이
+// 틀리면 앱이 "설정 오류" 화면으로 멈춘다 — 데이터를 지워도 고쳐지지 않으므로 "처음부터 다시"
+// 버튼이 없다. 디버그 앱만 비었을 때 기본값 `http://127.0.0.1:8080`(iOS 시뮬레이터에서 내 PC 의
+// 서버)을 쓴다. Android 에뮬레이터는 `--dart-define=CONTACT_SERVER=http://10.0.2.2:8080`.
+//
+// 판단 함수는 순수 함수로 두고 `release` 를 인자로 받아 테스트한다.
+
+import 'package:flutter/foundation.dart';
+
+/// 디버그 앱의 기본 서버 주소.
+const String debugDefaultServer = 'http://127.0.0.1:8080';
+
+/// 검사를 통과한 설정.
+class AppConfig {
+  const AppConfig({required this.serverOrigin, this.webBase});
+
+  /// 서버 origin(끝 `/` 없음). 예: `https://contact.example.com`.
+  final String serverOrigin;
+
+  /// 초대 링크 웹 주소(S5). 비어 있으면 null.
+  final Uri? webBase;
+}
+
+/// 설정을 읽은 결과: [config] 나 [error](종류만) 중 하나.
+class ConfigResult {
+  const ConfigResult.ok(AppConfig this.config) : error = null;
+  const ConfigResult.error(String this.error) : config = null;
+
+  final AppConfig? config;
+
+  /// 'server_missing', 'server_invalid', 'server_not_https', 'web_base_invalid' 중 하나.
+  final String? error;
+
+  bool get isOk => config != null;
+}
+
+/// 빌드 때 넣은 값으로 설정을 읽는다.
+ConfigResult loadAppConfig() => parseAppConfig(
+  server: const String.fromEnvironment('CONTACT_SERVER'),
+  webBase: const String.fromEnvironment('CONTACT_WEB_BASE'),
+  release: kReleaseMode,
+);
+
+/// 설정 판단(순수 함수). [release] 가 true 면 https 만 받는다.
+ConfigResult parseAppConfig({
+  required String server,
+  required String webBase,
+  required bool release,
+}) {
+  var raw = server.trim();
+  if (raw.isEmpty) {
+    if (release) return const ConfigResult.error('server_missing');
+    raw = debugDefaultServer;
+  }
+  final origin = parseServerOrigin(raw, release: release);
+  if (origin == null) {
+    final looksHttp = raw.toLowerCase().startsWith('http://');
+    return ConfigResult.error(
+      release && looksHttp ? 'server_not_https' : 'server_invalid',
+    );
+  }
+  Uri? web;
+  if (webBase.trim().isNotEmpty) {
+    web = parseWebBase(webBase.trim(), release: release);
+    if (web == null) return const ConfigResult.error('web_base_invalid');
+  }
+  return ConfigResult.ok(AppConfig(serverOrigin: origin, webBase: web));
+}
+
+// 주소에 쓰면 안 되는 글자(공백·제어 문자·역슬래시). Uri.parse 가 조용히 고쳐 받는 것을 막는다.
+final RegExp _badUrlChars = RegExp(r'[\s\\\x00-\x1f\x7f]');
+
+/// 서버 주소가 origin 모양이면 정리한 값(`scheme://host[:port]`, 소문자 scheme·host)을, 아니면 null.
+/// 끝의 `/` 하나는 없앤다. 릴리스는 https 만.
+String? parseServerOrigin(String raw, {required bool release}) {
+  if (_badUrlChars.hasMatch(raw)) return null;
+  var s = raw;
+  if (s.endsWith('/')) s = s.substring(0, s.length - 1);
+  final Uri u;
+  try {
+    u = Uri.parse(s);
+  } on FormatException {
+    return null;
+  }
+  final scheme = u.scheme.toLowerCase();
+  if (scheme != 'https' && (release || scheme != 'http')) return null;
+  if (u.host.isEmpty || u.userInfo.isNotEmpty) return null;
+  if (u.hasQuery || u.hasFragment || s.contains('?') || s.contains('#')) {
+    return null;
+  }
+  if (u.path.isNotEmpty) return null;
+  // 원문에 `@` 가 있으면(빈 사용자 정보 `https://@host` 등) 받지 않는다.
+  if (s.substring(scheme.length + 3).contains('@')) return null;
+  if (u.hasPort && (u.port < 1 || u.port > 65535)) return null;
+  final port = u.hasPort ? ':${u.port}' : '';
+  final host = u.host.contains(':') ? '[${u.host}]' : u.host;
+  return '$scheme://${host.toLowerCase()}$port';
+}
+
+/// 웹 주소(초대 링크용)가 쓸 수 있는 모양이면 Uri, 아니면 null.
+/// 경로는 받는다(GitHub Pages 는 `/저장소이름/` 아래). 쿼리·`#`·사용자 정보는 받지 않는다.
+Uri? parseWebBase(String raw, {required bool release}) {
+  if (_badUrlChars.hasMatch(raw)) return null;
+  final Uri u;
+  try {
+    u = Uri.parse(raw);
+  } on FormatException {
+    return null;
+  }
+  final scheme = u.scheme.toLowerCase();
+  if (scheme != 'https' && (release || scheme != 'http')) return null;
+  if (u.host.isEmpty || u.userInfo.isNotEmpty) return null;
+  if (u.hasQuery || u.hasFragment || raw.contains('?') || raw.contains('#')) {
+    return null;
+  }
+  if (raw.substring(scheme.length + 3).split('/').first.contains('@')) {
+    return null;
+  }
+  return u;
+}

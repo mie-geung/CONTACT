@@ -4,6 +4,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
 import 'src/app.dart';
+import 'src/core/clock.dart';
+import 'src/wiring.dart';
 import 'src/ui/orientation.dart';
 
 void main() {
@@ -25,5 +27,8 @@ void main() {
   // 세로만 허용한다. iPad 는 화면 나누기(멀티태스킹) 때문에 OS 가 이 요청을 무시할 수 있다.
   SystemChrome.setPreferredOrientations(appOrientations);
 
-  runApp(const ContactApp());
+  const deviceClock = SystemClock();
+  final controller = productionController(deviceClock);
+
+  runApp(ContactApp(controller: controller, clock: deviceClock));
 }

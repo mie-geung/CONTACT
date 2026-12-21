@@ -139,6 +139,90 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Cancel'**
   String get cancel;
+
+  /// 화면 2(이름 정하기) 큰 제목. 디자인처럼 두 줄로 나눈다(\n 자리에서 줄바꿈).
+  ///
+  /// In en, this message translates to:
+  /// **'What should\nwe call you?'**
+  String get nameTitle;
+
+  /// 화면 2 제목 아래 회색 한 줄.
+  ///
+  /// In en, this message translates to:
+  /// **'No sign-up. No phone number.'**
+  String get nameSubtitle;
+
+  /// 화면 2 이름 입력 칸의 이름표. 화면에는 보이지 않고 화면 읽기(접근성)에서만 읽힌다.
+  ///
+  /// In en, this message translates to:
+  /// **'Name'**
+  String get nameFieldLabel;
+
+  /// (제안) 서버 등록이 실패했을 때 시작하기 버튼 아래 작은 회색 한 줄.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t connect. Try again.'**
+  String get registerFailed;
+
+  /// 화면 3(대화 목록) 큰 제목.
+  ///
+  /// In en, this message translates to:
+  /// **'Chats'**
+  String get chatsTitle;
+
+  /// (제안) 대화가 하나도 없을 때 가운데 회색 한 줄.
+  ///
+  /// In en, this message translates to:
+  /// **'Add a friend with +'**
+  String get chatsEmpty;
+
+  /// (제안) 시작 실패 화면: 기기 안 저장소(비밀 보관함·DB)를 열지 못했을 때 회색 한 줄.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t open your saved data.'**
+  String get bootFailed;
+
+  /// (제안) 시작 실패 화면의 강조 버튼. 저장소 열기를 다시 해 본다.
+  ///
+  /// In en, this message translates to:
+  /// **'Try again'**
+  String get tryAgain;
+
+  /// (제안) 시작 실패 화면의 작은 글자 버튼. 확인 뒤 기기 안 CONTACT 데이터를 모두 지운다.
+  ///
+  /// In en, this message translates to:
+  /// **'Start over'**
+  String get startOver;
+
+  /// (제안) 처음부터 다시 확인 대화상자 제목.
+  ///
+  /// In en, this message translates to:
+  /// **'Start over?'**
+  String get startOverConfirmTitle;
+
+  /// (제안) 처음부터 다시 확인 대화상자 내용.
+  ///
+  /// In en, this message translates to:
+  /// **'All chats and your name on this phone will be deleted. This can\'t be undone.'**
+  String get startOverConfirmBody;
+
+  /// (제안) 처음부터 다시 확인 대화상자의 지우기 버튼.
+  ///
+  /// In en, this message translates to:
+  /// **'Delete'**
+  String get startOverConfirmAction;
+
+  /// (제안) 처음부터 다시 지우기가 실패했을 때 같은 화면의 작은 한 줄.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t delete. Try again.'**
+  String get startOverFailed;
+
+  /// (제안) 설정 오류(서버 주소가 없거나 잘못됨) 시작 실패 화면 한 줄. 지워도 고쳐지지 않으므로 버튼이 없다.
+  ///
+  /// In en, this message translates to:
+  /// **'This version of CONTACT can\'t connect. Please update the app.'**
+  String get configError;
 }
 
 class _AppLocalizationsDelegate

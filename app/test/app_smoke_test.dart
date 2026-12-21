@@ -1,4 +1,6 @@
 // 앱이 뜨고 시작 화면이 보이는지(영어·한국어 각각).
+import 'dart:async';
+
 import 'package:contact/src/app.dart';
 import 'package:contact/src/core/clock.dart';
 import 'package:contact/src/features/onboarding/splash_screen.dart';
@@ -7,13 +9,20 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
 
+import 'onboarding/fakes.dart';
+
 void main() {
   for (final locale in const [Locale('en'), Locale('ko')]) {
     testWidgets('시작 화면: CONTACT 와 Make talk easy (${locale.languageCode})', (
       tester,
     ) async {
       final clock = FakeClock(DateTime.utc(2026, 1, 1));
-      await tester.pumpWidget(ContactApp(clock: clock, locale: locale));
+      // 부팅을 붙잡아 두어 시작 화면(부팅 중에만 보임)을 본다.
+      final h = Harness();
+      final gate = h.bootGate = Completer<void>();
+      await tester.pumpWidget(
+        ContactApp(controller: h.controller, clock: clock, locale: locale),
+      );
       await tester.pumpAndSettle();
 
       expect(find.byType(SplashScreen), findsOneWidget);
@@ -38,6 +47,8 @@ void main() {
         AppLocalizations.of(ctx).getStarted,
         locale.languageCode == 'ko' ? '시작하기' : 'Get started',
       );
+      gate.complete();
+      await Harness.settle(tester);
     });
   }
 

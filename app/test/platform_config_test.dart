@@ -36,4 +36,24 @@ void main() {
     expect(xml, isNot(contains('Theme.Black')));
     expect(xml, contains('@android:color/white'));
   });
+
+  test('manifest_has_internet_permission (릴리스 앱도 서버와 통신)', () {
+    final main = File(
+      'android/app/src/main/AndroidManifest.xml',
+    ).readAsStringSync();
+    expect(
+      main,
+      contains('<uses-permission android:name="android.permission.INTERNET"/>'),
+    );
+    // 평문 http 는 main(릴리스)에서 허용하지 않는다. 디버그 매니페스트에서만.
+    expect(main, isNot(contains('usesCleartextTraffic')));
+    final debug = File(
+      'android/app/src/debug/AndroidManifest.xml',
+    ).readAsStringSync();
+    expect(debug, contains('android:usesCleartextTraffic="true"'));
+    final profile = File(
+      'android/app/src/profile/AndroidManifest.xml',
+    ).readAsStringSync();
+    expect(profile, isNot(contains('usesCleartextTraffic')));
+  });
 }

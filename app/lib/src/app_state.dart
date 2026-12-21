@@ -1,0 +1,462 @@
+// 앱 시작 상태 기계(S4).
+//
+//   부팅 중(화면 1) ─┬─ 실패(설정 오류 | 저장 오류) → 시작 실패 화면
+//                    ├─ 이름 정하기(화면 2) ── 시작하기 → 열쇠 만들기·저장·서버 등록 ─┐
+//                    └─ 대화 목록(화면 3) ◀────────────────────────────────────────────┘
+//
+// 부팅 = 저장소 시작(Bootstrap) → 신분 열쇠·내 정보 읽기. 이것으로 어디로 갈지 정한다:
+// - 저장소를 새로 시작했다(`resetReason != none`) → 이름 화면.
+// - 열쇠와 내 정보가 있고 등록이 끝났다 → 대화 목록(다시 켜면 바로).
+// - 내 정보는 있는데 등록 전에 꺼졌다 → 이름 화면(저장된 이름을 미리 채움). 시작하기를 누르면
+//   **같은 열쇠·같은 배달 토큰**으로 다시 등록한다(서버는 같은 열쇠면 200, 멱등).
+// - 열쇠와 내 정보가 어긋났다(한쪽만 있음) → 이름 화면, 열쇠·토큰을 새로 만든다.
+//
+// 저장소·서버는 작은 인터페이스([AppSession], [ProfileStore], [ApiClient]) 뒤에 두어 화면 테스트는
+// 메모리 가짜로 돈다. 비밀 바이트(열쇠·토큰)는 쓰고 나면 0으로 덮고 위젯 상태에 두지 않는다.
+// 오류 내용은 화면·로그에 내지 않는다(종류만).
+
+import 'dart:async';
+import 'dart:typed_data';
+
+import 'package:flutter/widgets.dart';
+
+import 'config.dart';
+import 'core/clock.dart';
+import 'crypto/bytes.dart';
+import 'crypto/delivery_token.dart';
+import 'crypto/identity.dart';
+import 'crypto/payload.dart';
+import 'data/bootstrap.dart';
+import 'data/repos/identity_repo.dart';
+import 'net/api_client.dart';
+import 'net/server_time.dart';
+
+/// 시작 실패의 종류.
+enum BootFailureKind {
+  /// 빌드 설정(서버 주소 등)이 틀림. 지워도 고쳐지지 않으므로 "처음부터 다시" 없음.
+  config,
+
+  /// 저장소(비밀 보관함·DB)를 열지 못함. 다시 시도·처음부터 다시.
+  storage,
+}
+
+/// 앱이 지금 어느 단계인지.
+sealed class AppPhase {
+  const AppPhase();
+}
+
+/// 부팅 중(시작 화면).
+final class Booting extends AppPhase {
+  const Booting();
+}
+
+/// 시작 실패.
+final class BootFailed extends AppPhase {
+  const BootFailed(this.kind);
+  final BootFailureKind kind;
+}
+
+/// 이름 정하기. [prefill] 은 등록 전에 꺼졌을 때 저장된 이름.
+final class NeedsName extends AppPhase {
+  const NeedsName({this.prefill});
+  final String? prefill;
+}
+
+/// 준비 끝(대화 목록).
+final class Ready extends AppPhase {
+  const Ready();
+}
+
+/// 신분 열쇠·내 정보 저장(실제로는 [IdentityRepo]).
+abstract interface class ProfileStore {
+  Future<IdentityKeys?> loadKeys();
+  Future<MyProfile?> load();
+  Future<void> saveKeys(IdentityKeys keys);
+  Future<void> save(MyProfile profile);
+}
+
+/// [IdentityRepo] 를 [ProfileStore] 로.
+class RepoProfileStore implements ProfileStore {
+  RepoProfileStore(this._repo);
+  final IdentityRepo _repo;
+
+  @override
+  Future<IdentityKeys?> loadKeys() => _repo.loadKeys();
+
+  @override
+  Future<MyProfile?> load() => _repo.load();
+
+  @override
+  Future<void> saveKeys(IdentityKeys keys) => _repo.saveKeys(keys);
+
+  @override
+  Future<void> save(MyProfile profile) => _repo.save(profile);
+}
+
+/// 부팅이 끝난 저장소 묶음(앱이 켜져 있는 동안).
+abstract interface class AppSession {
+  /// 이번 부팅에서 저장소를 새로 시작했다면 그 까닭.
+  ResetReason get resetReason;
+
+  ProfileStore get profile;
+
+  /// 앱 시계(되감기 막기).
+  Clock get clock;
+
+  /// 기기 시계(서버 시각으로 최고 시각을 낮출지 판단할 때).
+  Clock get deviceClock;
+
+  /// 서버 시각으로 최고 시각을 고치는 쪽.
+  HighWaterControl get highWater;
+
+  /// 최고 시각 1분 저장 시작 + 앱이 뒤로 갈 때 저장하도록 등록.
+  void startLifecycle();
+
+  /// 앱이 앞으로 왔을 때(지난 것 지우기·하루 한 번 VACUUM·타이머).
+  Future<void> onResume();
+
+  /// 끝내기(저장 멈춤·관찰 해제·만료 엔진 끄기·DB 닫기).
+  Future<void> close();
+}
+
+/// 실제 저장소([BootResult])로 만든 [AppSession].
+class StorageSession implements AppSession, HighWaterControl {
+  StorageSession(this._r, {required this.deviceClock});
+
+  final BootResult _r;
+
+  @override
+  final Clock deviceClock;
+
+  late final ProfileStore _profile = RepoProfileStore(_r.storage.identity);
+  bool _observing = false;
+
+  @override
+  ResetReason get resetReason => _r.resetReason;
+
+  @override
+  ProfileStore get profile => _profile;
+
+  @override
+  Clock get clock => _r.clock;
+
+  @override
+  HighWaterControl get highWater => this;
+
+  @override
+  int get highWaterMs => _r.clock.highWaterMs;
+
+  @override
+  Future<void> raiseTo(int ms) async {
+    _r.clock.raiseHighWaterTo(ms);
+    await _r.highWater.save();
+    await _r.engine.sweep();
+  }
+
+  @override
+  Future<void> lowerTo(int ms) async {
+    _r.clock.lowerHighWaterTo(ms);
+    await _r.highWater.save();
+    await _r.engine.scheduleNext();
+  }
+
+  @override
+  void startLifecycle() {
+    if (_observing) return;
+    _observing = true;
+    _r.highWater.start();
+    WidgetsBinding.instance.addObserver(_r.highWater);
+  }
+
+  @override
+  Future<void> onResume() => _r.engine.onResume();
+
+  @override
+  Future<void> close() async {
+    _r.highWater.stop();
+    if (_observing) {
+      WidgetsBinding.instance.removeObserver(_r.highWater);
+      _observing = false;
+    }
+    try {
+      await _r.highWater.save();
+    } catch (_) {
+      // 닫는 중 저장 실패는 무시(1분마다 저장해 두었음).
+    }
+    await _r.engine.dispose();
+    await _r.storage.close();
+  }
+}
+
+/// 저장소를 여는 함수(실제: Bootstrap.run → [StorageSession]).
+typedef BootFn = Future<AppSession> Function();
+
+/// 기기 안의 앱 데이터를 모두 지우는 함수("처음부터 다시").
+typedef WipeFn = Future<void> Function();
+
+/// 서버 클라이언트를 만드는 함수.
+typedef ApiFactory = ApiClient Function(AppConfig config, ServerTime time);
+
+/// 시작 상태 기계.
+class AppController extends ChangeNotifier with WidgetsBindingObserver {
+  AppController({
+    required this.config,
+    required BootFn boot,
+    required ApiFactory api,
+    required WipeFn wipe,
+  }) : _bootFn = boot,
+       _apiFactory = api,
+       _wipe = wipe;
+
+  final ConfigResult config;
+  final BootFn _bootFn;
+  final ApiFactory _apiFactory;
+  final WipeFn _wipe;
+
+  AppPhase _phase = const Booting();
+  AppSession? _session;
+  ApiClient? _api;
+  ServerTime? _time;
+  bool _registering = false;
+  bool _registerFailed = false;
+  bool _wiping = false;
+  bool _wipeFailed = false;
+  bool _started = false;
+  bool _disposed = false;
+
+  AppPhase get phase => _phase;
+
+  /// 등록 중(버튼 비활성).
+  bool get registering => _registering;
+
+  /// 마지막 등록이 실패(버튼 아래 한 줄).
+  bool get registerFailed => _registerFailed;
+
+  /// "처음부터 다시" 중.
+  bool get wiping => _wiping;
+
+  /// "처음부터 다시" 지우기가 실패(같은 화면에 한 줄).
+  bool get wipeFailed => _wipeFailed;
+
+  /// 지금 쓰는 서버 클라이언트(부팅 뒤).
+  ApiClient? get api => _api;
+
+  /// 서버 시각(부팅 뒤).
+  ServerTime? get serverTime => _time;
+
+  /// 부팅 뒤의 저장소.
+  AppSession? get session => _session;
+
+  void _set(AppPhase p) {
+    if (_disposed) return;
+    _phase = p;
+    notifyListeners();
+  }
+
+  void _notify() {
+    if (!_disposed) notifyListeners();
+  }
+
+  /// 시작한다(한 번).
+  Future<void> start() async {
+    if (_started) return;
+    _started = true;
+    WidgetsBinding.instance.addObserver(this);
+    final cfg = config.config;
+    if (cfg == null) {
+      _set(const BootFailed(BootFailureKind.config));
+      return;
+    }
+    await _boot(cfg);
+  }
+
+  Future<void> _boot(AppConfig cfg) async {
+    _set(const Booting());
+    final AppSession s;
+    try {
+      s = await _bootFn();
+    } catch (_) {
+      // BootstrapException·보관함 오류·DB 열기 예외 등. 내용은 내지 않는다.
+      _set(const BootFailed(BootFailureKind.storage));
+      return;
+    }
+    if (_disposed) {
+      await s.close();
+      return;
+    }
+    final AppPhase next;
+    try {
+      next = await _decide(s);
+    } catch (_) {
+      await _closeQuietly(s);
+      _set(const BootFailed(BootFailureKind.storage));
+      return;
+    }
+    if (_disposed) {
+      await _closeQuietly(s);
+      return;
+    }
+    _session = s;
+    final time = _time = ServerTime(
+      clock: s.clock,
+      deviceClock: s.deviceClock,
+      control: s.highWater,
+    );
+    _api = _apiFactory(cfg, time);
+    s.startLifecycle();
+    _set(next);
+  }
+
+  Future<AppPhase> _decide(AppSession s) async {
+    if (s.resetReason != ResetReason.none) return const NeedsName();
+    final keys = await s.profile.loadKeys();
+    final me = await s.profile.load();
+    final hasKeys = keys != null;
+    keys?.destroy();
+    final token = me?.deliveryToken;
+    if (token != null) wipe(token);
+    if (!hasKeys || me == null) return const NeedsName();
+    if (me.registered) return const Ready();
+    return NeedsName(prefill: me.name);
+  }
+
+  Future<void> _closeQuietly(AppSession s) async {
+    try {
+      await s.close();
+    } catch (_) {}
+  }
+
+  /// 시작 실패 화면의 "다시 시도".
+  Future<void> retryBoot() async {
+    final cfg = config.config;
+    if (cfg == null || _phase is! BootFailed || _wiping) return;
+    _wipeFailed = false;
+    await _boot(cfg);
+  }
+
+  /// 시작 실패 화면의 "처음부터 다시"(확인 대화상자를 거친 뒤): 모두 지우고 다시 부팅.
+  Future<void> startOver() async {
+    final cfg = config.config;
+    if (cfg == null || _phase is! BootFailed || _wiping) return;
+    _wiping = true;
+    _wipeFailed = false;
+    _notify();
+    try {
+      await _wipe();
+    } catch (_) {
+      _wiping = false;
+      _wipeFailed = true;
+      _notify();
+      return;
+    }
+    _wiping = false;
+    await _boot(cfg);
+  }
+
+  /// 화면 2 "시작하기". [rawName] 은 입력 그대로(여기서 정리한다).
+  ///
+  /// 순서: ① 신분 열쇠·배달 토큰 만들기(등록 전에 꺼졌던 경우는 있는 것을 다시 씀)
+  /// ② 열쇠 저장 ③ 내 정보 저장(등록 전) ④ 서버 등록 ⑤ 내 정보 저장(등록 끝) ⑥ 대화 목록.
+  /// 토큰을 서버에 보내기 **전에** 저장해야 꺼졌다 켜져도 같은 토큰으로 다시 등록할 수 있다.
+  Future<void> register(String rawName) async {
+    final s = _session;
+    final api = _api;
+    if (_registering || _phase is! NeedsName || s == null || api == null) {
+      return;
+    }
+    final name = canonicalizeName(rawName);
+    if (!isValidName(name)) return;
+    _registering = true;
+    _registerFailed = false;
+    _notify();
+
+    IdentityKeys? keys;
+    SecretBytes? token;
+    Uint8List? tokenCopy;
+    var ok = false;
+    try {
+      final store = s.profile;
+      keys = await store.loadKeys();
+      final existing = await store.load();
+      final oldToken = existing?.deliveryToken;
+      if (keys != null &&
+          existing != null &&
+          !existing.registered &&
+          oldToken != null &&
+          oldToken.length == deliveryTokenLength) {
+        // 등록 전에 꺼졌던 경우: 같은 열쇠·같은 토큰. 이름만 바뀌었으면 고쳐 둔다.
+        token = SecretBytes.adopt(oldToken);
+        if (existing.name != name) {
+          tokenCopy = token.copyBytes();
+          await store.save(
+            MyProfile(name: name, deliveryToken: tokenCopy, registered: false),
+          );
+          wipe(tokenCopy);
+        }
+      } else {
+        if (oldToken != null) wipe(oldToken);
+        keys?.destroy();
+        keys = await IdentityKeys.generate();
+        token = newDeliveryToken();
+        await store.saveKeys(keys);
+        tokenCopy = token.copyBytes();
+        await store.save(
+          MyProfile(name: name, deliveryToken: tokenCopy, registered: false),
+        );
+        wipe(tokenCopy);
+      }
+      final auth = await DeviceAuth.fromToken(keys, token);
+      await api.register(auth);
+      tokenCopy = token.copyBytes();
+      await store.save(
+        MyProfile(name: name, deliveryToken: tokenCopy, registered: true),
+      );
+      ok = true;
+    } catch (_) {
+      // 네트워크·429·5xx·저장 오류. 열쇠·토큰은 저장돼 있으므로 다시 누르면 같은 것으로 등록.
+      ok = false;
+    } finally {
+      if (tokenCopy != null) wipe(tokenCopy);
+      token?.destroy();
+      keys?.destroy();
+      _registering = false;
+    }
+    if (_disposed) return;
+    if (ok) {
+      _set(const Ready());
+    } else {
+      _registerFailed = true;
+      _notify();
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      final s = _session;
+      if (s != null) {
+        unawaited(
+          s.onResume().catchError((Object _) {
+            // 지우기 실패는 만료 엔진이 다시 시도한다(내용은 남기지 않음).
+          }),
+        );
+      }
+    }
+  }
+
+  /// 앱 위젯이 사라질 때: 관찰 해제·저장소 닫기.
+  Future<void> shutdown() async {
+    if (_disposed) return;
+    _disposed = true;
+    WidgetsBinding.instance.removeObserver(this);
+    final s = _session;
+    _session = null;
+    if (s != null) await _closeQuietly(s);
+  }
+
+  @override
+  void dispose() {
+    unawaited(shutdown());
+    super.dispose();
+  }
+}

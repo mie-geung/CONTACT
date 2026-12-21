@@ -1,4 +1,8 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- 우체통 서버(HTTPS)와 통신하려면 필요하다(S4). 평문 http 는 여기서 허용하지 않는다
+         (평문 허용 설정을 넣지 않음 → Android 9 이상 기본값으로 막힘). 내 PC 서버로 시험하는
+         디버그 앱만 debug/AndroidManifest.xml 에서 허용한다. -->
+    <uses-permission android:name="android.permission.INTERNET"/>
     <application
         android:label="CONTACT"
         android:name="${applicationName}"

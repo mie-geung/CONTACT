@@ -56,6 +56,13 @@ abstract final class AppText {
     color: AppColors.ink,
   );
 
+  /// 이름 입력 칸 글자(화면 2, (제안): 스크린샷 비율로 정함 — 제목보다 가늘고 조금 작게).
+  static const TextStyle input = TextStyle(
+    fontSize: 22,
+    fontWeight: FontWeight.w400,
+    color: AppColors.ink,
+  );
+
   /// 방 머리 이름, 시트 제목.
   static const TextStyle heading = TextStyle(
     fontSize: 17,

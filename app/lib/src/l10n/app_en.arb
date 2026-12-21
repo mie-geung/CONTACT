@@ -27,5 +27,61 @@
   "cancel": "Cancel",
   "@cancel": {
     "description": "취소 버튼."
+  },
+  "nameTitle": "What should\nwe call you?",
+  "@nameTitle": {
+    "description": "화면 2(이름 정하기) 큰 제목. 디자인처럼 두 줄로 나눈다(\\n 자리에서 줄바꿈)."
+  },
+  "nameSubtitle": "No sign-up. No phone number.",
+  "@nameSubtitle": {
+    "description": "화면 2 제목 아래 회색 한 줄."
+  },
+  "nameFieldLabel": "Name",
+  "@nameFieldLabel": {
+    "description": "화면 2 이름 입력 칸의 이름표. 화면에는 보이지 않고 화면 읽기(접근성)에서만 읽힌다."
+  },
+  "registerFailed": "Couldn't connect. Try again.",
+  "@registerFailed": {
+    "description": "(제안) 서버 등록이 실패했을 때 시작하기 버튼 아래 작은 회색 한 줄."
+  },
+  "chatsTitle": "Chats",
+  "@chatsTitle": {
+    "description": "화면 3(대화 목록) 큰 제목."
+  },
+  "chatsEmpty": "Add a friend with +",
+  "@chatsEmpty": {
+    "description": "(제안) 대화가 하나도 없을 때 가운데 회색 한 줄."
+  },
+  "bootFailed": "Couldn't open your saved data.",
+  "@bootFailed": {
+    "description": "(제안) 시작 실패 화면: 기기 안 저장소(비밀 보관함·DB)를 열지 못했을 때 회색 한 줄."
+  },
+  "tryAgain": "Try again",
+  "@tryAgain": {
+    "description": "(제안) 시작 실패 화면의 강조 버튼. 저장소 열기를 다시 해 본다."
+  },
+  "startOver": "Start over",
+  "@startOver": {
+    "description": "(제안) 시작 실패 화면의 작은 글자 버튼. 확인 뒤 기기 안 CONTACT 데이터를 모두 지운다."
+  },
+  "startOverConfirmTitle": "Start over?",
+  "@startOverConfirmTitle": {
+    "description": "(제안) 처음부터 다시 확인 대화상자 제목."
+  },
+  "startOverConfirmBody": "All chats and your name on this phone will be deleted. This can't be undone.",
+  "@startOverConfirmBody": {
+    "description": "(제안) 처음부터 다시 확인 대화상자 내용."
+  },
+  "startOverConfirmAction": "Delete",
+  "@startOverConfirmAction": {
+    "description": "(제안) 처음부터 다시 확인 대화상자의 지우기 버튼."
+  },
+  "startOverFailed": "Couldn't delete. Try again.",
+  "@startOverFailed": {
+    "description": "(제안) 처음부터 다시 지우기가 실패했을 때 같은 화면의 작은 한 줄."
+  },
+  "configError": "This version of CONTACT can't connect. Please update the app.",
+  "@configError": {
+    "description": "(제안) 설정 오류(서버 주소가 없거나 잘못됨) 시작 실패 화면 한 줄. 지워도 고쳐지지 않으므로 버튼이 없다."
   }
 }

@@ -1,0 +1,558 @@
+// 우체통 서버와 이야기하는 부분(PROTOCOL 3·4장).
+//
+// [ApiClient] 는 화면·저장 코드가 쓰는 약속(인터페이스)이고, [HttpApiClient] 가 실제 HTTP 로
+// 보낸다. 테스트는 fake_api_client.dart 의 가짜를 쓴다.
+//
+// 지키는 것
+// - 서명 요청은 보내는 바이트 그대로 서명한다(signer.dart). 본문은 바이트로 보내고
+//   `Content-Type: application/json` 을 직접 넣는다.
+// - 15초 안에 끝나지 않으면 끊는다. 리디렉트(3xx)는 따라가지 않고 오류로 본다(다른 주소로
+//   서명 요청이 새어 나가지 않게). 응답 본문은 2MiB 까지만 읽는다(넘으면 끊고 오류).
+// - 모든 응답(오류 포함)의 `X-Contact-Now` 로 서버 시각을 잰다(server_time.dart).
+// - `clock_skew`: 본문의 `now` 로 시계 차이를 고쳐 **한 번만** 다시 보낸다(새 nonce·새 시각).
+// - `unknown_device`(서버가 90일 미사용 등으로 기기를 지움): 같은 열쇠·같은 `delivery_hash` 로
+//   등록을 한 번 하고 원래 요청을 한 번 다시 보낸다. 동시에 여러 요청이 받아도 재등록은 한 번.
+//   배달 토큰은 새로 만들지 않는다(친구가 가진 토큰이 계속 통하게).
+// - 요청·응답 내용·헤더·ID 는 로그에 찍지 않는다. 오류는 종류만 담는다.
+
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:http/http.dart' as http;
+
+import '../crypto/b64u.dart';
+import '../crypto/bytes.dart';
+import '../crypto/delivery_token.dart';
+import '../crypto/identity.dart';
+import 'server_time.dart';
+import 'signer.dart';
+
+/// 서버 오류·통신 오류의 종류.
+enum ApiErrorKind {
+  badRequest,
+  badSignature,
+  clockSkew,
+  replay,
+  unknownDevice,
+  rateLimited,
+  mailboxFull,
+  serverFull,
+  notFound,
+  unknownRecipient,
+  internal,
+
+  /// 연결 실패·시간 초과 등.
+  network,
+
+  /// 응답 모양이 약속과 다름(JSON 오류, 너무 큼, 리디렉트 등).
+  badResponse,
+
+  /// 위에 없는 서버 오류 코드(이 단계에서 쓰지 않는 경로의 코드 등).
+  other,
+}
+
+const Map<String, ApiErrorKind> _codes = {
+  'bad_request': ApiErrorKind.badRequest,
+  'bad_signature': ApiErrorKind.badSignature,
+  'clock_skew': ApiErrorKind.clockSkew,
+  'replay': ApiErrorKind.replay,
+  'unknown_device': ApiErrorKind.unknownDevice,
+  'rate_limited': ApiErrorKind.rateLimited,
+  'mailbox_full': ApiErrorKind.mailboxFull,
+  'server_full': ApiErrorKind.serverFull,
+  'not_found': ApiErrorKind.notFound,
+  'unknown_recipient': ApiErrorKind.unknownRecipient,
+  'internal': ApiErrorKind.internal,
+};
+
+/// 서버 요청 실패. 내용·ID 는 담지 않는다.
+class ApiException implements Exception {
+  const ApiException(this.kind, {this.status, this.serverNow, this.retryAfter});
+
+  final ApiErrorKind kind;
+
+  /// HTTP 상태(받았을 때만).
+  final int? status;
+
+  /// `clock_skew` 본문의 서버 시각.
+  final int? serverNow;
+
+  /// `rate_limited` 의 `Retry-After`.
+  final Duration? retryAfter;
+
+  @override
+  String toString() => 'ApiException(${kind.name})';
+}
+
+/// 서명에 필요한 내 기기 정보: 신분 열쇠와 `delivery_hash`(재등록용).
+///
+/// 배달 토큰 자체는 담지 않는다(해시만 있으면 등록할 수 있음).
+class DeviceAuth {
+  DeviceAuth({required this.keys, required List<int> deliveryHash})
+    : deliveryHash = Uint8List.fromList(deliveryHash).asUnmodifiableView() {
+    if (deliveryHash.length != 32) {
+      throw ArgumentError('delivery_hash 길이');
+    }
+  }
+
+  /// 토큰에서 해시를 계산해 만든다.
+  static Future<DeviceAuth> fromToken(
+    IdentityKeys keys,
+    SecretBytes token,
+  ) async => DeviceAuth(keys: keys, deliveryHash: await deliveryHashOf(token));
+
+  final IdentityKeys keys;
+  final Uint8List deliveryHash;
+
+  /// device_id(b64u 22글자).
+  String get deviceId => b64uEncode(keys.deviceId);
+
+  @override
+  String toString() => 'DeviceAuth(…)';
+}
+
+/// 등록 결과.
+class RegisterResult {
+  const RegisterResult({required this.deviceId, required this.created});
+
+  final String deviceId;
+
+  /// 새로 만들어짐(201). 이미 있었으면(200) false.
+  final bool created;
+}
+
+/// 가져온 봉투 하나(풀지 않은 상태, S6 가 처리).
+class FetchedEnvelope {
+  const FetchedEnvelope({
+    required this.seq,
+    required this.id,
+    required this.serverTs,
+    required this.expiresAt,
+    required this.body,
+  });
+
+  final int seq;
+  final String id;
+  final int serverTs;
+  final int expiresAt;
+  final Uint8List body;
+
+  @override
+  String toString() => 'FetchedEnvelope(…)';
+}
+
+/// 가져오기 한 페이지.
+class EnvelopePage {
+  const EnvelopePage({required this.envelopes, required this.more});
+
+  final List<FetchedEnvelope> envelopes;
+  final bool more;
+}
+
+/// 서버 API.
+abstract interface class ApiClient {
+  /// `POST /v1/devices`. 같은 열쇠로 다시 하면 200(멱등).
+  Future<RegisterResult> register(DeviceAuth auth);
+
+  /// `DELETE /v1/devices/me`(e2e 정리·재등록 시험용).
+  Future<void> deleteMe(DeviceAuth auth);
+
+  /// `GET /v1/envelopes?after=&limit=` 한 페이지.
+  Future<EnvelopePage> fetchPage(
+    DeviceAuth auth, {
+    int after = 0,
+    int limit = maxFetchLimit,
+  });
+
+  /// `POST /v1/envelopes/ack`. 지운 개수.
+  Future<int> ack(DeviceAuth auth, List<String> ids);
+}
+
+/// 가져오기 한 번의 최대 개수.
+const int maxFetchLimit = 100;
+
+/// ack 한 번의 최대 개수.
+const int maxAckIds = 100;
+
+/// 한 번의 가져오기에서 넘길 수 있는 가장 많은 페이지(받는 사람별 대기 2,000개면 충분).
+const int maxFetchPages = 2000;
+
+/// 한 번의 가져오기(PROTOCOL 3.2): `after=0` 부터 `more` 가 false 가 될 때까지 페이지를 넘기며
+/// [onPage] 를 부른다. 다음 페이지는 개수가 아니라 `more` 로 판단한다(1MiB 상한 때문에 `limit`
+/// 보다 적게 와도 `more` 가 true 일 수 있음). `after` 는 이 안에서만 쓰고 저장하지 않는다.
+/// `more` 가 true 인데 `seq` 가 늘지 않으면 멈추고 [ApiErrorKind.badResponse](무한 반복 막기).
+/// 가져온 봉투 수를 돌려준다.
+Future<int> fetchAllEnvelopes(
+  ApiClient api,
+  DeviceAuth auth,
+  Future<void> Function(List<FetchedEnvelope> page) onPage,
+) async {
+  var after = 0;
+  var total = 0;
+  for (var pages = 0; pages < maxFetchPages; pages++) {
+    final page = await api.fetchPage(auth, after: after);
+    var last = after;
+    for (final e in page.envelopes) {
+      if (e.seq <= last) {
+        throw const ApiException(ApiErrorKind.badResponse);
+      }
+      last = e.seq;
+    }
+    total += page.envelopes.length;
+    await onPage(page.envelopes);
+    if (!page.more) return total;
+    if (last <= after) throw const ApiException(ApiErrorKind.badResponse);
+    after = last;
+  }
+  throw const ApiException(ApiErrorKind.badResponse);
+}
+
+/// 지나간 시간을 재는 함수(마이크로초, 늘기만 함). 테스트는 가짜를 넣는다.
+typedef Ticker = int Function();
+
+final Stopwatch _stopwatch = Stopwatch()..start();
+int _systemTicker() => _stopwatch.elapsedMicroseconds;
+
+// 응답 하나.
+class _Resp {
+  _Resp(this.status, this.headers, this.body);
+  final int status;
+  final Map<String, String> headers;
+  final Uint8List body;
+}
+
+/// 실제 HTTP 로 보내는 [ApiClient].
+class HttpApiClient implements ApiClient {
+  HttpApiClient({
+    required String origin,
+    required ServerTime time,
+    http.Client? client,
+    Ticker? ticker,
+    this.timeout = const Duration(seconds: 15),
+    this.maxResponseBytes = 2 * 1024 * 1024,
+  }) : _origin = origin,
+       _time = time,
+       _client = client ?? http.Client(),
+       _ticker = ticker ?? _systemTicker;
+
+  final String _origin;
+  final ServerTime _time;
+  final http.Client _client;
+  final Ticker _ticker;
+
+  /// 요청 하나(머리 받기 + 본문 읽기)의 시간 한도.
+  final Duration timeout;
+
+  /// 응답 본문 최대 크기(가져오기 1MiB 상한 + 여유).
+  final int maxResponseBytes;
+
+  // 재등록: 기기마다 진행 중인 것과, 지금까지 성공한 등록 수(세대).
+  final Map<String, Future<void>> _reregistering = {};
+  final Map<String, int> _registrations = {};
+
+  /// 서버 시각 정보.
+  ServerTime get time => _time;
+
+  /// 연결을 닫는다.
+  void close() => _client.close();
+
+  @override
+  Future<RegisterResult> register(DeviceAuth auth) async {
+    final body = _json({
+      'sign_pub': b64uEncode(auth.keys.public.signPub),
+      'delivery_hash': b64uEncode(auth.deliveryHash),
+    });
+    final r = await _signed(auth, 'POST', '/v1/devices', body, register: true);
+    if (r.status != 200 && r.status != 201) {
+      throw const ApiException(ApiErrorKind.badResponse);
+    }
+    final m = _decodeObject(r.body);
+    final id = m['device_id'];
+    if (id is! String || id != auth.deviceId) {
+      throw const ApiException(ApiErrorKind.badResponse);
+    }
+    _registrations[auth.deviceId] = (_registrations[auth.deviceId] ?? 0) + 1;
+    return RegisterResult(deviceId: id, created: r.status == 201);
+  }
+
+  @override
+  Future<void> deleteMe(DeviceAuth auth) async {
+    // 지우려는 요청에는 재등록하지 않는다(이미 없으면 목적을 이룬 것과 같음 → 그대로 오류로 알림).
+    final r = await _signed(
+      auth,
+      'DELETE',
+      '/v1/devices/me',
+      Uint8List(0),
+      reregister: false,
+    );
+    if (r.status != 204) throw const ApiException(ApiErrorKind.badResponse);
+  }
+
+  @override
+  Future<EnvelopePage> fetchPage(
+    DeviceAuth auth, {
+    int after = 0,
+    int limit = maxFetchLimit,
+  }) async {
+    if (after < 0 || limit < 1 || limit > maxFetchLimit) {
+      throw ArgumentError('after/limit 범위');
+    }
+    // 값은 10진수뿐이라 퍼센트 인코딩이 필요 없다 → 서명한 문자열 그대로 보낸다.
+    final r = await _signed(
+      auth,
+      'GET',
+      '/v1/envelopes?after=$after&limit=$limit',
+      Uint8List(0),
+    );
+    if (r.status != 200) throw const ApiException(ApiErrorKind.badResponse);
+    return parseEnvelopePage(r.body);
+  }
+
+  @override
+  Future<int> ack(DeviceAuth auth, List<String> ids) async {
+    if (ids.isEmpty || ids.length > maxAckIds) {
+      throw ArgumentError('ids 개수');
+    }
+    for (final id in ids) {
+      if (!isB64u(id, 16)) throw ArgumentError('id 모양');
+    }
+    final r = await _signed(
+      auth,
+      'POST',
+      '/v1/envelopes/ack',
+      _json({'ids': ids}),
+    );
+    if (r.status != 200) throw const ApiException(ApiErrorKind.badResponse);
+    final n = _decodeObject(r.body)['deleted'];
+    if (n is! int || n < 0) throw const ApiException(ApiErrorKind.badResponse);
+    return n;
+  }
+
+  // ------------------------------------------------------------ 보내기
+
+  Uint8List _json(Object value) =>
+      Uint8List.fromList(utf8.encode(jsonEncode(value)));
+
+  /// 서명 요청을 보내고, 규칙대로 한 번씩 다시 보낸다. 2xx 가 아니면 [ApiException].
+  Future<_Resp> _signed(
+    DeviceAuth auth,
+    String method,
+    String requestUri,
+    Uint8List body, {
+    bool register = false,
+    bool reregister = true,
+  }) async {
+    var skewRetried = false;
+    var reregistered = false;
+    while (true) {
+      final generation = _registrations[auth.deviceId] ?? 0;
+      final r = await _once(auth, method, requestUri, body);
+      if (r.status >= 200 && r.status < 300) return r;
+      final err = _errorOf(r);
+      if (err.kind == ApiErrorKind.clockSkew &&
+          !skewRetried &&
+          err.serverNow != null) {
+        skewRetried = true;
+        _time.adoptSkewNow(err.serverNow!);
+        continue;
+      }
+      if (err.kind == ApiErrorKind.unknownDevice &&
+          !register &&
+          reregister &&
+          !reregistered) {
+        reregistered = true;
+        await _reregister(auth, generation);
+        continue;
+      }
+      throw err;
+    }
+  }
+
+  /// 재등록을 한 번만: 진행 중이면 함께 기다리고, 내 요청을 보낸 뒤 이미 누가 다시 등록했으면
+  /// 건너뛴다.
+  Future<void> _reregister(DeviceAuth auth, int generation) {
+    final key = auth.deviceId;
+    final running = _reregistering[key];
+    if (running != null) return running;
+    if ((_registrations[key] ?? 0) != generation) return Future.value();
+    final f = register(auth).then<void>((_) {}).whenComplete(() {
+      _reregistering.remove(key);
+    });
+    _reregistering[key] = f;
+    return f;
+  }
+
+  /// 한 번 보낸다(다시 보내기 없음). 상태 코드와 상관없이 응답을 돌려준다.
+  Future<_Resp> _once(
+    DeviceAuth auth,
+    String method,
+    String requestUri,
+    Uint8List body,
+  ) async {
+    final headers = await RequestSigner(auth.keys).sign(
+      method: method,
+      requestUri: requestUri,
+      tsMs: _time.serverNowMs(),
+      body: body,
+    );
+    final abort = Completer<void>();
+    final req = http.AbortableRequest(
+      method,
+      Uri.parse('$_origin$requestUri'),
+      abortTrigger: abort.future,
+    );
+    req.followRedirects = false;
+    req.maxRedirects = 0;
+    req.headers.addAll(headers);
+    if (body.isNotEmpty) {
+      req.headers['Content-Type'] = 'application/json';
+      req.bodyBytes = body;
+    }
+    final timer = Timer(timeout, () {
+      if (!abort.isCompleted) abort.complete();
+    });
+    try {
+      final started = _ticker();
+      final streamed = await _client.send(req).timeout(timeout);
+      final rttMs = (_ticker() - started) ~/ 1000;
+      final now = parseServerNow(streamed.headers['x-contact-now']);
+      if (now != null) {
+        await _time.observe(serverNow: now, rttMs: rttMs);
+      }
+      final declared = streamed.contentLength;
+      if (declared != null && declared > maxResponseBytes) {
+        throw const ApiException(ApiErrorKind.badResponse);
+      }
+      final bytes = await _readCapped(streamed.stream).timeout(timeout);
+      return _Resp(streamed.statusCode, streamed.headers, bytes);
+    } on ApiException {
+      rethrow;
+    } on TimeoutException {
+      throw const ApiException(ApiErrorKind.network);
+    } on http.ClientException {
+      throw const ApiException(ApiErrorKind.network);
+    } on IOException {
+      throw const ApiException(ApiErrorKind.network);
+    } finally {
+      timer.cancel();
+      if (!abort.isCompleted) abort.complete();
+    }
+  }
+
+  // 본문을 [maxResponseBytes] 까지만 읽는다. 넘으면 끊고 오류.
+  Future<Uint8List> _readCapped(Stream<List<int>> stream) async {
+    final out = BytesBuilder(copy: false);
+    await for (final chunk in stream) {
+      if (out.length + chunk.length > maxResponseBytes) {
+        // await for 를 빠져나가면 구독이 취소되어 연결이 끊긴다.
+        throw const ApiException(ApiErrorKind.badResponse);
+      }
+      out.add(chunk);
+    }
+    return out.takeBytes();
+  }
+
+  ApiException _errorOf(_Resp r) {
+    if (r.status >= 300 && r.status < 400) {
+      return ApiException(ApiErrorKind.badResponse, status: r.status);
+    }
+    Map<String, dynamic>? m;
+    try {
+      m = _decodeObject(r.body);
+    } on ApiException {
+      m = null;
+    }
+    final code = m?['error'];
+    var kind = code is String ? _codes[code] : null;
+    if (kind == null) {
+      if (code is String) {
+        kind = ApiErrorKind.other;
+      } else if (r.status == 429) {
+        kind = ApiErrorKind.rateLimited;
+      } else if (r.status >= 500) {
+        kind = ApiErrorKind.internal;
+      } else {
+        kind = ApiErrorKind.badResponse;
+      }
+    }
+    int? now;
+    if (kind == ApiErrorKind.clockSkew) {
+      final v = m?['now'];
+      if (v is int && v >= 0) now = v;
+    }
+    Duration? retryAfter;
+    if (kind == ApiErrorKind.rateLimited) {
+      final v = r.headers['retry-after'];
+      if (v != null && RegExp(r'^[1-9][0-9]{0,5}$').hasMatch(v)) {
+        retryAfter = Duration(seconds: int.parse(v));
+      }
+    }
+    return ApiException(
+      kind,
+      status: r.status,
+      serverNow: now,
+      retryAfter: retryAfter,
+    );
+  }
+}
+
+Map<String, dynamic> _decodeObject(List<int> body) {
+  try {
+    final v = jsonDecode(utf8.decode(body));
+    if (v is Map<String, dynamic>) return v;
+  } on FormatException {
+    // 아래에서 오류.
+  }
+  throw const ApiException(ApiErrorKind.badResponse);
+}
+
+/// 가져오기 응답 본문을 읽는다. 모양이 틀리면 [ApiErrorKind.badResponse].
+EnvelopePage parseEnvelopePage(List<int> body) {
+  final m = _decodeObject(body);
+  final list = m['envelopes'];
+  final more = m['more'];
+  if (list is! List || more is! bool || list.length > maxFetchLimit) {
+    throw const ApiException(ApiErrorKind.badResponse);
+  }
+  final out = <FetchedEnvelope>[];
+  for (final e in list) {
+    if (e is! Map<String, dynamic>) {
+      throw const ApiException(ApiErrorKind.badResponse);
+    }
+    final seq = e['seq'];
+    final id = e['id'];
+    final serverTs = e['server_ts'];
+    final expiresAt = e['expires_at'];
+    final b = e['body'];
+    if (seq is! int ||
+        seq < 1 ||
+        id is! String ||
+        !isB64u(id, 16) ||
+        serverTs is! int ||
+        expiresAt is! int ||
+        b is! String) {
+      throw const ApiException(ApiErrorKind.badResponse);
+    }
+    final Uint8List bytes;
+    try {
+      bytes = b64uDecode(b);
+    } catch (_) {
+      throw const ApiException(ApiErrorKind.badResponse);
+    }
+    if (bytes.isEmpty || bytes.length > 65536) {
+      throw const ApiException(ApiErrorKind.badResponse);
+    }
+    out.add(
+      FetchedEnvelope(
+        seq: seq,
+        id: id,
+        serverTs: serverTs,
+        expiresAt: expiresAt,
+        body: bytes,
+      ),
+    );
+  }
+  return EnvelopePage(envelopes: out, more: more);
+}

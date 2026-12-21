@@ -22,6 +22,8 @@ dependencies:
     sdk: flutter
   # 비밀 보관(iOS Keychain·Android Keystore): 신분 열쇠·db_key·만료 칸 열쇠(S3, PROTOCOL 13장).
   flutter_secure_storage: ^11.2.0
+  # 서버와 HTTPS 로 이야기하기(S4, lib/src/net/api_client.dart). 리디렉트를 따라가지 않고 본문 크기를 직접 제한한다.
+  http: ^1.7.0
   intl: ^0.20.2
   # `@visibleForTesting` 표시(테스트 전용 함수를 앱 코드가 쓰면 분석기가 막음, S2 고침).
   # Flutter SDK 가 이미 쓰는 패키지라 새 코드가 들어오지 않는다.
