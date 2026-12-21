@@ -69,6 +69,29 @@
 | 13 | A24-Q113, A30-Q113 | 낮음 | app/test/features/photo/photo_screens_test.dart:36(가짜만) | 실제 `ImagePickerPhotoPicker`(임시 파일 지우기·`cleanTemp`)를 시험하는 것이 없다. 문제 1·2 가 시험으로 잡히지 않은 까닭. | 가짜 `ImagePickerPlatform`·`PathProviderPlatform` 으로 Android·iOS 배치를 흉내 내는 시험(P1 처럼). |
 | 14 | A24-Q087, A29-Q087 | 낮음 | app/lib/src/features/photo/photo_prepare.dart:113-118 | ICC 를 버리기만 하고 sRGB 로 바꾸지 않아 Display P3(아이폰 기본) 사진은 받는 쪽에서 색이 조금 바래 보인다. 메타 제거 목적상 맞는 선택이지만 사용자 확인 목록에 없다. | USER_TODO 에 "넓은 색 영역 사진은 색이 조금 다를 수 있음" 추가(또는 P3→sRGB 변환, 비용 큼). |
 
+## 처리 결과 (②' 고침, 커밋 5fbd791)
+
+고침 12 · 보류 2. 검정의 공격 시험(`picker_attack_test`·`download_attack_test`·`prepare_attack_test`)을 고친 코드에 다시 돌려 P1(남은 것 없음)·D1/D1b(`received` 유지)·D4(`unavailable`)·T5(16비트 39MP 거부, RSS +16MiB) 모두 확인했고, 중요한 것은 정식 시험으로 옮겼다.
+
+| 번호 | 심각도 | 처리 | 내용·시험 |
+|---|---|---|---|
+| 1 | 높음 | 고침 5fbd791 | `pick()` 이 고르기 전 image_picker 모양 항목을 적어 두고, 끝나면(성공·실패·취소 모두) 돌려받은 파일 + **새로 생긴** UUID 로 시작하는 폴더·파일, `scaled_*`, `image_picker*` 를 모두 지운다. `cleanTemp` 도 같은 모양을 지운다. 시험 `test/features/photo/photo_picker_test.dart`(Android 배치·읽기 실패·다시 켜기·남의 항목은 그대로) |
+| 2 | 중간 | 고침 5fbd791 | 정리 폴더 = path_provider 임시 폴더 + iOS 면 `Directory.systemTemp`(= `NSTemporaryDirectory()`, `tmp/`). 시험: iOS 배치·두 폴더 `cleanTemp` |
+| 3 | 중간 | 고침 5fbd791 | `jpeg_header.dart`: 평문이 JPEG(`FF D8`, SOF0·1·2)이고 SOF 가로·세로 == 메타 w·h(≤ 4,000)인지 머리만 읽음. 아니면 `unavailable` + 서버 blob 지움, `open()` 도 다시 확인해 null. 보기 화면은 `ResizeImage`(긴 변 = 화면 긴 변 × dpr × 2, 최대 4,000, fit). 시험 `photo_receive_rejects_non_jpeg`·`JPEG 크기가 메타와 다르면…`·`jpeg_header_test.dart`·`보기 화면은 줄여서 푼다` |
+| 4 | 중간 | 고침 5fbd791 | 새 `ApiErrorKind.tooLarge` = `application/octet-stream` 성공 응답이 기대 크기 초과일 때만. `getBlob` 은 200 + octet-stream 이 아니면 `badResponse`. `_downloadOne` 은 `notFound`·`tooLarge` 만 영구, 나머지는 다음에 다시. 시험 `photo_receive_redirect_is_transient`·`종속 포털의 200 HTML…`·`서버 바이트 응답이 기대 크기보다 크면…`·`api_blob_test` |
+| 5 | 중간 | 고침 5fbd791 | `fetchOnce` 는 `requestDownloads()` 로 부탁만 하고 기다리지 않음. 내려받기는 차례마다 자기 서명 열쇠를 불러 쓰고 지움(`_downloadAuth`), 닫을 때 끝나기를 기다림. 시험 `photo_download_does_not_block_fetch`(blob GET 을 막아 둔 채 다음 가져오기가 글을 받음) |
+| 6 | 낮음 | 고침 5fbd791 | 풀었을 때 메모리 예산 160MB(8비트 40MP, 16비트 PNG 20MP) + `img.Decoder.defaultMaxPixels = 40MP`. 시험 `16비트 PNG 는 메모리 예산으로…` |
+| 7 | 낮음 | 고침 5fbd791 | `preparePhotoSync` 본체의 예상 못 한 오류 → `PhotoPrepareException('format')`, `_pickPhoto` 는 고르기·준비 단계의 모든 오류(isolate `RemoteError` 포함)를 "보낼 수 없어요" 한 줄로. 시험 `고르기에서 예상 못 한 오류가 나도 같은 한 줄` |
+| 8 | 낮음 | 보류 | 다시 보내기 ttl 과 blob 서버 만료 맞추기는 방 시간 바꾸기(S8, PR #13 이 지금 고치는 중)와 함께 정해야 하고 payload·PROTOCOL 11장을 바꾼다. 지금은 방 시간이 바뀌지 않으므로(S8 전) 실제로 일어나지 않음. S8 머지 뒤 S8 쪽에서 처리하도록 넘김 |
+| 9 | 낮음 | 보류 | 받기 전 `delete` 때 받는 쪽이 blob 을 지우는 것은 `envelope_receiver` 의 delete 처리(S8 이 같은 자리를 고치는 중)를 건드려 충돌 위험이 큼. 암호문은 받는 사람만 받을 수 있고 서버 만료로 사라지며, PROTOCOL 11장·USER_TODO 에 "받아들인 한계"로 이미 적혀 있음 |
+| 10 | 낮음 | 고침 5fbd791 | 남은 blob 지우기는 연결 실패(`network`)일 때만 그 차례를 멈추고, 429·5xx 등은 남겨 두고 받기를 계속. 시험 `지난번 서버 지우기 실패가 다음 사진 받기를 막지 않음` |
+| 11 | 낮음 | 일부(문서) 5fbd791 | 준비 중 표시·올리기 취소는 디자인에 없는 기능이라 넣지 않음. USER_TODO 에 "다듬는 몇 초 동안 표시 없음"을 더함("올리는 동안 닫을 수 없음"은 이미 있음) — 사용자 판단 |
+| 12 | 낮음 | 고침 5fbd791 (제안) | 내 사진이면 보기 화면 이름 칸을 비움(새 문구 없이). USER_TODO 확인 목록에 "나/You 로 쓸지" 추가. 시험: `화면 7 한국어 글자…` 에서 이름 칸이 빈 것 확인 |
+| 13 | 낮음 | 고침 5fbd791 | 위 1·2 의 `photo_picker_test.dart`(가짜 `ImagePicker` + 폴더 주입, 새 의존성 없음) |
+| 14 | 낮음 | 고침(문서) 5fbd791 | USER_TODO 에 "넓은 색 영역 사진은 색이 조금 옅어 보일 수 있음" 추가 |
+
+로컬 검사(CI 결제 문제로 대신): `flutter gen-l10n` 변경 없음, `dart format` 0 변경(170 파일), `flutter analyze` 문제 없음, `flutter test` 585 통과·20 건너뜀(e2e), 서버 `gofmt`·`go vet`·`go test -race` 통과, e2e(실제 서버 `-web-dir web`, 빈 포트) 20 통과·끝난 뒤 blob 파일 0, web `node --test` 7 통과. 네이티브 파일은 바뀌지 않았다(Android/iOS 빌드 미확인 항목은 USER_TODO 에 그대로).
+
 ## 공격 시험·읽기로 문제 없음을 확인한 것
 
 - **메타 제거(개발자 걱정 항목)**: 새 `img.Image` 에 픽셀만 얹어 다시 인코드하므로 결과는 JFIF(APP0)·DQT·SOF·DHT·SOS 뿐. GPS·Exif 썸네일·XMP·ICC·IPTC·COM·PNG 글 조각·TIFF 태그 모두 없음(T1~T3). 방향은 굽고(`prepare_bakes_orientation`), 투명은 흰색. HEIC 는 picker 가 JPEG 로 바꾸고(품질 80 < 100 이라 늘 다시 인코드), 못 바꾸면 "이 사진은 보낼 수 없어요".
