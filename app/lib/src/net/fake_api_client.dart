@@ -419,12 +419,20 @@ class FakeApiClient implements ApiClient {
     if (pushFailures.isNotEmpty) throw pushFailures.removeAt(0);
   }
 
-  @override
-  Future<void> setPush(DeviceAuth auth, String kind, String token) =>
-      _pushCall(('put', kind, token));
+  /// 마지막 알림 토큰 요청을 보낸 기기 ID(재등록 흉내 시험용).
+  String? lastPushDevice;
 
   @override
-  Future<void> clearPush(DeviceAuth auth) => _pushCall(('delete', '', ''));
+  Future<void> setPush(DeviceAuth auth, String kind, String token) {
+    lastPushDevice = auth.deviceId;
+    return _pushCall(('put', kind, token));
+  }
+
+  @override
+  Future<void> clearPush(DeviceAuth auth) {
+    lastPushDevice = auth.deviceId;
+    return _pushCall(('delete', '', ''));
+  }
 
   @override
   int registrationCount(String deviceId) => registrations[deviceId] ?? 0;

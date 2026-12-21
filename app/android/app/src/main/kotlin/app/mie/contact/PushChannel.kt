@@ -23,7 +23,7 @@ import io.flutter.plugin.common.MethodChannel
 //   12 이하는 권한 창이 없으므로 지금 상태만 돌려준다. 화면이 없거나 이미 묻는 중이면 "unavailable"(창 못 띄움).
 // - token → {"kind":"fcm","token":…} 또는 null: Firebase 설정 값이 없거나(앱을 Firebase 속성 없이 빌드),
 //   Google Play 서비스가 없거나, 실패·10초 초과면 null. 예외를 Dart 로 던지지 않는다.
-//   매니페스트에서 자동 시작을 꺼 두었으므로, 여기서 처음 토큰을 달라고 할 때(Dart 는 권한 허락 뒤에만 부름) 비로소
+//   매니페스트에서 자동 시작을 꺼 두었으므로, 여기서 처음 토큰을 달라고 할 때(Dart 는 권한 허락·첫 친구 연결 뒤 묻기를 거친 뒤에만 부름) 비로소
 //   Google 에 기기를 등록한다. 직접 getToken 을 부르면 자동 시작이 꺼져 있어도 토큰을 만든다.
 // - clearAll: 이 앱이 띄운 알림을 모두 지운다.
 //

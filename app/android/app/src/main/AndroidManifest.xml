@@ -89,7 +89,7 @@
                 <action android:name="com.google.firebase.MESSAGING_EVENT"/>
             </intent-filter>
         </service>
-        <!-- 알림 토큰을 앱이 처음 달라고 할 때(권한 허락 뒤)까지 Google 에 기기 등록을 하지 않는다(자동 시작 끔). -->
+        <!-- 알림 토큰을 앱이 처음 달라고 할 때(첫 친구 연결 뒤 권한 묻기를 거친 뒤)까지 Google 에 기기 등록을 하지 않는다(자동 시작 끔). -->
         <meta-data android:name="firebase_messaging_auto_init_enabled" android:value="false"/>
         <!-- Firebase 사용 통계(Analytics)는 넣지 않았지만, 혹시 다른 라이브러리가 끌어와도 꺼지게. -->
         <meta-data android:name="firebase_analytics_collection_deactivated" android:value="true"/>

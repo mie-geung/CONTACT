@@ -136,7 +136,8 @@ void main() {
         granted: true,
         nextToken: PushToken(kind: 'fcm', token: 'registrar-e2e'),
       );
-      final store = MemoryPushStateStore();
+      // 첫 친구 연결 뒤 묻기를 이미 거친 기기(그 전에는 토큰을 받지 않음).
+      final store = MemoryPushStateStore()..values['push_asked'] = '1';
       final r = PushRegistrar(
         push: push,
         api: c.api,
@@ -158,8 +159,14 @@ void main() {
         await Future<void>.delayed(const Duration(milliseconds: 5));
         await r.sync();
         expect(store.values['push_last_ok_ms'], isNot(ok1));
-        // 토큰이 사라지면 DELETE(204) 하고 저장 값을 지운다.
+        // 허락된 채 토큰을 잠깐 못 받으면 서버 토큰을 지우지 않는다(요청 없음).
+        final ok2 = store.values['push_last_ok_ms'];
         push.nextToken = null;
+        await r.sync();
+        expect(store.values['push_last_ok_ms'], ok2);
+        expect(store.values['push_last_hash'], isNotNull);
+        // 알림 권한을 끄면 DELETE(204) 하고 저장 값을 지운다.
+        push.granted = false;
         await r.sync();
         expect(store.values['push_last_hash'], isNull);
       } finally {

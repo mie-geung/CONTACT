@@ -24,7 +24,7 @@ import com.google.firebase.messaging.RemoteMessage
 // - 데이터가 정확히 {"k":"n"} 일 때만(키 하나, 값 "n"). 그 밖은 버린다.
 // - 앱이 앞에 있으면 띄우지 않는다(실시간 연결로 이미 받음. 서버도 연결이 있으면 안 보내지만 막 끊긴 순간 등 경쟁이 있음).
 // - 알림은 tag "new", id 1 하나로 덮어쓴다(여러 개 쌓이지 않음). 제목 없음, 글은 strings.xml 의 new_message.
-// - 봉투가 만료되면 Android 가 알림을 스스로 지운다: setTimeoutAfter(남은 ms), 남은 ms = 보낸 시각 + ttl − 지금.
+// - 봉투가 만료되면 Android 가 알림을 스스로 지운다: setTimeoutAfter(남은 ms), 남은 ms = min(ttl, 보낸 시각 + ttl − 지금).
 //   Android 8(API 26) 이상에서만 된다. 7.x(API 24·25)는 다음에 앱을 열 때 지운다(Dart 가 앞으로 올 때 clearAll).
 //   같은 tag·id 로 덮으므로 나중 알림의 남은 시간이 이긴다: 더 짧으면 앞 메시지가 아직 살아 있어도 알림이 일찍
 //   사라진다(늦게 남는 쪽이 아니라 받아들임).
@@ -47,7 +47,11 @@ class PushService : FirebaseMessagingService() {
         if (data.size != 1 || data["k"] != "n") return
         if (isAppInForeground()) return
         // 보낸 시각(ms, 1970 기준)과 TTL(초)은 FCM 이 채워 주는 공개 값이다(RemoteMessage 판 문서 확인).
-        var leftMs = message.sentTime + message.ttl * 1000L - System.currentTimeMillis()
+        // 남은 시간 = min(ttl, 보낸 시각 + ttl − 지금). 받은 때부터 ttl 을 넘지 않게 자른다:
+        // 기기 시계가 늦으면 "보낸 시각 + ttl − 지금" 이 실제보다 길어져 알림이 만료 뒤에도 남을 수 있다.
+        // ttl 로 자르면 늦게 남는 것은 배달 지연만큼뿐이다. (시계가 빠르면 일찍 사라짐 — 안전한 쪽.)
+        val ttlMs = message.ttl * 1000L
+        var leftMs = minOf(ttlMs, message.sentTime + ttlMs - System.currentTimeMillis())
         if (leftMs <= 0L) return
         if (leftMs > MAX_LEFT_MS) leftMs = MAX_LEFT_MS
         show(leftMs)

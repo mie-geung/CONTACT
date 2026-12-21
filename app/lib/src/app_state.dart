@@ -668,6 +668,12 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
             state == AppLifecycleState.hidden)) {
       _foreground = fg;
       _backend?.setForeground(fg);
+      if (!fg) {
+        // 앞에 있는 동안 기기가 다시 등록됐으면(서버가 기기를 잊음 → 토큰 없음) 뒤로 가기 전에 토큰을 다시 넣는다.
+        // 재등록이 없으면 아무 호출도 하지 않는다.
+        final reg = _pushRegistrar;
+        if (reg != null && !_disposed) unawaited(reg.syncIfReregistered());
+      }
     }
     if (state == AppLifecycleState.resumed) {
       _clearNotifications();

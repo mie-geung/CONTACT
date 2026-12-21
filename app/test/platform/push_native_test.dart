@@ -106,11 +106,34 @@ void main() {
     expect(g, contains('throw GradleException("Firebase 속성이 일부만'));
   });
 
+  test('ci_manifest_checks_fail_when_no_manifest', () {
+    // CI 의 합쳐진 매니페스트 검사는 파일을 하나도 못 찾으면 조용히 통과하지 말고 실패해야 한다(넓은 검정 4번).
+    final lines = _read('../.github/workflows/ci.yaml').split('\n');
+    var found = 0;
+    for (var i = 0; i < lines.length; i++) {
+      if (!lines[i].contains("-path '*merged_manifest*'")) continue;
+      found++;
+      expect(
+        lines[i + 1].trim(),
+        'if [ -z "\$files" ]; then echo "합쳐진 매니페스트를 찾지 못함"; exit 1; fi',
+        reason: 'ci.yaml ${i + 2}번째 줄',
+      );
+    }
+    expect(found, greaterThanOrEqualTo(3));
+  });
+
   test('android_push_service_rules', () {
     final s = _code(_read('$_kt/PushService.kt'));
     expect(s, contains('data.size != 1 || data["k"] != "n"'));
     expect(s, contains('isAppInForeground()'));
-    expect(s, contains('message.sentTime + message.ttl * 1000L'));
+    // 남은 시간은 받은 때부터 ttl 을 넘지 않는다(기기 시계가 늦어도 만료 뒤 남지 않게, 넓은 검정 5번).
+    expect(s, contains('val ttlMs = message.ttl * 1000L'));
+    expect(
+      s,
+      contains(
+        'minOf(ttlMs, message.sentTime + ttlMs - System.currentTimeMillis())',
+      ),
+    );
     expect(s, contains('if (leftMs <= 0L) return'));
     expect(s, contains('MAX_LEFT_MS = 7L * 24 * 60 * 60 * 1000'));
     expect(s, contains('PendingIntent.FLAG_IMMUTABLE'));

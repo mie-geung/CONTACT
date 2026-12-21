@@ -18,9 +18,12 @@ final PushToken _tokB = PushToken(kind: 'fcm', token: 'fcm-token-B:def');
 class _Env {
   _Env._(this.auth);
 
-  static Future<_Env> create() async {
+  /// [asked]: 첫 친구 연결 뒤 묻기를 이미 거쳤는지(기본 참 — 토큰 등록 시험은 그 뒤의 일을 본다).
+  static Future<_Env> create({bool asked = true}) async {
     final keys = await IdentityKeys.generate();
-    return _Env._(DeviceAuth(keys: keys, deliveryHash: randomBytes(32)));
+    final e = _Env._(DeviceAuth(keys: keys, deliveryHash: randomBytes(32)));
+    if (asked) e.store.values[SettingKeys.pushAsked] = '1';
+    return e;
   }
 
   final DeviceAuth auth;
@@ -112,30 +115,70 @@ void main() {
       expect(e.calls, [('put', 'apns_sandbox', hex)]);
     });
 
-    test('push_registrar_deletes_when_token_gone', () async {
+    test('push_registrar_deletes_when_permission_off', () async {
       final e = await _Env.create();
       e.push
         ..granted = true
         ..nextToken = _tokA;
       final r = e.registrar();
       await r.sync();
-      // Firebase 값이 사라졌거나 토큰을 못 받음 → 지우기 한 번.
-      e.push.nextToken = null;
-      await r.sync();
-      expect(e.deletes, 1);
-      expect(e.store.values[SettingKeys.pushLastHash], isNull);
-      expect(e.store.values[SettingKeys.pushLastOkMs], isNull);
-      await r.sync();
-      expect(e.deletes, 1);
-      // 권한을 끈 경우도 같다(토큰을 묻지도 않음).
-      e.push.nextToken = _tokA;
-      await r.sync();
-      expect(e.puts, 2);
+      expect(e.puts, 1);
+      // 권한을 끔 → 지우기 한 번(토큰은 묻지도 않음).
       e.push.granted = false;
       final tokenCalls = e.push.tokenCalls;
       await r.sync();
-      expect(e.deletes, 2);
+      expect(e.deletes, 1);
       expect(e.push.tokenCalls, tokenCalls);
+      expect(e.store.values[SettingKeys.pushLastHash], isNull);
+      expect(e.store.values[SettingKeys.pushLastOkMs], isNull);
+      // 지운 뒤에는 다시 지우지 않는다.
+      await r.sync();
+      expect(e.deletes, 1);
+      // 다시 켜면 다시 넣는다.
+      e.push.granted = true;
+      await r.sync();
+      expect(e.puts, 2);
+    });
+
+    test('push_registrar_keeps_server_token_on_transient_null', () async {
+      final e = await _Env.create();
+      e.push
+        ..granted = true
+        ..nextToken = _tokA;
+      final r = e.registrar();
+      await r.sync();
+      final before = Map.of(e.store.values);
+      // 권한은 그대로인데 이번에만 토큰을 못 받음(iOS 등록 지연·Play 서비스 갱신·네트워크).
+      e.push.nextToken = null;
+      e.clock.advance(const Duration(hours: 25));
+      await r.sync();
+      await r.sync();
+      // 서버 토큰을 지우지 않고, 마지막 성공 값도 그대로.
+      expect(e.calls, [('put', 'fcm', _tokA.token)]);
+      expect(e.store.values, before);
+      // 다음에 받으면 다시 넣는다(24시간이 지났으므로).
+      e.push.nextToken = _tokA;
+      await r.sync();
+      expect(e.puts, 2);
+    });
+
+    test('push_registrar_waits_for_first_friend', () async {
+      // Android 12 이하·이미 허락해 둔 iOS: 권한 창 없이 허락돼 있어도, 첫 친구 연결 뒤 묻기 전에는
+      // 토큰을 받지 않는다(Apple·Google 에 등록조차 하지 않음).
+      final e = await _Env.create(asked: false);
+      e.push
+        ..granted = true
+        ..nextToken = _tokA;
+      final r = e.registrar();
+      await r.sync();
+      await r.sync();
+      expect(e.push.tokenCalls, 0);
+      expect(e.calls, isEmpty);
+      // 첫 친구 연결 → 묻기(창 없이 허락으로 침) → 바로 등록.
+      await r.askIfNeeded(() async => true);
+      expect(e.push.requestCalls, 0);
+      expect(e.push.tokenCalls, 1);
+      expect(e.calls, [('put', 'fcm', _tokA.token)]);
     });
 
     test('push_registrar_skips_without_permission', () async {
@@ -224,8 +267,8 @@ void main() {
         e.store.values[SettingKeys.pushLastHash],
         await pushTokenHash(_tokB),
       );
-      // DELETE 실패도 마지막 값을 지우지 않는다.
-      e.push.nextToken = null;
+      // DELETE(권한 끔) 실패도 마지막 값을 지우지 않는다.
+      e.push.granted = false;
       e.api.pushFailures.add(const ApiException(ApiErrorKind.internal));
       await r.sync();
       expect(e.store.values[SettingKeys.pushLastHash], isNotNull);
@@ -255,6 +298,71 @@ void main() {
       expect(e.puts, 1);
     });
 
+    test('push_registrar_sync_during_finish_is_not_lost', () async {
+      // 도는 일이 막 끝나는 순간(마지막 "한 번 더?" 확인 뒤) 들어온 요청도 사라지지 않는다.
+      // 그 틈을 정확히 맞히려고, 첫 PUT 뒤 마이크로태스크 0~20단계 늦게 부르는 경우를 모두 본다.
+      for (var depth = 0; depth <= 20; depth++) {
+        final e = await _Env.create();
+        e.push
+          ..granted = true
+          ..nextToken = _tokA;
+        late final PushRegistrar r;
+        var armed = true;
+        Future<void>? later;
+        void hop(int n) {
+          if (n == 0) {
+            e.push.nextToken = _tokB;
+            later = r.sync();
+          } else {
+            scheduleMicrotask(() => hop(n - 1));
+          }
+        }
+
+        r = PushRegistrar(
+          push: e.push,
+          api: e.api,
+          store: e.store,
+          clock: e.clock,
+          withAuth: (use) async {
+            await use(e.auth);
+            if (armed) {
+              armed = false;
+              hop(depth);
+            }
+          },
+        );
+        await r.sync();
+        for (var i = 0; i < 50 && later == null; i++) {
+          await Future<void>.delayed(Duration.zero);
+        }
+        await later;
+        expect(e.calls.last, ('put', 'fcm', _tokB.token), reason: '$depth');
+      }
+    });
+
+    test('push_registrar_resyncs_on_background_after_reregister', () async {
+      final e = await _Env.create();
+      e.push
+        ..granted = true
+        ..nextToken = _tokA;
+      final r = e.registrar();
+      e.api.registrations[e.auth.deviceId] = 1;
+      // 아직 넣은 적이 없으면 아무것도 하지 않는다(네이티브도 안 부름).
+      await r.syncIfReregistered();
+      expect(e.push.permissionStatusCalls, 0);
+      await r.sync();
+      expect(e.puts, 1);
+      // 재등록이 없으면 호출 없음.
+      final checks = e.push.permissionStatusCalls;
+      await r.syncIfReregistered();
+      expect(e.push.permissionStatusCalls, checks);
+      expect(e.puts, 1);
+      // 앞에 있는 동안 재등록됨 → 뒤로 갈 때 다시 넣는다.
+      e.api.registrations[e.auth.deviceId] = 2;
+      await r.syncIfReregistered();
+      expect(e.puts, 2);
+    });
+
     test('push_registrar_auth_failure_is_quiet', () async {
       final e = await _Env.create();
       e.push
@@ -269,13 +377,15 @@ void main() {
       );
       await r.sync();
       expect(e.calls, isEmpty);
-      expect(e.store.values, isEmpty);
+      expect(e.store.values, {SettingKeys.pushAsked: '1'});
     });
   });
 
   group('PushRegistrar.askIfNeeded', () {
+    Future<_Env> fresh() => _Env.create(asked: false);
+
     test('asks_once_and_registers_when_granted', () async {
-      final e = await _Env.create();
+      final e = await fresh();
       e.push
         ..nextToken = _tokA
         ..permissionAnswers.add(PushPermission.granted);
@@ -290,7 +400,7 @@ void main() {
     });
 
     test('denied_is_not_asked_again_even_in_new_process', () async {
-      final e = await _Env.create();
+      final e = await fresh();
       e.push.permissionAnswers.add(PushPermission.denied);
       await e.registrar().askIfNeeded(() async => true);
       expect(e.push.requestCalls, 1);
@@ -302,7 +412,7 @@ void main() {
     });
 
     test('unavailable_is_asked_again', () async {
-      final e = await _Env.create();
+      final e = await fresh();
       e.push.permissionAnswers.addAll([
         PushPermission.unavailable,
         PushPermission.denied,
@@ -317,7 +427,7 @@ void main() {
     });
 
     test('not_asked_when_condition_false', () async {
-      final e = await _Env.create();
+      final e = await fresh();
       final r = e.registrar();
       await r.askIfNeeded(() async => false);
       expect(e.push.requestCalls, 0);
@@ -325,7 +435,7 @@ void main() {
     });
 
     test('already_granted_counts_as_asked_without_dialog', () async {
-      final e = await _Env.create();
+      final e = await fresh();
       e.push
         ..granted = true
         ..nextToken = _tokA;
@@ -334,6 +444,28 @@ void main() {
       expect(e.push.requestCalls, 0);
       expect(e.store.values[SettingKeys.pushAsked], '1');
       expect(e.puts, 1);
+    });
+    test('ask_rechecks_when_room_appears_during_check', () async {
+      // 묻기 판단(방 목록 읽기)이 도는 중에 방이 생김 → 끝난 뒤 한 번 더 판단해 바로 묻는다.
+      final e = await fresh();
+      e.push.permissionAnswers.add(PushPermission.denied);
+      final r = e.registrar();
+      final firstCheck = Completer<bool>();
+      var rooms = 0;
+      final a = r.askIfNeeded(() => firstCheck.future); // 방이 생기기 직전 값을 읽는 중
+      for (var i = 0; i < 10; i++) {
+        await Future<void>.delayed(Duration.zero);
+      }
+      rooms = 1;
+      final b = r.askIfNeeded(() async => rooms > 0); // 방이 막 생김
+      expect(identical(a, b), isTrue);
+      firstCheck.complete(false);
+      await a;
+      expect(e.push.requestCalls, 1);
+      expect(e.store.values[SettingKeys.pushAsked], '1');
+      // 묻기가 끝난 뒤의 새 신호는 아무것도 하지 않는다.
+      await r.askIfNeeded(() async => true);
+      expect(e.push.requestCalls, 1);
     });
   });
 

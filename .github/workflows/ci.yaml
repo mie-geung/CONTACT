@@ -260,6 +260,7 @@ jobs:
       - name: 알림 매니페스트·자원 검사 (Firebase 속성 없음)
         run: |
           files=$(find build/app/intermediates -name AndroidManifest.xml -path '*merged_manifest*' | grep -i debug || true)
+          if [ -z "$files" ]; then echo "합쳐진 매니페스트를 찾지 못함"; exit 1; fi
           for f in $files; do
             grep -q 'app.mie.contact.PushService' "$f" || { echo "PushService 없음: $f"; exit 1; }
             grep -q 'firebase_messaging_auto_init_enabled' "$f" || { echo "자동 시작 끄기 없음: $f"; exit 1; }
@@ -283,6 +284,7 @@ jobs:
             grep -rqs "name=\"$name\"" build/app/generated build/app/intermediates --include='*.xml' || { echo "자원 없음: $name"; exit 1; }
           done
           files=$(find build/app/intermediates -name AndroidManifest.xml -path '*merged_manifest*' | grep -i debug || true)
+          if [ -z "$files" ]; then echo "합쳐진 매니페스트를 찾지 못함"; exit 1; fi
           for f in $files; do
             if grep -q 'CctBackendFactory' "$f"; then echo "통계 통로(cct)가 남아 있음: $f"; exit 1; fi
           done

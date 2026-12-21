@@ -174,6 +174,8 @@ void main() {
   });
 
   test('registrar_runs_on_ready_and_resume', () async {
+    // 이미 첫 친구 연결 뒤 묻기를 거친 사용자.
+    rig.store.values[SettingKeys.pushAsked] = '1';
     rig.push
       ..granted = true
       ..nextToken = PushToken(kind: 'fcm', token: 't1');
@@ -186,6 +188,50 @@ void main() {
     await _settle();
     expect(rig.api.pushCalls.last, ('put', 'fcm', 't2'));
     expect(rig.store.values[SettingKeys.pushLastHash], isNotNull);
+  });
+
+  test('no_token_before_first_friend_even_if_granted', () async {
+    // Android 12 이하(권한 창 없음, 기본 허락)·이미 허락해 둔 iOS: 친구가 없으면 토큰을 받지 않는다.
+    rig.push
+      ..granted = true
+      ..nextToken = PushToken(kind: 'fcm', token: 'early');
+    await rig.controller.start();
+    await _settle();
+    rig.toBackground();
+    rig.toForeground();
+    await _settle();
+    expect(rig.push.tokenCalls, 0);
+    expect(rig.api.pushCalls, isEmpty);
+    // 첫 친구 연결 → 창 없이 물은 것으로 치고 바로 등록.
+    rig.backend.addRoom('r1');
+    await _settle();
+    expect(rig.push.requestCalls, 0);
+    expect(rig.store.values[SettingKeys.pushAsked], '1');
+    expect(rig.api.pushCalls, [('put', 'fcm', 'early')]);
+  });
+
+  test('reregister_in_foreground_resyncs_on_background', () async {
+    rig.store.values[SettingKeys.pushAsked] = '1';
+    rig.push
+      ..granted = true
+      ..nextToken = PushToken(kind: 'fcm', token: 't1');
+    await rig.controller.start();
+    await _settle();
+    expect(rig.api.pushCalls, hasLength(1));
+    // 뒤로 가도 재등록이 없으면 아무 호출 없음.
+    final checks = rig.push.permissionStatusCalls;
+    rig.toBackground();
+    await _settle();
+    expect(rig.push.permissionStatusCalls, checks);
+    rig.toForeground();
+    await _settle();
+    final puts = rig.api.pushCalls.length;
+    // 앞에 있는 동안 서버가 기기를 잊어 다시 등록됨 → 뒤로 갈 때 토큰을 다시 넣는다.
+    final device = rig.api.lastPushDevice!;
+    rig.api.registrations[device] = (rig.api.registrations[device] ?? 0) + 1;
+    rig.toBackground();
+    await _settle();
+    expect(rig.api.pushCalls.length, puts + 1);
   });
 
   test('permission_asked_after_first_pair', () async {
