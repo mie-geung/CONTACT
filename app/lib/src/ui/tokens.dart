@@ -157,6 +157,15 @@ abstract final class AppShape {
   /// 보내기 버튼(원) 지름.
   static const double sendButtonSize = 36;
 
+  /// 보내기 원 안 위 화살표 크기(S6b).
+  static const double sendIconSize = 18;
+
+  /// 누르기 쉬운 최소 크기(보내기 원·뒤로·길게 누르기 메뉴 높이).
+  static const double minTap = 48;
+
+  /// 말풍선 최대 너비 = 화면 너비 × 이 비율(S6b).
+  static const double bubbleMaxWidthFactor = 0.75;
+
   /// 남은 시간 링 지름·선 굵기.
   static const double ringSize = 16;
   static const double ringStroke = 1.5;

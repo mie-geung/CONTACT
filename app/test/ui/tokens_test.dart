@@ -46,6 +46,9 @@ void main() {
     expect(AppShape.inputHeight, 40);
     expect(AppShape.inputRadius, 20);
     expect(AppShape.sendButtonSize, 36);
+    expect(AppShape.sendIconSize, 18);
+    expect(AppShape.minTap, 48);
+    expect(AppShape.bubbleMaxWidthFactor, 0.75);
     expect(AppShape.ringSize, 16);
     expect(AppShape.ringStroke, 1.5);
     expect(AppShape.sheetTopRadius, 24);

@@ -1,5 +1,7 @@
 // 남은 시간 링: 가장 먼저 사라질 메시지까지 남은 시간을 작은 원으로 보여 준다.
 // 연한 회색 바탕 원 위에, 남은 비율만큼 12시 방향부터 시계 방향으로 진한 선을 그린다.
+// 화면 읽기(S6b): [RemainingRing.semanticsValue] 가 있으면 이름표와 남은 시간 글자를 읽어 주고, 없으면
+// (살아 있는 메시지가 없음) 읽지 않는다.
 import 'dart:math' as math;
 
 import 'package:flutter/widgets.dart';
@@ -12,6 +14,8 @@ class RemainingRing extends StatelessWidget {
     super.key,
     required this.fraction,
     this.size = AppShape.ringSize,
+    this.semanticsLabel,
+    this.semanticsValue,
   });
 
   /// 남은 비율. 0(다 지남) ~ 1(가득). 범위 밖·숫자 아님은 잘라서 쓴다.
@@ -20,11 +24,26 @@ class RemainingRing extends StatelessWidget {
   /// 지름.
   final double size;
 
+  /// 화면 읽기 이름표(예: "다음 메시지가 사라질 때까지 남은 시간").
+  final String? semanticsLabel;
+
+  /// 화면 읽기 값(남은 시간 글자, 예: "3시간"). null 이면 링을 읽지 않는다.
+  final String? semanticsValue;
+
   @override
   Widget build(BuildContext context) {
-    return SizedBox.square(
+    final ring = SizedBox.square(
       dimension: size,
       child: CustomPaint(painter: RemainingRingPainter(fraction: fraction)),
+    );
+    final value = semanticsValue;
+    if (value == null) return ExcludeSemantics(child: ring);
+    // 1분마다 값이 바뀌어도 읽기를 강요하지 않는다(liveRegion 없음).
+    return Semantics(
+      container: true,
+      label: semanticsLabel,
+      value: value,
+      child: ring,
     );
   }
 }

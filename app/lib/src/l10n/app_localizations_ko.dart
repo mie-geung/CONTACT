@@ -176,4 +176,89 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get captureCameraNotice => '다른 기기 카메라로 찍는 것은 막을 수 없어요.';
+
+  @override
+  String get chatsRingHint => '작은 원은 다음 메시지가 사라질 때까지 남은 시간이에요.';
+
+  @override
+  String get chatsCleared => '사라진 대화';
+
+  @override
+  String get timeYesterday => '어제';
+
+  @override
+  String timeYesterdayAt(String time) {
+    return '어제 $time';
+  }
+
+  @override
+  String timeWeekdayAt(String day, String time) {
+    return '$day $time';
+  }
+
+  @override
+  String get previewPhoto => '사진';
+
+  @override
+  String get roomInputHint => '메시지';
+
+  @override
+  String get roomSend => '보내기';
+
+  @override
+  String get roomSendFailed => '보내지 못했어요. 눌러서 다시';
+
+  @override
+  String get roomSendUnavailable => '보내지 못했어요';
+
+  @override
+  String get roomTooLong => '글이 너무 길어요';
+
+  @override
+  String get roomPeerGone => '이 친구에게는 더 보낼 수 없어요';
+
+  @override
+  String get roomDeleteForEveryone => '모두에게서 지우기';
+
+  @override
+  String get roomDeleteThisDevice => '이 기기에서 지우기';
+
+  @override
+  String get ringLabel => '다음 메시지가 사라질 때까지 남은 시간';
+
+  @override
+  String get ringLessThanMinute => '1분 미만';
+
+  @override
+  String ringMinutes(int n) {
+    String _temp0 = intl.Intl.pluralLogic(
+      n,
+      locale: localeName,
+      other: '$n분',
+      one: '1분',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String ringHours(int n) {
+    String _temp0 = intl.Intl.pluralLogic(
+      n,
+      locale: localeName,
+      other: '$n시간',
+      one: '1시간',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String ringDays(int n) {
+    String _temp0 = intl.Intl.pluralLogic(
+      n,
+      locale: localeName,
+      other: '$n일',
+      one: '1일',
+    );
+    return '$_temp0';
+  }
 }
