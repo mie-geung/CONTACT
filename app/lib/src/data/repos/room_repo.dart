@@ -1,4 +1,5 @@
 // rooms 표: 친구마다 방 하나. 방 시간(ttl)·판(ep)·시간 바꾸기 요청(pending, PROTOCOL 10장).
+// `pending_from_me`: 0 = 받은 요청, 1 = 내 요청, 2 = 숨은 내 요청(취소했지만 원래 만료까지 남김, S8).
 //
 // 요청 줄도 메시지처럼 ttl 뒤 사라진다: pending_expires_at 이 지나면 읽을 때 없는 것으로 보고
 // (SQL·Dart 양쪽), sweep 이 열을 비운다.
@@ -16,12 +17,17 @@ class PendingRequest {
     required this.to,
     required this.fromMe,
     required this.expiresAt,
+    this.hidden = false,
   });
 
   final String req;
   final int to;
   final bool fromMe;
   final int expiresAt;
+
+  /// 숨은 내 요청(내가 취소했지만 원래 만료까지 남겨 둔 것, S8). DB 에는 `pending_from_me = 2`.
+  /// 화면·새 요청 막기에 쓰지 않고, 취소가 닿기 전에 상대가 보낸 수락을 받아들이는 데만 쓴다.
+  final bool hidden;
 }
 
 /// 방.
@@ -32,6 +38,7 @@ class Room {
     required this.ttl,
     required this.ep,
     required this.pending,
+    this.hiddenPending,
     this.peerGone = false,
     this.created = 0,
   });
@@ -41,8 +48,11 @@ class Room {
   final int ttl;
   final int ep;
 
-  /// 지금 살아 있는 요청(만료된 것은 null).
+  /// 지금 살아 있는 보이는 요청(만료된 것·숨은 것은 null).
   final PendingRequest? pending;
+
+  /// 살아 있는 숨은 내 요청(S8, [PendingRequest.hidden]). [pending] 과 함께 있지 않다(칸이 하나).
+  final PendingRequest? hiddenPending;
 
   /// 상대 기기가 서버에서 사라짐(보내기가 404 `unknown_recipient`, S6a). 더 보낼 수 없음.
   final bool peerGone;
@@ -79,19 +89,23 @@ class RoomRepo {
   Room _row(Map<String, Object?> r, int now) {
     final pExp = r['pending_expires_at'] as int?;
     final alive = r['pending_req'] != null && pExp != null && pExp > now;
+    final fromMe = r['pending_from_me'] as int?;
+    final p = alive
+        ? PendingRequest(
+            req: r['pending_req'] as String,
+            to: r['pending_to'] as int,
+            fromMe: fromMe == 1 || fromMe == 2,
+            expiresAt: pExp,
+            hidden: fromMe == 2,
+          )
+        : null;
     return Room(
       id: r['id'] as String,
       contactId: r['contact_id'] as String,
       ttl: r['ttl'] as int,
       ep: r['ep'] as int,
-      pending: alive
-          ? PendingRequest(
-              req: r['pending_req'] as String,
-              to: r['pending_to'] as int,
-              fromMe: r['pending_from_me'] == 1,
-              expiresAt: pExp,
-            )
-          : null,
+      pending: p != null && !p.hidden ? p : null,
+      hiddenPending: p != null && p.hidden ? p : null,
       peerGone: r['peer_gone'] == 1,
       created: r['created'] as int,
     );
@@ -148,12 +162,13 @@ class RoomRepo {
   }) async {
     _s.checkExpiresAt(p.expiresAt);
     if (!allowedTtls.contains(p.to)) throw const StorageException('bad_ttl');
+    if (p.hidden && !p.fromMe) throw const StorageException('bad_pending');
     await (ex ?? _s.db).update(
       'rooms',
       {
         'pending_req': p.req,
         'pending_to': p.to,
-        'pending_from_me': p.fromMe ? 1 : 0,
+        'pending_from_me': p.hidden ? 2 : (p.fromMe ? 1 : 0),
         'pending_expires_at': p.expiresAt,
       },
       where: 'id = ?',

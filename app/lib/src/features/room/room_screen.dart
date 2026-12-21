@@ -7,6 +7,7 @@
 // ("보내지 못했어요. 눌러서 다시"), 내 말풍선을 길게 누르면 (제안) 지우기 메뉴.
 // 메시지가 하나도 없으면 S5 의 빈 방 두 줄("○○님과 연결됐어요" + 회색 한 줄). 이 두 줄은 저장하지 않는 표시다.
 // 아래: 입력 줄(입력 칸 + 보내기 원). 상대가 서버에서 사라졌으면 입력 줄 대신 "더 보낼 수 없어요" 한 줄.
+// 머리 링을 누르면 시간 바꾸기 시트(S8, (제안) 여는 위치), 입력 줄 바로 위에 시간 바꾸기 요청 작은 한 줄(S8).
 // 대화 기능([PairingScope.chat])이 없으면(친구 연결 화면 시험의 가짜) 머리와 빈 방 두 줄만 보인다.
 
 import 'dart:async';
@@ -18,6 +19,8 @@ import '../../ui/tokens.dart';
 import '../../ui/widgets/back_button_plain.dart';
 import '../../ui/widgets/remaining_ring.dart';
 import '../pairing/pairing_scope.dart';
+import '../timer/timer_request_line.dart';
+import '../timer/timer_sheet.dart';
 import 'chat_service.dart';
 import 'composer.dart';
 import 'delete_menu.dart';
@@ -405,8 +408,8 @@ class _RoomScreenState extends State<RoomScreen> with WidgetsBindingObserver {
                       ],
                     ),
                   ),
-                  SizedBox.square(
-                    dimension: AppShape.minTap,
+                  _ringButton(
+                    l10n,
                     child: Center(
                       child: RemainingRing(
                         key: const Key('room.ring'),
@@ -428,6 +431,34 @@ class _RoomScreenState extends State<RoomScreen> with WidgetsBindingObserver {
           ],
         ),
       ),
+    );
+  }
+
+  // 머리 링: 누르면 시간 바꾸기 시트(S8). 대화 기능이 없거나 더 보낼 수 없는 방이면 누를 수 없다.
+  Widget _ringButton(AppLocalizations l10n, {required Widget child}) {
+    final c = _c;
+    final can = c != null && c.loaded && c.room != null && !c.peerGone;
+    return Semantics(
+      button: can,
+      onTapHint: can ? l10n.timerSheetTitle : null,
+      child: GestureDetector(
+        key: const Key('room.timer'),
+        behavior: HitTestBehavior.opaque,
+        onTap: can ? () => unawaited(_openTimerSheet(c)) : null,
+        child: SizedBox.square(dimension: AppShape.minTap, child: child),
+      ),
+    );
+  }
+
+  Future<void> _openTimerSheet(RoomController c) async {
+    final room = c.room;
+    if (room == null) return;
+    await showTimerSheet(
+      context,
+      peerName: room.name,
+      currentTtl: c.roomTtl,
+      busy: c.pendingTo != null,
+      onRequest: c.requestTimer,
     );
   }
 
@@ -595,7 +626,18 @@ class _RoomScreenState extends State<RoomScreen> with WidgetsBindingObserver {
       ];
     }
     final notice = _notice;
+    final pendingTo = c.pendingTo;
     return [
+      if (pendingTo != null)
+        TimerRequestLine(
+          key: const Key('room.timerLine'),
+          to: pendingTo,
+          fromMe: c.pendingFromMe,
+          peerName: c.room?.name ?? '',
+          onAccept: () => unawaited(c.acceptTimer()),
+          onDecline: () => unawaited(c.declineTimer()),
+          onCancel: () => unawaited(c.cancelTimer()),
+        ),
       if (notice != null)
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: AppSpace.screenH),

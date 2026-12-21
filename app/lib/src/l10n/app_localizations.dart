@@ -505,6 +505,96 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'{n, plural, =1{1 day} other{{n} days}}'**
   String ringDays(int n);
+
+  /// 시간 바꾸기 시트 제목(화면 8). 방 머리 링을 화면 읽기로 읽을 때 '누르면 할 일'로도 씀.
+  ///
+  /// In en, this message translates to:
+  /// **'Change disappearing time'**
+  String get timerSheetTitle;
+
+  /// 시트 제목 아래 회색 한 줄. 디자인 '민지가' 대신 '님이'(받침에 따른 이/가 오류를 피함, 제안).
+  ///
+  /// In en, this message translates to:
+  /// **'If {name} accepts, it applies to messages sent after that.'**
+  String timerSheetBody(String name);
+
+  /// 시트의 시간 칸 글자. ttl = hour·day·week.
+  ///
+  /// In en, this message translates to:
+  /// **'{ttl, select, hour{1 hour} week{7 days} other{24 hours}}'**
+  String timerOption(String ttl);
+
+  /// 시트에서 지금 방 시간 칸 아래 작은 회색 글자.
+  ///
+  /// In en, this message translates to:
+  /// **'Current'**
+  String get timerCurrent;
+
+  /// 시트의 강조 버튼.
+  ///
+  /// In en, this message translates to:
+  /// **'Send request'**
+  String get timerSendRequest;
+
+  /// 요청이 답을 기다리는 동안 시트 버튼 위 회색 한 줄(제안).
+  ///
+  /// In en, this message translates to:
+  /// **'A change is already waiting for an answer.'**
+  String get timerBusy;
+
+  /// 시간 바꾸기 신호를 저장·보내지 못했을 때 한 줄(제안).
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t send. Try again.'**
+  String get timerFailed;
+
+  /// 받은 요청 작은 한 줄(디자인 '시간 변경 요청(작게)').
+  ///
+  /// In en, this message translates to:
+  /// **'{name} wants to change it to {ttl, select, hour{1 hour} week{7 days} other{24 hours}}'**
+  String timerReceived(String name, String ttl);
+
+  /// 보낸 요청 작은 한 줄.
+  ///
+  /// In en, this message translates to:
+  /// **'You asked to change it to {ttl, select, hour{1 hour} week{7 days} other{24 hours}}'**
+  String timerSent(String ttl);
+
+  /// 받은 요청 줄의 진한 작은 버튼.
+  ///
+  /// In en, this message translates to:
+  /// **'Accept'**
+  String get timerAccept;
+
+  /// 받은 요청 줄의 흰 작은 버튼.
+  ///
+  /// In en, this message translates to:
+  /// **'Decline'**
+  String get timerDecline;
+
+  /// 보낸 요청 줄의 흰 작은 버튼.
+  ///
+  /// In en, this message translates to:
+  /// **'Cancel'**
+  String get timerCancel;
+
+  /// 새 대화 기본 시간 화면 제목(설정 행 이름과 같음, 화면은 제안).
+  ///
+  /// In en, this message translates to:
+  /// **'Default time for new chats'**
+  String get defaultTimerTitle;
+
+  /// 새 대화 기본 시간 화면 아래 회색 한 줄(제안).
+  ///
+  /// In en, this message translates to:
+  /// **'Applies to chats you start from now on.'**
+  String get defaultTimerNote;
+
+  /// 새 대화 기본 시간을 저장하지 못했을 때 한 줄(제안).
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t save. Try again.'**
+  String get defaultTimerSaveFailed;
 }
 
 class _AppLocalizationsDelegate

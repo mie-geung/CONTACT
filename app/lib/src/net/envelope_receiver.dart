@@ -17,7 +17,9 @@
 //      그 hello 였을 수 있기 때문이다(S5 최종 검정 F2).
 //   6. 그 밖의 실패는 버리고 ack. 저장 실패(DB 오류)는 ack 하지 않는다(다음에 다시).
 // 종류별 저장(S6a): `text` 는 메시지 행(ttl·sort_at 포함), `delete` 는 보낸 사람 자신의 메시지만 같은 트랜잭션에서
-// 지움(남의 것·없는 ID 는 무시, 흔적 없음). 차단한 상대는 세션 상태·처리한 ID 만. 그 밖 종류는 상태·처리한 ID 만.
+// 지움(남의 것·없는 ID 는 무시, 흔적 없음). `timer_*`(S8)는 같은 트랜잭션에서 방 시간 상태 기계를 한 걸음
+// 진행(요청 줄 만료 = 메시지와 같은 규칙). 동시 요청에서 내 요청이 지면 [RoomChange.lostTimerReq] 로 알려, 받기
+// 저장이 끝난 뒤(상대 잠금 밖에서) 대화 엔진이 취소 신호를 보내게 한다. 차단한 상대는 세션 상태·처리한 ID 만. 그 밖 종류는 상태·처리한 ID 만.
 // 저장은 상대 잠금 안에서 한 트랜잭션(EnvelopeStore.saveReceivedEnvelope). 오류 내용·봉투는 로그에 남기지 않는다.
 
 import 'dart:async';
@@ -38,11 +40,18 @@ import '../data/repos/contact_repo.dart';
 import '../data/repos/message_repo.dart';
 import '../data/repos/session_repo.dart';
 import '../data/storage.dart';
+import '../features/timer/timer_state.dart';
+import '../features/timer/timer_store.dart';
 import 'api_client.dart';
 
 /// 방이 바뀌었다는 알림(대화 목록 다시 그리기, 화면 4 의 QR 이 쓰였을 때 그 방으로 가기).
 class RoomChange {
-  const RoomChange({required this.roomId, this.opkId, this.connected = false});
+  const RoomChange({
+    required this.roomId,
+    this.opkId,
+    this.connected = false,
+    this.lostTimerReq,
+  });
 
   final String roomId;
 
@@ -51,6 +60,9 @@ class RoomChange {
 
   /// 새 연결(새 친구·재연결·동시 연결)인지.
   final bool connected;
+
+  /// 동시 요청에서 진 내 시간 바꾸기 요청 ID(S8). 있으면 받는 쪽 대화 엔진이 이 요청에 취소 신호를 보낸다.
+  final String? lostTimerReq;
 
   @override
   String toString() => 'RoomChange(…)';
@@ -256,7 +268,9 @@ class EnvelopeReceiver {
     try {
       return await _store.withPeerLock(
         lockKey,
-        () => inner.prekey != null ? _prekey(e, inner, me) : _normal(e, inner),
+        () => inner.prekey != null
+            ? _prekey(e, inner, me)
+            : _normal(e, inner, me),
       );
     } on CryptoFailure catch (f) {
       if (!f.retryLater) return const _Result(_Outcome.ack);
@@ -311,7 +325,14 @@ class EnvelopeReceiver {
       );
       if (r.payload.ttl != _envTtl(e)) return const _Result(_Outcome.ack);
       if (!r.isNewSession) {
-        return await _saveInSession(e, existing!, r.session, r.payload);
+        return await _saveInSession(
+          e,
+          existing!,
+          r.session,
+          r.payload,
+          inner.senderId,
+          me.deviceId,
+        );
       }
       return await _newSession(e, inner, r, me);
     } finally {
@@ -441,7 +462,11 @@ class EnvelopeReceiver {
 
   // ------------------------------------------------------------ type 0x01
 
-  Future<_Result> _normal(FetchedEnvelope e, Inner inner) async {
+  Future<_Result> _normal(
+    FetchedEnvelope e,
+    Inner inner,
+    IdentityKeys me,
+  ) async {
     final contact = await _s.contacts.byDeviceId(inner.senderId);
     if (contact == null) return const _Result(_Outcome.ack);
     final sessions = await _s.sessions.listForContact(contact.id);
@@ -461,7 +486,14 @@ class EnvelopeReceiver {
           r.session.ratchet.destroy();
           return const _Result(_Outcome.ack);
         }
-        return await _saveInSession(e, st, r.session, r.payload);
+        return await _saveInSession(
+          e,
+          st,
+          r.session,
+          r.payload,
+          inner.senderId,
+          me.deviceId,
+        );
       }
       return const _Result(_Outcome.ack);
     } finally {
@@ -479,13 +511,46 @@ class EnvelopeReceiver {
     StoredSession read,
     Session newState,
     Payload payload,
+    List<int> senderId,
+    List<int> myDeviceId,
   ) async {
     try {
       MessageDraft Function(String roomId)? message;
       ReceiveExtra? deleteTargets;
       var deleted = false;
       var revived = false;
+      var timerChanged = false;
+      String? lostReq;
       final now = _s.nowMs();
+      // 시간 바꾸기 신호(S8, PROTOCOL 10장): 같은 트랜잭션에서 방을 읽어 상태 기계 한 걸음.
+      TimerStep Function(TimerRoom r)? timerStep;
+      if (payload is TimerRequestPayload) {
+        // 요청 줄 만료 = 메시지와 같음: min(server_ts − offset + ttl, 처리한 때 + ttl).
+        final ttlMs = payload.ttl * 1000;
+        var exp = _localMs(e) + ttlMs;
+        if (exp > now + ttlMs) exp = now + ttlMs;
+        final peerWins = compareBytes(senderId, myDeviceId) < 0;
+        timerStep = (r) => receiveRequest(
+          r,
+          req: payload.req,
+          to: payload.to,
+          expiresAt: exp,
+          peerWins: peerWins,
+          nowMs: now,
+        );
+      } else if (payload is TimerAcceptPayload) {
+        timerStep = (r) => receiveAccept(
+          r,
+          req: payload.req,
+          to: payload.to,
+          ep: payload.ep,
+          nowMs: now,
+        );
+      } else if (payload is TimerDeclinePayload) {
+        timerStep = (r) => receiveDecline(r, req: payload.req, nowMs: now);
+      } else if (payload is TimerCancelPayload) {
+        timerStep = (r) => receiveCancel(r, req: payload.req, nowMs: now);
+      }
       if (payload is TextPayload) {
         final ttlMs = payload.ttl * 1000;
         // 만료 = min(server_ts − offset + ttl, 처리한 때 + ttl). 보낸 쪽 시계(`at`)는 쓰지 않는다.
@@ -543,6 +608,22 @@ class EnvelopeReceiver {
         }
         final d = deleteTargets;
         if (d != null) await d(txn, ctx);
+        final ts = timerStep;
+        if (ts != null && rid != null) {
+          final room = await _s.rooms.get(rid, ex: txn);
+          if (room != null) {
+            final before = timerRoomOf(room);
+            final st = ts(before);
+            if (st.room != before) {
+              await writeTimerRoom(_s, txn, rid, before, st.room);
+            }
+            timerChanged = st.changed;
+            final out = st.out;
+            if (out != null && out.signal == TimerSignal.cancel) {
+              lostReq = out.req;
+            }
+          }
+        }
       }
 
       final saved = await _store.saveReceivedEnvelope(
@@ -560,10 +641,13 @@ class EnvelopeReceiver {
         } catch (_) {}
       }
       final rid = saved.roomId;
-      final changed = saved.messageId != null || deleted || revived;
+      final changed =
+          saved.messageId != null || deleted || revived || timerChanged;
       return _Result(
         _Outcome.saved,
-        rid == null || !changed ? null : RoomChange(roomId: rid),
+        rid == null || !changed
+            ? null
+            : RoomChange(roomId: rid, lostTimerReq: lostReq),
       );
     } finally {
       newState.ratchet.destroy();
