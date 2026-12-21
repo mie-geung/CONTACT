@@ -1,0 +1,48 @@
+# CONTACT 우체통 서버 systemd 서비스 (라즈베리파이 등 리눅스).
+# 설치: deploy/README.md 참고. 이 파일은 /etc/systemd/system/contact-server.service 에 둔다.
+[Unit]
+Description=CONTACT mailbox server
+# 시계가 맞은 뒤에 시작한다(라즈베리파이는 RTC 가 없어 부팅 직후 시계가 틀릴 수 있음).
+# systemd-time-wait-sync.service 를 켜 두어야 time-sync.target 이 실제로 동기화를 기다린다(README).
+Wants=network-online.target time-sync.target
+After=network-online.target time-sync.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/contact-server -config /etc/contact/config.json
+Restart=on-failure
+RestartSec=5
+# 종료 신호 뒤 처리 중 요청(10초)·실시간 연결 닫기·DB 정리를 기다린다.
+TimeoutStopSec=30
+
+# 실행할 때마다 임시 사용자로 돈다(고정 계정 없음).
+DynamicUser=yes
+# /var/lib/contact 를 만들어 준다. 모드를 적지 않으면 systemd 기본 0755 라 꼭 0700 으로.
+StateDirectory=contact
+StateDirectoryMode=0700
+# 새로 만드는 파일·폴더는 이 사용자만(DB·WAL·SHM 0600, blob 폴더 0700).
+UMask=0077
+
+# Go 런타임이 이 환경 변수를 직접 읽어 메모리 한도로 쓴다(README 의 어림 표 참고).
+Environment=GOMEMLIMIT=384MiB
+MemoryMax=512M
+
+# 막을 수 있는 것은 모두 막는다.
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+SystemCallFilter=@system-service
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+
+[Install]
+WantedBy=multi-user.target

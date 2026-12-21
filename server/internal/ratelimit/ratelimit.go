@@ -59,6 +59,7 @@ const (
 	KindDevice byte = 'd'
 	KindTo     byte = 't'
 	KindIP48   byte = 'w' // IPv6 /48 묶음
+	KindInvite byte = 'v' // 초대 만들기(기기당)
 )
 
 // GlobalKey 는 서버 전체를 한 열쇠로 셀 때 쓰는 열쇠다.
@@ -192,6 +193,37 @@ func (l *Limiter) AllowN(key string, n int64, now time.Time) (bool, int) {
 		return true, 0
 	}
 	return false, l.retryAfterN(b.tokens, need)
+}
+
+// Peek 은 열쇠 key 에 토큰이 하나라도 남았는지 보기만 한다(쓰지 않고, 표에 새 칸도 만들지 않음).
+// 실패할 때만 세는 한도(서명 실패)에서 "다 썼으면 비싼 일을 하기 전에 거절"하는 데 쓴다.
+// 남았으면 (true, 0), 다 썼으면 (false, 다시 해 볼 때까지의 초).
+func (l *Limiter) Peek(key string, now time.Time) (bool, int) {
+	ns := now.UnixNano()
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	b, ok := l.buckets[key]
+	if !ok {
+		return true, 0
+	}
+	l.refill(b, ns)
+	if b.tokens >= 1 {
+		return true, 0
+	}
+	return false, l.retryAfter(b.tokens)
+}
+
+// Charge 는 토큰 하나를 쓴다. 남은 것이 없어도 거절하지 않고 0 에서 멈춘다(이미 일어난 실패를 세기만 함).
+// 표가 차서 새 칸을 만들 수 없으면 세지 않는다.
+func (l *Limiter) Charge(key string, now time.Time) {
+	if ok, _ := l.AllowN(key, 1, now); ok {
+		return
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if b, ok := l.buckets[key]; ok {
+		b.tokens = 0
+	}
 }
 
 // Refund 는 AllowN 으로 쓴 토큰 n 개를 돌려준다(한도까지만). 여러 단계 한도 중 뒤 단계가 거절했을 때

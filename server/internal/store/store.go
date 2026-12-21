@@ -18,7 +18,8 @@ import (
 )
 
 // SchemaVersion 은 지금 코드가 아는 DB 판(PRAGMA user_version)이다.
-const SchemaVersion = 1
+// 판 1: 표 4개(S1a). 판 2: 받는 사람별 seq(devices.next_seq, envelopes.rseq — S1b 계획 확인).
+const SchemaVersion = 2
 
 // 오류.
 var (
@@ -27,6 +28,8 @@ var (
 	ErrUnknownRecipient = errors.New("store: 받는 사람 없음")
 	ErrKeyMismatch      = errors.New("store: 같은 ID 에 다른 열쇠")
 	ErrNewerSchema      = errors.New("store: 이 서버보다 새 판의 DB")
+	ErrConflict         = errors.New("store: 다른 기기의 초대 ID")
+	ErrTooManyInvites   = errors.New("store: 살아 있는 초대가 너무 많음")
 )
 
 // Store 는 열린 DB 다.
@@ -127,9 +130,10 @@ func tightenFileModes(path string) error {
 // Path 는 DB 파일 경로다.
 func (s *Store) Path() string { return s.path }
 
-// schema 는 PROTOCOL 3.3 의 표 4개와 색인이다. 바이트 값(ID·열쇠·해시)은 BLOB 열.
-// envelopes.seq 는 AUTOINCREMENT: 지워진 번호를 다시 쓰지 않는다(PROTOCOL 3.2).
-var schema = []string{
+// schemaV1 은 판 1(S1a)의 표 4개와 색인이다(PROTOCOL 3.3). 바이트 값(ID·열쇠·해시)은 BLOB 열.
+// envelopes.seq 는 AUTOINCREMENT: 지워진 번호를 다시 쓰지 않는다. 판 2부터는 내부 행 번호로만 쓴다.
+// 새 DB 도 판 1을 먼저 만들고 판 2 이전을 지나게 해, 이전 경로가 늘 시험된다.
+var schemaV1 = []string{
 	`CREATE TABLE devices (
 		id            BLOB PRIMARY KEY NOT NULL,
 		sign_pub      BLOB NOT NULL,
@@ -166,30 +170,60 @@ var schema = []string{
 	`CREATE INDEX devices_last_seen ON devices(last_seen_day)`,
 }
 
-// migrate 는 판(user_version)을 보고 표를 만든다. 지금은 0 → 1 만 있다.
+// schemaV2 는 판 1 → 2 이전이다(받는 사람별 seq, PROTOCOL 3.2).
+//   - devices.next_seq: 이 기기에 마지막으로 준 번호. 봉투가 올 때마다 1씩 늘린다(줄지 않음).
+//   - envelopes.rseq: 응답의 "seq". 이미 있는 봉투는 예전 서버 전체 번호를 그대로 쓴다(rseq = seq).
+//   - 이미 있는 기기의 next_seq 는 지금까지 쓴 가장 큰 seq: 그 뒤 번호는 예전 번호와 겹치지 않는다.
+//   - 색인 (to_id, seq) 를 지우고 (to_id, rseq) 를 UNIQUE 로 만든다.
+var schemaV2 = []string{
+	`ALTER TABLE devices ADD COLUMN next_seq INTEGER NOT NULL DEFAULT 0`,
+	`ALTER TABLE envelopes ADD COLUMN rseq INTEGER NOT NULL DEFAULT 0`,
+	`UPDATE envelopes SET rseq = seq`,
+	`UPDATE devices SET next_seq = COALESCE((SELECT seq FROM sqlite_sequence WHERE name = 'envelopes'), 0)`,
+	`DROP INDEX envelopes_to_seq`,
+	`CREATE UNIQUE INDEX envelopes_to_rseq ON envelopes(to_id, rseq)`,
+}
+
+// migrations[i] 는 판 i → i+1 이전이다.
+var migrations = [][]string{schemaV1, schemaV2}
+
+// migrate 는 판(user_version)을 보고 모자란 이전을 차례로 한다(0 → 1 → 2). 판마다 한 트랜잭션.
+// 코드보다 새 판이면 ErrNewerSchema(내려가는 이전은 없다).
 func (s *Store) migrate(ctx context.Context) error {
+	return migrateTo(ctx, s.w, SchemaVersion)
+}
+
+// migrateTo 는 판 target 까지 이전한다(시험에서 판 1 DB 를 만들 때도 씀).
+func migrateTo(ctx context.Context, db *sql.DB, target int) error {
 	var v int
-	if err := s.w.QueryRowContext(ctx, `PRAGMA user_version`).Scan(&v); err != nil {
+	if err := db.QueryRowContext(ctx, `PRAGMA user_version`).Scan(&v); err != nil {
 		return fmt.Errorf("DB 판 읽기: %w", err)
 	}
 	if v > SchemaVersion {
 		return ErrNewerSchema
 	}
-	if v == SchemaVersion {
-		return nil
-	}
-	tx, err := s.w.BeginTx(ctx, nil)
-	if err != nil {
-		return fmt.Errorf("표 만들기 시작: %w", err)
-	}
-	defer tx.Rollback()
-	for _, q := range schema {
-		if _, err := tx.ExecContext(ctx, q); err != nil {
-			return fmt.Errorf("표 만들기: %w", err)
+	for ; v < target; v++ {
+		if err := migrateStep(ctx, db, v); err != nil {
+			return err
 		}
 	}
-	// PRAGMA 는 매개변수를 받지 않는다. 값은 코드 안 상수다.
-	if _, err := tx.ExecContext(ctx, `PRAGMA user_version = 1`); err != nil {
+	return nil
+}
+
+// migrateStep 은 판 from → from+1 을 한 트랜잭션으로 한다.
+func migrateStep(ctx context.Context, db *sql.DB, from int) error {
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("DB 이전 시작: %w", err)
+	}
+	defer tx.Rollback()
+	for _, q := range migrations[from] {
+		if _, err := tx.ExecContext(ctx, q); err != nil {
+			return fmt.Errorf("DB 이전 %d→%d: %w", from, from+1, err)
+		}
+	}
+	// PRAGMA 는 매개변수를 받지 않는다. 값은 코드 안 정수(판 번호)뿐이다.
+	if _, err := tx.ExecContext(ctx, fmt.Sprintf(`PRAGMA user_version = %d`, from+1)); err != nil {
 		return fmt.Errorf("DB 판 쓰기: %w", err)
 	}
 	return tx.Commit()

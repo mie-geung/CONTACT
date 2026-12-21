@@ -1,0 +1,92 @@
+package config
+
+import (
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// deployDir 는 server/deploy 폴더다(이 시험 파일 기준).
+const deployDir = "../../deploy"
+
+// TestDeployConfigExampleValid: 예시 설정 파일을 config 패키지로 읽으면 검증을 통과하고,
+// 운영 값(루프백 주소 + trust_cf_header, /var/lib/contact 경로)이 맞다.
+func TestDeployConfigExampleValid(t *testing.T) {
+	path := filepath.Join(deployDir, "config.example.json")
+	cfg, err := Load([]string{"-config", path}, io.Discard)
+	if err != nil {
+		t.Fatalf("예시 설정 = %v", err)
+	}
+	if cfg.Addr != "127.0.0.1:8080" || !cfg.TrustCFHeader {
+		t.Fatalf("addr = %q trust_cf_header = %v", cfg.Addr, cfg.TrustCFHeader)
+	}
+	if cfg.DBPath != "/var/lib/contact/contact.db" || cfg.BlobDir != "/var/lib/contact/blobs" {
+		t.Fatalf("경로 = %q %q", cfg.DBPath, cfg.BlobDir)
+	}
+	// 예시 값은 기본값과 같다(문서와 코드가 어긋나지 않게).
+	if cfg != Default().withOps() {
+		t.Fatalf("예시가 기본값과 다름:\n%+v\n%+v", cfg, Default().withOps())
+	}
+	// cloudflared 예시도 같은 주소로 넘긴다.
+	cf, err := os.ReadFile(filepath.Join(deployDir, "cloudflared-config.example.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(cf), "service: http://"+cfg.Addr) {
+		t.Fatal("cloudflared 예시의 service 주소가 설정 addr 와 다름")
+	}
+}
+
+// withOps 는 기본값에 운영 설정(trust_cf_header)을 켠 것이다.
+func (c Config) withOps() Config {
+	c.TrustCFHeader = true
+	return c
+}
+
+// TestDeployServiceHardening: 서비스 파일에 보안 설정 줄이 모두 있고 값이 맞다(systemd 없이 줄 단위 확인).
+func TestDeployServiceHardening(t *testing.T) {
+	b, err := os.ReadFile(filepath.Join(deployDir, "contact-server.service"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string][]string{}
+	for _, line := range strings.Split(string(b), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") || strings.HasPrefix(line, "[") {
+			continue
+		}
+		k, v, ok := strings.Cut(line, "=")
+		if !ok {
+			t.Fatalf("이상한 줄: %q", line)
+		}
+		got[k] = append(got[k], v)
+	}
+	want := map[string]string{
+		"DynamicUser":             "yes",
+		"StateDirectory":          "contact",
+		"StateDirectoryMode":      "0700",
+		"UMask":                   "0077",
+		"ProtectSystem":           "strict",
+		"ProtectHome":             "yes",
+		"PrivateTmp":              "yes",
+		"PrivateDevices":          "yes",
+		"NoNewPrivileges":         "yes",
+		"CapabilityBoundingSet":   "",
+		"RestrictAddressFamilies": "AF_INET AF_INET6 AF_UNIX",
+		"SystemCallFilter":        "@system-service",
+		"MemoryMax":               "512M",
+		"Environment":             "GOMEMLIMIT=384MiB",
+		"TimeoutStopSec":          "30",
+		"After":                   "network-online.target time-sync.target",
+		"Wants":                   "network-online.target time-sync.target",
+		"ExecStart":               "/usr/local/bin/contact-server -config /etc/contact/config.json",
+	}
+	for k, v := range want {
+		vals := got[k]
+		if len(vals) != 1 || vals[0] != v {
+			t.Errorf("%s = %q, want %q", k, vals, v)
+		}
+	}
+}

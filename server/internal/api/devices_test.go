@@ -177,18 +177,15 @@ func TestDeleteDeviceRemovesEverything(t *testing.T) {
 	if res := e.do(e.signedRequest(me, "PUT", "/v1/devices/me/push", put)); res.StatusCode != 204 {
 		t.Fatalf("push = %d", res.StatusCode)
 	}
-	// S1a 에는 초대·blob API 가 없으므로 행을 직접 넣는다(S1b 에서 실제 API 로 바꿈).
-	db, err := sql.Open("sqlite", e.st.Path())
-	if err != nil {
-		t.Fatal(err)
+	// 초대·blob 은 실제 API 로 만든다(S1b). 친구에게 온 blob 은 남아야 한다.
+	if res := e.createInvite(me, b64(randomID())); res.StatusCode != 201 {
+		t.Fatalf("초대 = %d", res.StatusCode)
 	}
-	defer db.Close()
-	if _, err := db.Exec(`INSERT INTO invites (id, owner_id, expires_at) VALUES (?, ?, ?)`, randomID(), me.id, int64(1)<<50); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.Exec(`INSERT INTO blobs (id, to_id, size, expires_at) VALUES (?, ?, ?, ?)`, randomID(), me.id, 10, int64(1)<<50); err != nil {
-		t.Fatal(err)
-	}
+	e.upload(me, []byte("photo to me"))
+	friendBlob := e.upload(friend, []byte("photo to friend"))
+	// 실시간 연결도 열어 둔다.
+	ts := e.startHTTP(t, nil)
+	conn := e.openWS(t, ts, me)
 
 	if res := e.do(e.signedRequest(me, "DELETE", "/v1/devices/me", nil)); res.StatusCode != 204 {
 		t.Fatalf("삭제 = %d %s", res.StatusCode, bodyOf(t, res))
@@ -197,9 +194,14 @@ func TestDeleteDeviceRemovesEverything(t *testing.T) {
 	if err != nil || dv+ev+bl+iv != 0 {
 		t.Fatalf("남은 행: 기기 %d 봉투 %d blob %d 초대 %d (%v)", dv, ev, bl, iv, err)
 	}
-	if _, ev, _, _, _ := e.st.CountRows(context.Background(), friend.id); ev != 1 {
-		t.Fatal("친구의 봉투가 지워짐")
+	if _, ev, bl, _, _ := e.st.CountRows(context.Background(), friend.id); ev != 1 || bl != 1 {
+		t.Fatal("친구의 봉투·blob 이 지워짐")
 	}
+	// blob 파일은 친구 것만 남고, 실시간 연결은 닫힌다.
+	if files := e.blobFiles(); len(files) != 1 || files[0] != friendBlob.ID {
+		t.Fatalf("blob 파일 = %v", files)
+	}
+	expectClosed(t, conn, 5*time.Second)
 	e.mu.Lock()
 	called := len(e.deleted) == 1 && bytes.Equal(e.deleted[0], me.id)
 	e.mu.Unlock()

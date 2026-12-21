@@ -14,10 +14,13 @@ import (
 	"time"
 
 	"github.com/mie-geung/contact/server/internal/auth"
+	"github.com/mie-geung/contact/server/internal/blob"
 	"github.com/mie-geung/contact/server/internal/clock"
+	"github.com/mie-geung/contact/server/internal/push"
 	"github.com/mie-geung/contact/server/internal/ratelimit"
 	"github.com/mie-geung/contact/server/internal/store"
 	"github.com/mie-geung/contact/server/internal/strict"
+	"github.com/mie-geung/contact/server/internal/ws"
 )
 
 // Limits 는 요청 제한 값들이다(PROTOCOL 3.6). 0 인 값은 기본값으로 채운다.
@@ -36,6 +39,11 @@ type Limits struct {
 	RegisterGlobal    ratelimit.Rule // POST /v1/devices, 서버 전체
 	EnvelopeBytesIP   ratelimit.Rule // POST /v1/envelopes body 바이트, IP(IPv6 /64)당
 	EnvelopeBytesIP48 ratelimit.Rule // POST /v1/envelopes body 바이트, IPv6 /48 묶음당
+
+	// S1b 계획 확인에서 보탬(제안, PROTOCOL 3.6).
+	AuthFailures  ratelimit.Rule // 서명 실패(401 bad_signature·unknown_device·replay), IP(/64)당
+	BlobBytesIP   ratelimit.Rule // POST /v1/blobs 바이트(Content-Length), IP(/64)당
+	BlobBytesIP48 ratelimit.Rule // POST /v1/blobs 바이트, IPv6 /48 묶음당
 }
 
 // DefaultLimits 는 PROTOCOL 3.6 의 기본값이다.
@@ -53,6 +61,9 @@ func DefaultLimits() Limits {
 		RegisterGlobal:    ratelimit.Rule{Count: 1_000, Window: time.Hour},
 		EnvelopeBytesIP:   ratelimit.Rule{Count: 32 << 20, Window: time.Hour},
 		EnvelopeBytesIP48: ratelimit.Rule{Count: 128 << 20, Window: time.Hour},
+		AuthFailures:      ratelimit.Rule{Count: 60, Window: time.Minute},
+		BlobBytesIP:       ratelimit.Rule{Count: 256 << 20, Window: time.Hour},
+		BlobBytesIP48:     ratelimit.Rule{Count: 1 << 30, Window: time.Hour},
 	}
 }
 
@@ -77,6 +88,10 @@ const (
 	maxRegisterRequest = 1 << 10
 	maxPushRequest     = 8 << 10
 	maxAckRequest      = 8 << 10
+	maxInviteRequest   = 1 << 10
+	MaxLiveInvites     = 20             // 기기당 살아 있는 초대
+	InviteTTL          = 24 * time.Hour // 초대 유효 시간
+	BlobIOTimeoutDef   = 5 * time.Minute
 )
 
 // 허용하는 ttl(초).
@@ -105,10 +120,25 @@ type Config struct {
 	NonceMax         int // 0 이면 1,000,000
 	LimiterMaxKeys   int // 0 이면 100,000
 
-	// OnEnvelope 는 봉투를 저장한 뒤 불린다(S1b: 실시간 알림·푸시). 막히지 않게 빨리 돌아와야 한다.
+	// OnEnvelope 는 봉투를 저장한 뒤 서버 자신의 배달 대기열(실시간 알림·푸시) 다음에 더 불린다(시험용 갈고리). 막히지 않게 빨리 돌아와야 한다.
 	OnEnvelope func(toID []byte, expiresAt int64)
-	// OnDeviceDeleted 는 기기를 지운 뒤(커밋 뒤) 불린다(S1b: ws 닫기·blob 파일 삭제).
+	// OnDeviceDeleted 는 기기를 지운 뒤(커밋 뒤) 서버 자신의 정리(DeviceDeleted: ws 닫기·blob 파일 삭제) 다음에
+	// 더 불린다(시험용 갈고리).
 	OnDeviceDeleted func(id []byte, blobIDs [][]byte)
+
+	// --- S1b ---
+	// Blobs 는 사진 blob 폴더다. nil 이면 /v1/blobs 경로를 달지 않는다.
+	Blobs *blob.Store
+	// MaxBlobPerRecipient 는 받는 사람별 blob 합계 한도다. 0 이면 200MiB.
+	MaxBlobPerRecipient int64
+	// BlobIOTimeout 은 blob 올리기·받기의 읽기·쓰기 기한이다(http.Server 의 30·60초 대신). 0 이면 5분.
+	BlobIOTimeout time.Duration
+	// Notifier 는 실시간 연결이 없는 기기에 알림을 보낸다. nil 이면 아무것도 안 함(S10 전).
+	Notifier push.Notifier
+	// WS 는 실시간 연결 설정이다(MaxTotal = 설정 max_ws_total).
+	WS ws.Options
+	// DispatchQueue 는 OnEnvelope 배달 대기열 크기다. 0 이면 1,024.
+	DispatchQueue int
 }
 
 // Server 는 HTTP API 전체다.
@@ -128,12 +158,23 @@ type Server struct {
 	limEnvIP       *ratelimit.Limiter
 	limEnvTo       *ratelimit.Limiter
 	limSigned      *ratelimit.Limiter
+	limAuthFail    *ratelimit.Limiter
+	limBlob        *ratelimit.Limiter
+	limBlobBytes   *ratelimit.Limiter
+	limBlobBytes48 *ratelimit.Limiter
+	limInvite      *ratelimit.Limiter
+	limClaim       *ratelimit.Limiter
 	conc           *ratelimit.Concurrent
 	// fetchSlots 는 서버 전체 동시 가져오기 자리다(가득 차면 기다림 → 429).
 	fetchSlots chan struct{}
 
 	seen    seenToday
 	handler http.Handler
+
+	hub  *ws.Hub
+	disp *ws.Dispatcher
+	// getDevice 는 기기 찾기다(시험이 DB 조회 수를 세려고 바꿀 수 있음).
+	getDevice func(ctx context.Context, id []byte) (*store.Device, error)
 }
 
 // New 는 서버를 만들고 모든 경로를 등록한다.
@@ -157,6 +198,15 @@ func New(cfg Config) *Server {
 	fillRule(&l.RegisterGlobal, def.RegisterGlobal)
 	fillRule(&l.EnvelopeBytesIP, def.EnvelopeBytesIP)
 	fillRule(&l.EnvelopeBytesIP48, def.EnvelopeBytesIP48)
+	fillRule(&l.AuthFailures, def.AuthFailures)
+	fillRule(&l.BlobBytesIP, def.BlobBytesIP)
+	fillRule(&l.BlobBytesIP48, def.BlobBytesIP48)
+	if cfg.MaxBlobPerRecipient <= 0 {
+		cfg.MaxBlobPerRecipient = blob.MaxPerRecipientDef
+	}
+	if cfg.BlobIOTimeout <= 0 {
+		cfg.BlobIOTimeout = BlobIOTimeoutDef
+	}
 	if l.ConcurrentPerIP <= 0 {
 		l.ConcurrentPerIP = def.ConcurrentPerIP
 	}
@@ -196,6 +246,19 @@ func New(cfg Config) *Server {
 		limEnvTo:       ratelimit.NewLimiter(l.EnvelopeRecipient, cfg.LimiterMaxKeys),
 		limSigned:      ratelimit.NewLimiter(l.Signed, cfg.LimiterMaxKeys),
 		conc:           ratelimit.NewConcurrent(l.ConcurrentPerIP),
+		limAuthFail:    ratelimit.NewLimiter(l.AuthFailures, cfg.LimiterMaxKeys),
+		limBlob:        ratelimit.NewLimiter(l.Blob, cfg.LimiterMaxKeys),
+		limBlobBytes:   ratelimit.NewLimiter(l.BlobBytesIP, cfg.LimiterMaxKeys),
+		limBlobBytes48: ratelimit.NewLimiter(l.BlobBytesIP48, cfg.LimiterMaxKeys),
+		limInvite:      ratelimit.NewLimiter(l.Invite, cfg.LimiterMaxKeys),
+		limClaim:       ratelimit.NewLimiter(l.Claim, cfg.LimiterMaxKeys),
+	}
+	// nonce 캐시가 넘쳐 11분이 되기 전에 기록이 밀려나면 개수만 경고한다(10분에 한 번까지, PROTOCOL 4.2).
+	s.verifier.Nonces.OnOverflow = func(n int) { s.log.Warn("nonce 캐시 넘침", "버린수", n) }
+	if s.st != nil {
+		s.getDevice = s.st.GetDevice
+		s.hub = ws.NewHub(cfg.WS, s.clk, s.log)
+		s.disp = ws.NewDispatcher(s.hub, cfg.Notifier, cfg.DispatchQueue, s.log)
 	}
 
 	mux := http.NewServeMux()
@@ -222,7 +285,24 @@ func New(cfg Config) *Server {
 		mux.Handle("/v1/envelopes/ack", byMethod(map[string]http.Handler{
 			http.MethodPost: s.signed(maxAckRequest, true, nil, s.handleAck),
 		}))
-		// S1b 자리: /v1/blobs, /v1/blobs/{id}, /v1/invites, /v1/invites/claim, /v1/ws
+		if cfg.Blobs != nil {
+			mux.Handle("/v1/blobs", byMethod(map[string]http.Handler{
+				http.MethodPost: http.HandlerFunc(s.handleBlobUpload),
+			}))
+			mux.Handle("/v1/blobs/{id}", byMethod(map[string]http.Handler{
+				http.MethodGet:    s.signed(0, false, nil, s.handleBlobGet),
+				http.MethodDelete: s.signed(0, false, nil, s.handleBlobDelete),
+			}))
+		}
+		mux.Handle("/v1/invites", byMethod(map[string]http.Handler{
+			http.MethodPost: s.signed(maxInviteRequest, true, nil, s.handleCreateInvite),
+		}))
+		mux.Handle("/v1/invites/claim", byMethod(map[string]http.Handler{
+			http.MethodPost: http.HandlerFunc(s.handleClaimInvite),
+		}))
+		mux.Handle("/v1/ws", byMethod(map[string]http.Handler{
+			http.MethodGet: s.signed(0, false, nil, s.handleWS),
+		}))
 	}
 	// 나중에 붙일 자리: mux.Handle("/", …) — -web-dir 정적 페이지 (S5, 켰을 때만)
 
@@ -405,7 +485,8 @@ type signedReq struct {
 type signedHandler func(w http.ResponseWriter, r *http.Request, req signedReq)
 
 // signed 는 서명 요청 공통 처리다(PROTOCOL 4장).
-// 순서: 415/413(본문) → 헤더 형식·시각(401) → 기기 찾기(401 unknown_device) → 서명·nonce 재사용 확인(401)
+// 순서: 415/413(본문) → 헤더 형식(401) → 서명 실패 한도(429, IP별) → 시각(401) → 기기 찾기(401 unknown_device)
+// → 서명·nonce 재사용 확인(401)
 // → 기기당 제한(429) → nonce 기록(401 replay: 동시에 온 같은 요청) → 쿼리(400) → last_seen_day → 처리 함수.
 // maxBody 가 0 이면 본문이 없어야 한다(1바이트라도 있으면 413).
 func (s *Server) signed(maxBody int64, jsonBody bool, query []string, h signedHandler) http.Handler {
@@ -422,22 +503,21 @@ func (s *Server) signed(maxBody int64, jsonBody bool, query []string, h signedHa
 			return
 		}
 		now := s.clk.Now()
-		hdr, err := s.verifier.Precheck(r, now)
-		if err != nil {
-			s.writeAuthError(w, err, now)
+		hdr, ok := s.authPrecheck(w, r, now)
+		if !ok {
 			return
 		}
-		dev, err := s.st.GetDevice(r.Context(), hdr.DeviceID[:])
+		dev, err := s.getDevice(r.Context(), hdr.DeviceID[:])
 		if err != nil {
 			s.internalError(w, "get_device")
 			return
 		}
 		if dev == nil {
-			s.writeAuthError(w, auth.ErrUnknownDevice, now)
+			s.authFailed(w, r, auth.ErrUnknownDevice, now)
 			return
 		}
 		if err := s.verifier.VerifySignature(hdr, r, body, dev.SignPub, now); err != nil {
-			s.writeAuthError(w, err, now)
+			s.authFailed(w, r, err, now)
 			return
 		}
 		// 기기당 제한은 nonce 기록 앞: 429 로 거절한 요청이 nonce 캐시를 채우지 않게(S1a 넓은 검정 5번).
@@ -447,7 +527,7 @@ func (s *Server) signed(maxBody int64, jsonBody bool, query []string, h signedHa
 			return
 		}
 		if err := s.verifier.RecordNonce(hdr, now); err != nil {
-			s.writeAuthError(w, err, now)
+			s.authFailed(w, r, err, now)
 			return
 		}
 		q, err := strict.Query(r.URL.RawQuery, query...)
@@ -458,6 +538,80 @@ func (s *Server) signed(maxBody int64, jsonBody bool, query []string, h signedHa
 		s.touch(r.Context(), dev.ID, now)
 		h(w, r, signedReq{dev: dev, body: body, query: q, now: now})
 	})
+}
+
+// authPrecheck 는 서명 헤더 형식(401, 서명 실패로 셈) → 서명 실패 한도(429) → 시각 차이(401 clock_skew, 세지 않음)를 본다.
+// 실패 한도는 헤더 형식 검사 바로 뒤, 기기 찾기(DB)·Ed25519 검증 전에 본다(S1b 계획 확인, PROTOCOL 3.6).
+// 통과하면 ok=true. 아니면 응답을 이미 썼다.
+func (s *Server) authPrecheck(w http.ResponseWriter, r *http.Request, now time.Time) (auth.Headers, bool) {
+	hdr, err := auth.ParseHeaders(r.Header)
+	if err != nil {
+		s.authFailed(w, r, err, now)
+		return hdr, false
+	}
+	if ok, ra := s.limAuthFail.Peek(s.ipKey(r), now); !ok {
+		writeRateLimited(w, ra)
+		return hdr, false
+	}
+	if err := auth.CheckSkew(hdr.TS, now); err != nil {
+		// 시계가 틀린 정상 앱일 수 있어 세지 않는다.
+		s.writeAuthError(w, err, now)
+		return hdr, false
+	}
+	return hdr, true
+}
+
+// authFailed 는 401 을 쓰고, bad_signature·unknown_device·replay 면 요청한 IP 의 서명 실패 몫을 하나 쓴다.
+func (s *Server) authFailed(w http.ResponseWriter, r *http.Request, err error, now time.Time) {
+	if !errors.Is(err, auth.ErrClockSkew) {
+		s.limAuthFail.Charge(s.ipKey(r), now)
+	}
+	s.writeAuthError(w, err, now)
+}
+
+// ---------------------------------------------------------------------------
+// 실시간·blob 정리 (run.go 가 부름)
+
+// DeviceDeleted 는 기기를 지운 뒤(커밋 뒤) 실시간 연결을 닫고 blob 파일을 지운다.
+// DELETE /v1/devices/me 와 90일 청소(store.Cleaner.OnDeviceDeleted) 둘 다 이것을 부른다.
+func (s *Server) DeviceDeleted(id []byte, blobIDs [][]byte) {
+	if s.hub != nil {
+		s.hub.CloseDevice(id)
+	}
+	if s.cfg.Blobs != nil && len(blobIDs) > 0 {
+		s.cfg.Blobs.Remove(blobIDs)
+	}
+}
+
+// CloseRealtime 은 새 실시간 연결을 받지 않고 열린 것을 모두 닫는다.
+// http.Server.RegisterOnShutdown 에 건다(가로챈 연결은 Shutdown 이 닫지 않음).
+func (s *Server) CloseRealtime() {
+	if s.hub != nil {
+		s.hub.CloseAll()
+	}
+}
+
+// StopDispatcher 는 OnEnvelope 배달 고루틴을 멈추고 기다린다(DB 를 닫기 전에).
+func (s *Server) StopDispatcher() {
+	if s.disp != nil {
+		s.disp.Stop()
+	}
+}
+
+// Hub 는 실시간 연결 목록이다(시험용).
+func (s *Server) Hub() *ws.Hub { return s.hub }
+
+// Dispatcher 는 배달 고루틴이다(시험용).
+func (s *Server) Dispatcher() *ws.Dispatcher { return s.disp }
+
+// envelopeStored 는 봉투를 저장한 뒤 알림을 대기열에 넣는다(막히지 않음).
+func (s *Server) envelopeStored(to []byte, expiresAt int64) {
+	if s.disp != nil {
+		s.disp.Enqueue(to, expiresAt)
+	}
+	if s.cfg.OnEnvelope != nil {
+		s.cfg.OnEnvelope(to, expiresAt)
+	}
 }
 
 // seenToday 는 "오늘 last_seen_day 를 이미 씀"을 메모리에 기억해 DB 쓰기를 하루 한 번으로 줄인다.

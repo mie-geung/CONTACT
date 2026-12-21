@@ -11,8 +11,9 @@ import (
 
 // handleRegister 는 POST /v1/devices (기기 등록, PROTOCOL 3.2·4.3).
 // 기기가 아직 없으므로 본문의 sign_pub 으로 서명을 검증한다.
-// 순서: IP 제한(429: IPv6 /48 묶음 → IP(/64) → 서버 전체) → 415/413 → 헤더 형식·시각(401) → 본문·쿼리 해석(400)
-// → X-Contact-Device == SHA-256(sign_pub)[0:16] (401) → 서명·nonce(401) → 저장(507/201/200).
+// 순서: IP 제한(429: IPv6 /48 묶음 → IP(/64) → 서버 전체) → 415/413 → 헤더 형식(401) → 서명 실패 한도(429) → 시각(401)
+// → 본문·쿼리 해석(400, 약한 sign_pub 포함) → X-Contact-Device == SHA-256(sign_pub)[0:16] (401) → 서명·nonce(401)
+// → 저장(507/201/200).
 func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
 	now := s.clk.Now()
 	if ok, ra := s.allowIPTiers(r, now, 1, s.limRegister48, s.limRegister, s.limRegisterAll); !ok {
@@ -28,9 +29,8 @@ func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
 		writeStrictError(w, err)
 		return
 	}
-	hdr, err := s.verifier.Precheck(r, now)
-	if err != nil {
-		s.writeAuthError(w, err, now)
+	hdr, ok := s.authPrecheck(w, r, now)
+	if !ok {
 		return
 	}
 	var req struct {
@@ -55,12 +55,18 @@ func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
 		writeStrictError(w, err)
 		return
 	}
+	// 약한 열쇠(작은 위수 점·정규형 아닌 y)는 서명을 보기 전에 400(PROTOCOL 4.3·6.1).
+	// Go ed25519.Verify 는 이런 열쇠를 받아들여 "아무나 서명할 수 있는 기기"가 생긴다.
+	if auth.IsWeakEd25519PublicKey(pub) {
+		WriteError(w, http.StatusBadRequest, "bad_request")
+		return
+	}
 	if auth.DeviceIDFromPub(pub) != hdr.DeviceID {
-		s.writeAuthError(w, auth.ErrBadSignature, now)
+		s.authFailed(w, r, auth.ErrBadSignature, now)
 		return
 	}
 	if err := s.verifier.Verify(hdr, r, body, pub, now); err != nil {
-		s.writeAuthError(w, err, now)
+		s.authFailed(w, r, err, now)
 		return
 	}
 	day := store.Day(now)
@@ -70,7 +76,7 @@ func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
 		WriteError(w, http.StatusInsufficientStorage, "server_full")
 		return
 	case errors.Is(err, store.ErrKeyMismatch):
-		s.writeAuthError(w, auth.ErrBadSignature, now)
+		s.authFailed(w, r, auth.ErrBadSignature, now)
 		return
 	case err != nil:
 		s.internalError(w, "register")
@@ -94,7 +100,8 @@ func (s *Server) handleDeleteDevice(w http.ResponseWriter, r *http.Request, req 
 		return
 	}
 	s.seen.forget(req.dev.ID)
-	// 커밋 뒤에 부른다(S1b: blob 파일 삭제·ws 닫기).
+	// 커밋 뒤에 부른다: 실시간 연결 닫기·blob 파일 삭제.
+	s.DeviceDeleted(req.dev.ID, blobIDs)
 	if s.cfg.OnDeviceDeleted != nil {
 		s.cfg.OnDeviceDeleted(req.dev.ID, blobIDs)
 	}

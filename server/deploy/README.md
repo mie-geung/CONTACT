@@ -1,0 +1,97 @@
+# CONTACT 서버 설치 (라즈베리파이)
+
+이 폴더의 파일로 라즈베리파이(64비트 리눅스)에 우체통 서버를 올린다. 바깥에서는 Cloudflare Tunnel(cloudflared)로만 들어온다.
+
+| 파일 | 놓을 곳 |
+|---|---|
+| `contact-server.service` | `/etc/systemd/system/contact-server.service` |
+| `config.example.json` | `/etc/contact/config.json` (root 소유, 0644) |
+| `cloudflared-config.example.yml` | `/etc/cloudflared/config.yml` |
+
+## 1. 빌드 (개발 컴퓨터에서)
+
+```sh
+cd server
+GOOS=linux GOARCH=arm64 CGO_ENABLED=0 \
+  go build -ldflags "-X main.buildTime=$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+  -o contact-server ./cmd/contact-server
+```
+
+`-X main.buildTime=…`을 넣으면 서버가 "시계가 이 시각보다 이르면 시작하지 않음"의 기준으로 쓴다(넣지 않으면 2026-12-01).
+
+## 2. 복사
+
+```sh
+scp contact-server pi:/tmp/
+ssh pi 'sudo install -m 0755 -o root -g root /tmp/contact-server /usr/local/bin/contact-server'
+ssh pi 'sudo install -d -m 0755 -o root -g root /etc/contact'
+scp deploy/config.example.json pi:/tmp/config.json
+ssh pi 'sudo install -m 0644 -o root -g root /tmp/config.json /etc/contact/config.json'
+```
+
+- `/etc/contact/config.json`에는 비밀이 없다. root 소유 0644 이고, 서비스는 `ProtectSystem=strict`라 읽기만 한다.
+- 알림(APNs/FCM) 비밀 파일은 S10에서 `LoadCredential=`로 넣는다(이 파일에 두지 않는다).
+
+## 3. 시계 동기화 확인
+
+라즈베리파이는 시계 칩(RTC)이 없어 부팅 직후 시계가 틀릴 수 있다. 시계가 틀리면 봉투 만료 시각이 틀리고 청소가 엉뚱하게 돈다. 서버는 시계가 빌드 시각보다 이르면 시작하지 않는다(종료 코드 1).
+
+```sh
+timedatectl                       # "System clock synchronized: yes" 인지 확인
+sudo systemctl enable --now systemd-timesyncd
+sudo systemctl enable systemd-time-wait-sync.service   # time-sync.target 이 실제 동기화를 기다리게
+```
+
+`systemd-time-wait-sync.service`를 켜지 않으면 서비스 파일의 `After=time-sync.target`이 동기화를 기다리지 않는다.
+
+## 4. 서비스
+
+```sh
+sudo cp deploy/contact-server.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now contact-server
+systemctl status contact-server
+curl -s http://127.0.0.1:8080/healthz      # ok
+```
+
+- `DynamicUser=yes`: 고정 계정 없이 매번 임시 사용자로 돈다. 데이터는 `/var/lib/contact`(`StateDirectory=contact`, `StateDirectoryMode=0700`)에만 쓴다.
+- 로그: `journalctl -u contact-server`. 시작·종료, 청소 건수, 오류 종류만 남는다(IP·경로·ID·내용 없음).
+
+### 메모리 한도
+
+`MemoryMax=512M`, `Environment=GOMEMLIMIT=384MiB`(Go 런타임이 이 환경 변수를 직접 읽는다 — 손으로 띄울 때는 한도 없음). 정상 부하의 끝에서 쓰는 양 어림:
+
+| 쓰는 곳 | 최악 어림 |
+|---|---|
+| nonce 캐시 100만 개 | ≈ 80MB |
+| 동시 가져오기 32개 × ≈2.3MB | ≈ 75MB |
+| 실시간 연결 2,000 × 64KiB | ≈ 128MB |
+| 요청 제한 표(표마다 최대 10만 열쇠) + SQLite 캐시 + 그 밖 | 수십 MB |
+| 합계 | ≈ 300MB 남짓 |
+
+256M로는 끝에서 메모리 부족으로 죽을 수 있어 512M로 잡았다. 라즈베리파이 1GB 이상이면 충분하다.
+
+## 5. Cloudflare Tunnel
+
+```sh
+cloudflared tunnel login
+cloudflared tunnel create contact
+# deploy/cloudflared-config.example.yml 을 /etc/cloudflared/config.yml 로 복사하고 <TUNNEL_ID>·호스트 이름을 바꾼다.
+cloudflared tunnel route dns contact contact.example.com
+sudo cloudflared service install
+```
+
+- cloudflared 는 `http://127.0.0.1:8080`(서버 설정 `addr`과 같은 주소)으로 넘긴다.
+- **`trust_cf_header: true`를 꼭 켠다.** 꺼져 있으면 모든 요청이 cloudflared 의 주소 127.0.0.1 하나로 보여, IP별 요청 제한이 사실상 서버 전체 제한이 된다(한 사람이 모두를 막을 수 있음).
+- `trust_cf_header`는 `addr`이 루프백(127.0.0.1·::1·localhost)일 때만 켜진다(아니면 시작하지 않음, 종료 코드 2).
+- 주의: 루프백이라도 **같은 기계의 다른 프로그램**은 127.0.0.1:8080 에 바로 붙어 `CF-Connecting-IP`를 마음대로 적을 수 있다. 이 기계에 남이 만든 프로그램·다른 사용자를 두지 않는다.
+
+## 6. 운영 안내
+
+- **IPv6 이동통신망**: 통신사가 한 IPv6 /48 묶음을 많은 가입자에게 나눠 주는 일이 있다. 기기 등록에 429(`rate_limited`)가 잦으면 `rate_devices_per_hour_48`(기본 30)을 올린다. 사진이 자주 막히면 `rate_blob_bytes_per_hour_48`(기본 1GiB)도 본다.
+- **서명 실패 한도**(`rate_auth_failures_per_minute`, IP(/64)당 기본 60회/분): 틀린 서명·없는 기기·재전송(401)만 센다. 다 쓰면 그 IP 의 서명 요청은 DB 를 보기 전에 429 를 받는다. 정상 앱은 거의 실패하지 않으므로, 한 회선 뒤에 앱이 아주 많은 곳(회사 NAT 등)에서 429 가 잦을 때만 올린다. 시계가 틀린 앱(`clock_skew`)은 세지 않는다.
+- **로그 "nonce 캐시 넘침 버린수=N"**: 재전송 방지용 기억(최대 100만 개)이 넘쳐 11분이 되기 전에 지운 기록이 있다는 뜻이다(10분에 한 번까지 찍힘). 정상 부하에서는 나오지 않는다. 계속 나오면 아주 많은 기기가 한도까지 요청하고 있다는 뜻이니 원인을 살핀다(받아들인 한계, PROTOCOL 4.2).
+- **로그 "배달 대기열이 꽉 차 버린 알림"**: 새 봉투 즉시 알림 일부를 버렸다. 앱은 열 때·실시간 연결 때 가져오므로 메시지는 잃지 않는다.
+- **로그 "blob 폴더에 서버가 만들지 않은 항목이 있음"**: `blobs` 폴더에 서버가 만들지 않은 이름이 있다. 서버는 건드리지 않는다. 손으로 넣은 것이면 지운다.
+- 시계: `timedatectl`로 동기화를 가끔 확인한다.
+- 백업: 서버는 시간이 지나면 지워지는 것만 갖고 있어 백업이 필요 없다. 백업을 두면 "흔적이 남지 않는다"는 약속이 깨진다.
