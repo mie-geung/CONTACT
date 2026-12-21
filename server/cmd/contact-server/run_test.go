@@ -14,6 +14,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/mie-geung/contact/server/internal/config"
 )
 
 // syncBuffer 는 여러 고루틴이 같이 써도 안전한 버퍼다(race 검사용).
@@ -294,5 +296,17 @@ func TestRunSignal(t *testing.T) {
 	}
 	if !strings.Contains(stdout.String(), "종료") {
 		t.Errorf("stdout = %q", stdout.String())
+	}
+}
+
+// TestLimitsFromWSPerIP: 설정 max_ws_per_ip 가 서버의 IP별 실시간 연결 한도로 넘어간다(S1b 넓은 검정 1번).
+func TestLimitsFromWSPerIP(t *testing.T) {
+	c := config.Default()
+	if got := limitsFrom(c); got.WSPerIP != 50 || got.ConcurrentPerIP != 20 {
+		t.Fatalf("WSPerIP = %d ConcurrentPerIP = %d", got.WSPerIP, got.ConcurrentPerIP)
+	}
+	c.MaxWSPerIP = 7
+	if got := limitsFrom(c); got.WSPerIP != 7 {
+		t.Fatalf("WSPerIP = %d", got.WSPerIP)
 	}
 }

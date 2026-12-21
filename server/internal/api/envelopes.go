@@ -76,7 +76,7 @@ func (s *Server) handleSendEnvelope(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// 배달 토큰(404). 기기가 없어도 가짜 해시와 비교해 걸리는 시간을 비슷하게 한다.
-	dev, err := s.st.GetDevice(r.Context(), to)
+	dev, err := s.getDevice(r.Context(), to)
 	if err != nil {
 		s.internalError(w, "get_device")
 		return
@@ -102,6 +102,10 @@ func (s *Server) handleSendEnvelope(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, "disk_usage")
 		return
 	}
+	// blob 파일 합계 + 올리는 중인 예약도 더한다(PROTOCOL 3.2 디스크 한도).
+	if s.cfg.Blobs != nil {
+		used += s.cfg.Blobs.Used()
+	}
 	diskFull := used+int64(len(body)) > s.cfg.DiskLimitBytes
 
 	serverTS := now.UnixMilli()
@@ -122,9 +126,7 @@ func (s *Server) handleSendEnvelope(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, "insert_envelope")
 		return
 	}
-	if s.cfg.OnEnvelope != nil {
-		s.cfg.OnEnvelope(to, expiresAt)
-	}
+	s.envelopeStored(to, expiresAt)
 	writeJSON(w, http.StatusCreated, struct {
 		ID        string `json:"id"`
 		ServerTS  int64  `json:"server_ts"`

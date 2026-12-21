@@ -33,7 +33,7 @@ type Config struct {
 
 	DiskLimitBytes int64 `json:"disk_limit_bytes"` // DB + blob 합계
 	MaxDevices     int   `json:"max_devices"`
-	MaxWSTotal     int   `json:"max_ws_total"` // S1b 에서 씀
+	MaxWSTotal     int   `json:"max_ws_total"` // 실시간 연결, 서버 전체
 
 	// 요청 제한(PROTOCOL 3.6). 이름의 단위가 창(window)이다.
 	RateDevicesPerHour          int `json:"rate_devices_per_hour"`
@@ -50,6 +50,12 @@ type Config struct {
 	RateEnvelopeBytesPerHour   int   `json:"rate_envelope_bytes_per_hour"`    // IP(/64)당 body 바이트
 	RateEnvelopeBytesPerHour48 int   `json:"rate_envelope_bytes_per_hour_48"` // IPv6 /48 묶음당 body 바이트
 	MaxPendingBytes            int64 `json:"max_pending_bytes"`               // 받는 사람별 대기 body 합계
+	// S1b 계획 확인에서 보탬(제안).
+	RateAuthFailuresPerMinute int `json:"rate_auth_failures_per_minute"` // 서명 실패, IP(/64)당
+	RateBlobBytesPerHour      int `json:"rate_blob_bytes_per_hour"`      // blob 바이트, IP(/64)당
+	RateBlobBytesPerHour48    int `json:"rate_blob_bytes_per_hour_48"`   // blob 바이트, IPv6 /48 묶음당
+	// S1b 넓은 검정 1번에서 보탬(제안): 열린 실시간 연결 수, IP(/64)당. 요청 동시 처리 수와 따로 센다.
+	MaxWSPerIP int `json:"max_ws_per_ip"`
 
 	// [S10 자리] 알림 발송 자격 증명. 지금은 읽기만 한다(빈 값 허용).
 	APNSKeyPath        string `json:"apns_key_path"`
@@ -82,6 +88,10 @@ func Default() Config {
 		RateEnvelopeBytesPerHour:    32 << 20,  // 32MiB
 		RateEnvelopeBytesPerHour48:  128 << 20, // 128MiB
 		MaxPendingBytes:             64 << 20,  // 64MiB
+		RateAuthFailuresPerMinute:   60,
+		RateBlobBytesPerHour:        256 << 20, // 256MiB
+		RateBlobBytesPerHour48:      1 << 30,   // 1GiB
+		MaxWSPerIP:                  50,
 	}
 }
 
@@ -184,6 +194,10 @@ func (c Config) Validate() error {
 		"rate_envelope_bytes_per_hour":      int64(c.RateEnvelopeBytesPerHour),
 		"rate_envelope_bytes_per_hour_48":   int64(c.RateEnvelopeBytesPerHour48),
 		"max_pending_bytes":                 c.MaxPendingBytes,
+		"rate_auth_failures_per_minute":     int64(c.RateAuthFailuresPerMinute),
+		"rate_blob_bytes_per_hour":          int64(c.RateBlobBytesPerHour),
+		"rate_blob_bytes_per_hour_48":       int64(c.RateBlobBytesPerHour48),
+		"max_ws_per_ip":                     int64(c.MaxWSPerIP),
 	}
 	for name, v := range positive {
 		if v <= 0 {

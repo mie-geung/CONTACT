@@ -165,3 +165,23 @@ func TestConcurrentCounter(t *testing.T) {
 		t.Fatalf("다 돌려줬는데 남음: %d", c.Len())
 	}
 }
+
+func TestPeekCharge(t *testing.T) {
+	l := NewLimiter(Rule{Count: 3, Window: time.Minute}, 10)
+	now := time.Unix(1_800_000_000, 0)
+	if ok, _ := l.Peek("a", now); !ok || l.Len() != 0 {
+		t.Fatal("없는 열쇠 Peek 이 거절하거나 칸을 만듦")
+	}
+	for i := 0; i < 3; i++ {
+		l.Charge("a", now)
+	}
+	ok, ra := l.Peek("a", now)
+	if ok || ra < 1 {
+		t.Fatalf("다 쓴 뒤 Peek = %v %d", ok, ra)
+	}
+	l.Charge("a", now) // 0 에서 멈춤(음수로 가지 않음)
+	now = now.Add(20 * time.Second)
+	if ok, _ := l.Peek("a", now); !ok {
+		t.Fatal("20초 뒤 하나가 다시 차지 않음")
+	}
+}

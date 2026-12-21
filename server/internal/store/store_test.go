@@ -45,7 +45,7 @@ func TestSchema(t *testing.T) {
 	s := openTest(t)
 	ctx := context.Background()
 	var v int
-	if err := s.r.QueryRowContext(ctx, `PRAGMA user_version`).Scan(&v); err != nil || v != 1 {
+	if err := s.r.QueryRowContext(ctx, `PRAGMA user_version`).Scan(&v); err != nil || v != SchemaVersion {
 		t.Fatalf("user_version = %d %v", v, err)
 	}
 	// 표는 정확히 4개(+ AUTOINCREMENT 가 쓰는 sqlite_sequence).
@@ -69,7 +69,7 @@ func TestSchema(t *testing.T) {
 			t.Fatalf("표 = %v", names)
 		}
 	}
-	for _, idx := range []string{"envelopes_to_seq", "envelopes_expires", "blobs_to", "blobs_expires", "invites_expires", "invites_owner"} {
+	for _, idx := range []string{"envelopes_to_rseq", "envelopes_expires", "blobs_to", "blobs_expires", "invites_expires", "invites_owner"} {
 		var n int
 		s.r.QueryRowContext(ctx, `SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name = ?`, idx).Scan(&n)
 		if n != 1 {
@@ -89,7 +89,13 @@ func TestSchema(t *testing.T) {
 	if _, err := s.r.ExecContext(ctx, `DELETE FROM devices`); err == nil {
 		t.Fatal("읽기 연결로 쓰기가 됨")
 	}
-	// 다시 열어도 그대로(판 1).
+	// 판 1의 (to_id, seq) 색인은 판 2에서 지워진다.
+	var old int
+	s.r.QueryRowContext(ctx, `SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name = 'envelopes_to_seq'`).Scan(&old)
+	if old != 0 {
+		t.Error("envelopes_to_seq 색인이 남아 있음")
+	}
+	// 다시 열어도 그대로(판 2).
 	path := s.Path()
 	s.Close(ctx)
 	s2, err := Open(ctx, path)
@@ -105,7 +111,7 @@ func TestNewerSchemaRefused(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s.w.Exec(`PRAGMA user_version = 2`)
+	s.w.Exec(`PRAGMA user_version = 3`)
 	s.Close(context.Background())
 	if _, err := Open(context.Background(), path); !errors.Is(err, ErrNewerSchema) {
 		t.Fatalf("err = %v", err)

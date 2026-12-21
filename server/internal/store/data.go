@@ -3,10 +3,31 @@ package store
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"database/sql"
+	"encoding/binary"
 	"errors"
 	"time"
 )
+
+// SeqStartMax 는 새 기기의 seq 시작 값 상한(제외)이다: 1 ≤ 시작 < 2^40.
+// 2^53 보다 훨씬 작아 어느 언어의 정수(Dart·JS 포함)로도 안전하다.
+const SeqStartMax = int64(1) << 40
+
+// randomSeqStart 는 새 기기의 next_seq 시작 값을 crypto/rand 로 고른다(1 이상 2^40 미만).
+// 서버 DB 를 누가 보더라도 "이 기기가 지금까지 받은 봉투 수"를 알 수 없게 한다(PROTOCOL 3.2).
+func randomSeqStart() int64 {
+	var b [8]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		panic("store: 난수를 만들 수 없음")
+	}
+	// 아래 40비트만 쓴다(2^40 은 2의 거듭제곱이라 치우침이 없음). 0 이 나오면 1.
+	v := int64(binary.BigEndian.Uint64(b[:]) & uint64(SeqStartMax-1))
+	if v == 0 {
+		v = 1
+	}
+	return v
+}
 
 // Day 는 UTC 날짜를 정수(1970-01-01 부터 지난 날 수)로 바꾼다. last_seen_day 에 쓴다.
 func Day(t time.Time) int64 {
@@ -56,7 +77,7 @@ func (s *Store) RegisterDevice(ctx context.Context, id, signPub, deliveryHash []
 	if n >= maxDevices {
 		return false, ErrServerFull
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO devices (id, sign_pub, delivery_hash, last_seen_day) VALUES (?, ?, ?, ?)`, id, signPub, deliveryHash, day); err != nil {
+	if _, err := tx.ExecContext(ctx, `INSERT INTO devices (id, sign_pub, delivery_hash, last_seen_day, next_seq) VALUES (?, ?, ?, ?, ?)`, id, signPub, deliveryHash, day, randomSeqStart()); err != nil {
 		return false, err
 	}
 	return true, tx.Commit()
@@ -204,14 +225,14 @@ func (s *Store) InactiveDevices(ctx context.Context, beforeDay int64) ([][]byte,
 
 // Envelope 는 envelopes 표 한 줄이다.
 type Envelope struct {
-	Seq       int64
+	Seq       int64 // 받는 기기 안의 번호(rseq, PROTOCOL 3.2)
 	ID        []byte
 	Body      []byte
 	ServerTS  int64
 	ExpiresAt int64
 }
 
-// InsertEnvelope 는 봉투를 저장하고 seq 를 돌려준다.
+// InsertEnvelope 는 봉투를 저장하고 seq(받는 기기 안의 번호 rseq)를 돌려준다.
 // 받는 기기가 없으면(그 사이 지워짐) ErrUnknownRecipient, 살아 있는 대기 봉투가 maxPending 개이거나
 // 대기 봉투 body 합계 + 이번 body 가 maxPendingBytes 를 넘으면 ErrMailboxFull,
 // 그다음 diskFull(부르는 쪽이 트랜잭션 밖에서 잰 디스크 한도 초과)이면 ErrServerFull — 이 순서(PROTOCOL 3.2).
@@ -245,26 +266,26 @@ func (s *Store) InsertEnvelope(ctx context.Context, to, id, body []byte, serverT
 	if diskFull {
 		return 0, ErrServerFull
 	}
-	res, err := tx.ExecContext(ctx, `INSERT INTO envelopes (id, to_id, body, server_ts, expires_at) VALUES (?, ?, ?, ?, ?)`, id, to, body, serverTS, expiresAt)
-	if err != nil {
+	// 받는 기기의 번호를 하나 늘리고 그 값을 이 봉투의 seq 로 쓴다(같은 트랜잭션 — 줄지 않고 겹치지 않음).
+	var rseq int64
+	if err := tx.QueryRowContext(ctx, `UPDATE devices SET next_seq = next_seq + 1 WHERE id = ? RETURNING next_seq`, to).Scan(&rseq); err != nil {
 		return 0, err
 	}
-	seq, err := res.LastInsertId()
-	if err != nil {
+	if _, err := tx.ExecContext(ctx, `INSERT INTO envelopes (id, to_id, body, server_ts, expires_at, rseq) VALUES (?, ?, ?, ?, ?, ?)`, id, to, body, serverTS, expiresAt, rseq); err != nil {
 		return 0, err
 	}
-	return seq, tx.Commit()
+	return rseq, tx.Commit()
 }
 
-// FetchEnvelopes 는 받는 사람 to 의 살아 있는 봉투를 seq > after 부터 limit 개 돌려준다.
+// FetchEnvelopes 는 받는 사람 to 의 살아 있는 봉투를 seq(rseq) > after 부터 limit 개 돌려준다.
 // more 는 그 뒤에 더 있는지다.
 // maxBytes > 0 이면 body 합계가 maxBytes 를 넘지 않을 만큼만 담는다(첫 봉투 하나는 크기와 상관없이 담음).
 // 남은 것이 있으면 more=true — 한 번의 가져오기가 메모리를 크게 잡지 않게(S1a 넓은 검정 1번).
 func (s *Store) FetchEnvelopes(ctx context.Context, to []byte, after int64, limit int, now int64, maxBytes int64) ([]Envelope, bool, error) {
 	rows, err := s.r.QueryContext(ctx,
-		`SELECT seq, id, body, server_ts, expires_at FROM envelopes
-		 WHERE to_id = ? AND seq > ? AND expires_at > ?
-		 ORDER BY seq ASC LIMIT ?`, to, after, now, limit+1)
+		`SELECT rseq, id, body, server_ts, expires_at FROM envelopes
+		 WHERE to_id = ? AND rseq > ? AND expires_at > ?
+		 ORDER BY rseq ASC LIMIT ?`, to, after, now, limit+1)
 	if err != nil {
 		return nil, false, err
 	}

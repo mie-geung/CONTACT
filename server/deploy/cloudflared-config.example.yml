@@ -1,0 +1,11 @@
+# cloudflared(Cloudflare Tunnel) 설정 예시. /etc/cloudflared/config.yml 에 둔다.
+# <TUNNEL_ID> 와 contact.example.com 은 자기 값으로 바꾼다.
+tunnel: <TUNNEL_ID>
+credentials-file: /etc/cloudflared/<TUNNEL_ID>.json
+
+ingress:
+  # 서버 config.json 의 "addr"(127.0.0.1:8080)와 같은 주소여야 한다.
+  - hostname: contact.example.com
+    service: http://127.0.0.1:8080
+  # 그 밖의 호스트 이름은 모두 404.
+  - service: http_status:404
