@@ -22,7 +22,9 @@ type Cleaner struct {
 	Clock clock.Clock
 	// OnDeviceDeleted 는 오래 안 쓴 기기를 지운 뒤(커밋 뒤) 기기마다 불린다(S1b: ws 닫기·blob 파일 삭제).
 	OnDeviceDeleted func(id []byte, blobIDs [][]byte)
-	Log             *slog.Logger
+	// OnBlobsDeleted 는 만료 blob 행을 지운 뒤(커밋 뒤) 불린다: 파일을 지운다(S1b).
+	OnBlobsDeleted func(blobIDs [][]byte)
+	Log            *slog.Logger
 
 	mu             sync.Mutex
 	lastCheckpoint time.Time
@@ -33,12 +35,14 @@ type Cleaner struct {
 // CleanupResult 는 한 번 청소한 결과(개수만)다.
 type CleanupResult struct {
 	Envelopes    int64
+	Blobs        int
+	Invites      int64
 	Devices      int
 	Checkpointed bool
 }
 
 // CleanupOnce 는 지금(now) 해야 할 청소를 한 번 한다. 테스트는 루프 대신 이것을 직접 부른다.
-//   - 늘: 만료 봉투 삭제
+//   - 늘: 만료 봉투 삭제, 만료 blob 행 삭제(커밋 뒤 파일 삭제), 만료 초대 삭제
 //   - 날짜가 바뀌었으면(처음 한 번 포함): last_seen_day 가 90일 지난 기기 삭제
 //   - 마지막 checkpoint 뒤 10분이 지났으면(처음 한 번 포함): wal_checkpoint(TRUNCATE)
 func (c *Cleaner) CleanupOnce(ctx context.Context, now time.Time) (CleanupResult, error) {
@@ -50,6 +54,20 @@ func (c *Cleaner) CleanupOnce(ctx context.Context, now time.Time) (CleanupResult
 		return res, err
 	}
 	res.Envelopes = n
+
+	blobIDs, err := c.Store.DeleteExpiredBlobs(ctx, now.UnixMilli())
+	if err != nil {
+		return res, err
+	}
+	res.Blobs = len(blobIDs)
+	if len(blobIDs) > 0 && c.OnBlobsDeleted != nil {
+		c.OnBlobsDeleted(blobIDs)
+	}
+	inv, err := c.Store.DeleteExpiredInvites(ctx, now.UnixMilli())
+	if err != nil {
+		return res, err
+	}
+	res.Invites = inv
 
 	day := Day(now)
 	if !c.purgedOnce || day != c.lastPurgeDay {
@@ -115,8 +133,8 @@ func (c *Cleaner) runOnce(ctx context.Context) {
 		}
 		return
 	}
-	if res.Envelopes > 0 || res.Devices > 0 {
+	if res.Envelopes > 0 || res.Devices > 0 || res.Blobs > 0 || res.Invites > 0 {
 		// 개수만 남긴다(ID·내용 없음).
-		c.Log.Info("청소", "envelopes", res.Envelopes, "devices", res.Devices)
+		c.Log.Info("청소", "envelopes", res.Envelopes, "blobs", res.Blobs, "invites", res.Invites, "devices", res.Devices)
 	}
 }

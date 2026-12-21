@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/mie-geung/contact/server/internal/auth"
+	"github.com/mie-geung/contact/server/internal/blob"
 	"github.com/mie-geung/contact/server/internal/clock"
 	"github.com/mie-geung/contact/server/internal/store"
 	"github.com/mie-geung/contact/server/internal/strict"
@@ -49,11 +50,12 @@ type envCall struct {
 
 // env 는 실제 SQLite(임시 폴더)와 가짜 시계로 띄운 API 서버다.
 type env struct {
-	t    testing.TB
-	srv  *Server
-	st   *store.Store
-	clk  *clock.Fake
-	logs *syncBuf
+	t     testing.TB
+	srv   *Server
+	st    *store.Store
+	clk   *clock.Fake
+	logs  *syncBuf
+	blobs *blob.Store
 
 	mu        sync.Mutex
 	enveloped []envCall
@@ -69,9 +71,18 @@ func newEnv(t testing.TB, mutate func(*Config)) *env {
 	}
 	t.Cleanup(func() { st.Close(context.Background()) })
 	e := &env{t: t, st: st, clk: clock.NewFake(fakeNow), logs: &syncBuf{}}
+	blobs, err := blob.Open(filepath.Join(t.TempDir(), "blobs"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := blobs.Reconcile(nil); err != nil {
+		t.Fatal(err)
+	}
+	e.blobs = blobs
 	cfg := Config{
 		Clock: e.clk,
 		Store: st,
+		Blobs: blobs,
 		Log:   slog.New(slog.NewTextHandler(e.logs, &slog.HandlerOptions{Level: slog.LevelInfo})),
 		OnEnvelope: func(to []byte, exp int64) {
 			e.mu.Lock()
@@ -88,6 +99,11 @@ func newEnv(t testing.TB, mutate func(*Config)) *env {
 		mutate(&cfg)
 	}
 	e.srv = New(cfg)
+	// 등록 순서의 반대로 불린다: 실시간 연결·배달 고루틴을 DB 닫기 전에 멈춘다.
+	t.Cleanup(func() {
+		e.srv.CloseRealtime()
+		e.srv.StopDispatcher()
+	})
 	return e
 }
 

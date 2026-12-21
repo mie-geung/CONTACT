@@ -16,10 +16,13 @@ import (
 	"time"
 
 	"github.com/mie-geung/contact/server/internal/api"
+	"github.com/mie-geung/contact/server/internal/blob"
 	"github.com/mie-geung/contact/server/internal/clock"
 	"github.com/mie-geung/contact/server/internal/config"
+	"github.com/mie-geung/contact/server/internal/push"
 	"github.com/mie-geung/contact/server/internal/ratelimit"
 	"github.com/mie-geung/contact/server/internal/store"
+	"github.com/mie-geung/contact/server/internal/ws"
 )
 
 // 종료 신호를 받은 뒤 처리 중인 요청을 기다려 주는 최대 시간.
@@ -133,8 +136,9 @@ func fixedErrorLog(logger *slog.Logger) *log.Logger {
 
 // runOpts 는 시험에서 바꿀 수 있는 것들이다.
 type runOpts struct {
-	clock clock.Clock    // 비어 있으면 실제 시계
-	ready func(net.Addr) // 실제로 받기 시작한 주소를 알려 줌(빈 포트를 쓰는 시험용)
+	clock    clock.Clock    // 비어 있으면 실제 시계
+	ready    func(net.Addr) // 실제로 받기 시작한 주소를 알려 줌(빈 포트를 쓰는 시험용)
+	notifier push.Notifier  // 비어 있으면 NoopNotifier(S10 전)
 }
 
 // run 은 서버를 띄우고, ctx 가 끝나거나 SIGINT·SIGTERM 을 받으면 깔끔히 멈춘다.
@@ -147,9 +151,9 @@ func runWithReady(ctx context.Context, args []string, stdout, stderr io.Writer, 
 	return runWith(ctx, args, stdout, stderr, runOpts{ready: ready})
 }
 
-// runWith 는 설정 → 시계 확인 → umask 0077 → 폴더 확인 → store 열기 → 청소 시작 → http 서버 순서로 띄운다.
-// 종료 순서: 신호 → srv.Shutdown(처리 중 요청을 10초까지 기다림) → 청소 루프 멈춤
-// → wal_checkpoint(TRUNCATE) → DB 닫기.
+// runWith 는 설정 → 시계 확인 → umask 0077 → 폴더 확인 → store 열기 → blob 폴더 맞추기 → 청소 시작 → http 서버 순서로 띄운다.
+// 종료 순서: 신호 → srv.Shutdown(처리 중 요청을 10초까지 기다림, RegisterOnShutdown 으로 실시간 연결 모두 닫기)
+// → OnEnvelope 배달 고루틴 멈춤 → 청소 루프 멈춤 → wal_checkpoint(TRUNCATE) → DB 닫기.
 func runWith(ctx context.Context, args []string, stdout, stderr io.Writer, opts runOpts) error {
 	cfg, err := config.Load(args, stderr)
 	if err != nil {
@@ -200,13 +204,21 @@ func runWith(ctx context.Context, args []string, stdout, stderr io.Writer, opts 
 	}
 	defer closeStore()
 
+	// blob 폴더: tmp 비우기 → 행과 파일 맞추기(고아 파일 삭제, 파일이 없거나 크기가 다른 행 삭제).
+	blobs, err := blob.Open(cfg.BlobDir, logger)
+	if err != nil {
+		return err
+	}
+	if err := reconcileBlobs(ctx, st, blobs); err != nil {
+		return err
+	}
+
 	ln, err := net.Listen("tcp", cfg.Addr)
 	if err != nil {
 		// 플래그 모양은 맞지만 환경 문제(포트를 이미 씀·권한 없음)이므로 "잘못된 사용"(2)이 아닌 일반 오류(1).
 		return fmt.Errorf("-addr %s 에서 받을 수 없습니다: %w", cfg.Addr, err)
 	}
 
-	cleaner := &store.Cleaner{Store: st, Clock: clk, Log: logger}
 	handler := api.New(api.Config{
 		Clock:           clk,
 		Store:           st,
@@ -216,11 +228,25 @@ func runWith(ctx context.Context, args []string, stdout, stderr io.Writer, opts 
 		MaxDevices:      cfg.MaxDevices,
 		DiskLimitBytes:  cfg.DiskLimitBytes,
 		MaxPendingBytes: cfg.MaxPendingBytes,
+		Blobs:           blobs,
+		Notifier:        opts.notifier,
+		WS:              ws.Options{MaxTotal: cfg.MaxWSTotal},
 	})
+	// 배달 고루틴은 api.New 가 시작했다. 어떤 길로 끝나든 DB 를 닫기 전에 멈춘다(여러 번 불러도 됨).
+	defer handler.StopDispatcher()
+	cleaner := &store.Cleaner{
+		Store: st, Clock: clk, Log: logger,
+		// 90일 미사용 기기 삭제 뒤: 실시간 연결 닫기·blob 파일 삭제.
+		OnDeviceDeleted: handler.DeviceDeleted,
+		// 만료 blob 행 삭제 뒤: 파일 삭제.
+		OnBlobsDeleted: blobs.Remove,
+	}
 	// 처리 중인 요청 수를 센다: 강제 종료(srv.Close)는 처리 함수가 끝나기를 기다리지 않으므로
 	// DB 를 닫기 전에 따로 기다린다(S1a 넓은 검정 10번).
 	inflight := &inflightCounter{}
 	srv := newServer(inflight.wrap(handler), fixedErrorLog(logger))
+	// 가로챈(hijack) 실시간 연결은 Shutdown 이 기다리지도 닫지도 않으므로 따로 닫는다.
+	srv.RegisterOnShutdown(handler.CloseRealtime)
 
 	cleanCtx, stopCleaner := context.WithCancel(context.WithoutCancel(ctx))
 	cleanerDone := make(chan struct{})
@@ -246,6 +272,8 @@ func runWith(ctx context.Context, args []string, stdout, stderr io.Writer, opts 
 	select {
 	case err := <-serveErr:
 		// 멈추라고 하지 않았는데 끝났다 = 오류.
+		handler.CloseRealtime()
+		handler.StopDispatcher()
 		stopCleaning()
 		return fmt.Errorf("서버가 멈췄습니다: %w", err)
 	case <-ctx.Done():
@@ -259,6 +287,9 @@ func runWith(ctx context.Context, args []string, stdout, stderr io.Writer, opts 
 	if !inflight.wait(inflightWait) {
 		logger.Warn("종료 단계: 끝나지 않은 요청이 남은 채로 DB 를 닫음")
 	}
+	// 배달 고루틴을 청소 루프·DB 보다 먼저 멈춘다(Notifier 가 닫힌 DB 를 읽지 않게).
+	handler.StopDispatcher()
+	logger.Info("종료 단계", "step", "배달 멈춤")
 	stopCleaning()
 	logger.Info("종료 단계", "step", "청소 멈춤")
 	if err := closeStore(); err != nil {
@@ -284,17 +315,41 @@ func limitsFrom(c config.Config) api.Limits {
 		Claim:             ratelimit.Rule{Count: c.RateClaimsPerHour, Window: time.Hour},
 		Signed:            ratelimit.Rule{Count: c.RateSignedPerMinute, Window: time.Minute},
 		ConcurrentPerIP:   c.MaxConcurrentPerIP,
+		WSPerIP:           c.MaxWSPerIP,
 		RegisterIP48:      ratelimit.Rule{Count: c.RateDevicesPerHour48, Window: time.Hour},
 		RegisterGlobal:    ratelimit.Rule{Count: c.RateDevicesTotalPerHour, Window: time.Hour},
 		EnvelopeBytesIP:   ratelimit.Rule{Count: c.RateEnvelopeBytesPerHour, Window: time.Hour},
 		EnvelopeBytesIP48: ratelimit.Rule{Count: c.RateEnvelopeBytesPerHour48, Window: time.Hour},
+		AuthFailures:      ratelimit.Rule{Count: c.RateAuthFailuresPerMinute, Window: time.Minute},
+		BlobBytesIP:       ratelimit.Rule{Count: c.RateBlobBytesPerHour, Window: time.Hour},
+		BlobBytesIP48:     ratelimit.Rule{Count: c.RateBlobBytesPerHour48, Window: time.Hour},
 	}
+}
+
+// reconcileBlobs 는 시작 때 blob 행과 파일을 맞춘다(파일이 없거나 크기가 다른 행은 지움).
+func reconcileBlobs(ctx context.Context, st *store.Store, blobs *blob.Store) error {
+	rows, err := st.ListBlobs(ctx)
+	if err != nil {
+		return fmt.Errorf("blob 행 읽기: %w", err)
+	}
+	in := make([]blob.Row, len(rows))
+	for i, r := range rows {
+		in[i] = blob.Row{ID: r.ID, Size: r.Size}
+	}
+	drop, err := blobs.Reconcile(in)
+	if err != nil {
+		return err
+	}
+	if err := st.DeleteBlobRows(ctx, drop); err != nil {
+		return fmt.Errorf("blob 행 정리: %w", err)
+	}
+	return nil
 }
 
 // shutdownServer 는 새 요청을 받지 않고 처리 중인 요청을 timeout 까지 기다린다.
 // 그때까지 못 끝나면 남은 연결을 강제로 닫고(srv.Close) 오류를 돌려준다.
-// S1b WebSocket 을 붙일 때: 가로챈(hijack) 연결은 Shutdown 이 기다리지도 닫지도 않으므로
-// srv.RegisterOnShutdown 으로 WebSocket 닫기를 꼭 등록한다.
+// 가로챈(hijack) WebSocket 연결은 Shutdown 이 기다리지도 닫지도 않으므로 runWith 가
+// srv.RegisterOnShutdown(handler.CloseRealtime) 으로 닫기를 등록해 둔다.
 func shutdownServer(ctx context.Context, srv *http.Server, timeout time.Duration) error {
 	shutdownCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
