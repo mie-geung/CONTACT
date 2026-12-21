@@ -134,7 +134,7 @@ CONTACT/
 - 서버 → APNs(토큰 기반 .p8, ES256) / FCM HTTP v1(서비스 계정, RS256)에 "새 메시지" 신호만. 자격 증명이 없으면 알림 기능은 꺼진 채로 서버가 정상 동작.
 - **Flutter 플러그인(firebase_messaging, flutter_local_notifications)을 쓰지 않고 작은 네이티브 코드로** (제안):
   - iOS: APNs 토큰만 받는 Swift 몇 줄. Firebase를 iOS에 넣지 않는다(무거운 SDK·설정 파일 불필요).
-  - Android: `firebase-messaging` Gradle 의존성 + Kotlin `FirebaseMessagingService`. Firebase 값은 빌드 설정(gradle 속성)에서 넣어 `google-services.json`·플러그인 없이 초기화 → 설정이 없어도 빌드·실행됨.
+  - Android: `firebase-messaging` Gradle 의존성 + Kotlin `FirebaseMessagingService`. Firebase 값은 빌드 설정(gradle 속성)에서 넣어 `google-services.json`·플러그인 없이 초기화 → 설정이 없어도 빌드·실행됨. (S10 계획 확인) gradle 속성 → `resValue`로 플러그인이 만들던 문자열 자원(`google_app_id` 등)을 직접 만든다(Firebase 공식 문서가 허용하는 방법). 값이 없으면 자원이 없어 알림만 꺼짐.
   - 알림 글은 OS 언어 파일(Android `strings.xml`, iOS `Localizable.strings`)에서 고정 "New message"/"새 메시지". **화면 글자는 arb에만 둔다는 규칙의 유일한 예외**(Flutter가 돌지 않을 때 보여야 하므로).
 - 알림은 하나로 묶는다(같은 collapse/tag). APNs `apns-expiration`·FCM `ttl` = 봉투 만료. 앱을 열면 표시된 알림을 모두 지운다.
 - 한계: 앱을 한 번도 열지 않으면 "New message" 알림 한 줄(내용 없음)은 OS가 지울 때까지 남을 수 있다(THREAT_MODEL에 적음).
@@ -179,11 +179,11 @@ CONTACT/
 | S7 사진 | 고르기·줄이기·EXIF 제거·암호화 올리기·받기·보기 화면 | 왕복 테스트, EXIF 없음, 만료 시 파일 삭제 |
 | S8 시간 | 대화방 시간, 변경 요청/수락/거절/취소 한 줄, 동시 요청 규칙, 새 대화 기본 시간 설정 | 규칙 테스트(양쪽 동시 요청 포함) |
 | S9 캡처 막기 (PR 2개 — S9 계획 확인에서 결정: S9a 네이티브, S9b 캡처 알림 메시지) | S9a: Android FLAG_SECURE, iOS 보안 칸 방식·녹화 감지·캡처 감지·앱 전환 가림, Dart ScreenGuard·가짜, 녹화 가림 덮개, 안내 문구. S9b: 방·사진 보기의 캡처를 상대에게 `screenshot`으로, 받은 쪽 한 줄 | Android·iOS CI 빌드, 채널·위젯 테스트, S9b e2e |
-| S10 알림 | 서버 APNs/FCM 발송(설정 시), 앱 토큰 등록(네이티브), 내용 없는 알림, 알림 지우기 | 가짜 APNs/FCM 단위 테스트, 빌드 |
+| S10 알림 (PR 2개 — S10 계획 확인에서 결정: S10a 서버 발송, S10b 앱) | S10a: 서버 APNs/FCM 발송(설정 시), 기기당 30초 묶기·막히지 않는 발송 일꾼, 무효 토큰 정리, systemd 나가는 연결 풀기·LoadCredential 안내. S10b: 앱 토큰 등록(네이티브), 내용 없는 알림(Android 만료 때 스스로 지움), 알림 지우기, 권한 묻는 때 | S10a: 가짜 APNs/FCM 단위 테스트. S10b: 채널·등록기 테스트, 빌드 |
 | S11 안전·설정 | 설정 화면, 이름 바꾸기(profile), 차단, 신고, 앱 잠금, 안전 번호, 계정 지우기, 사용법, 처리방침·지원 페이지 | 위젯·e2e 테스트 |
 | S12 출시 준비 | 전체 보안 점검, THREAT_MODEL, 라즈베리파이 배포 안내, 실기기 점검표, 스토어 글, 버전 1.0.0 | 최종 검정 통과 |
 
-의존: S0 → S1 → S2 → S3 → S4 → S5 → S6a → S6b → (S7, S8 순서 무관) → S9b → S10 → S11 → S12. S1과 S2는 서로 다른 폴더라 순서만 지키면 된다. S9a는 S4 뒤 언제든(S5와 동시 가능, 대화 화면이 필요 없음), S9b는 S6(a·b)·S7 뒤.
+의존: S0 → S1 → S2 → S3 → S4 → S5 → S6a → S6b → (S7, S8 순서 무관) → S9b → S10 → S11 → S12. S1과 S2는 서로 다른 폴더라 순서만 지키면 된다. S9a는 S4 뒤 언제든(S5와 동시 가능, 대화 화면이 필요 없음), S9b는 S6(a·b)·S7 뒤. S10a(서버만)는 S6a와 동시 가능, S10b는 S6a 뒤.
 
 ## 4. 진행 방식
 `docs/PROCESS.md` 참고. 단계마다 ① 계획 확인 → ② 개발 → ③ 넓은 검정(`docs/verification/PERSPECTIVES.md`의 관점 목록) → (고침) → ④ 최종 검정 → 머지 → 다음 단계.
@@ -207,3 +207,4 @@ CONTACT/
 13. (S5 계획 확인) 호스팅 기본을 B로(`CONTACT_WEB_BASE` 비면 서버 주소 + `/contact`), 웹 경로 `/contact` 고정, 동시 연결·재연결 때 방 시간 맞추기.
 14. (S9 계획 확인) S9를 S9a(네이티브·덮개, S5와 동시)·S9b(캡처 알림 메시지, S6·S7 뒤)로 나눔. iOS 보안 칸 방식 구현 방법(FlutterView 레이어만, 이름으로 찾기·되돌리기, 빌드 스위치)과 위험을 명세.
 15. (S6 계획 확인) S6를 S6a(엔진: DB 2판·실시간·보내기/받기·지우기)·S6b(화면)로 나눔. outbox 순번 열(S5 F1), too_early 창 고침(S5 F2), 받는 쪽은 보낸 기기 시계 `at`을 표시에도 쓰지 않음, 사라진 대화 줄에 시각을 남기지 않음, 실시간 연결이 있으면 폴링 없음(없을 때 10초).
+16. (S10 계획 확인) S10을 S10a(서버 발송, S6a와 동시)·S10b(앱, S6a 뒤)로 나눔. 발송은 배달 고루틴을 막지 않는 별도 일꾼, 보낸 토큰일 때만 지움, 같은 토큰을 가진 옛 기기 토큰 지움(iPhone 재설치), 비밀 파일은 systemd LoadCredential, iOS sandbox 판별은 서명 프로필로, Android 알림은 봉투 만료 때 스스로 사라짐(setTimeoutAfter).

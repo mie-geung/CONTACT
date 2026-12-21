@@ -75,13 +75,16 @@
 
 ## 4. Apple
 - ☐ 번들 ID `app.mie.contact` 등록, Associated Domains·Push Notifications capability.
-- ☐ APNs 인증 키(.p8)·Key ID·Team ID → 라즈베리파이 서버 설정(파일 권한 600).
+- ☐ APNs 인증 키(.p8)·Key ID(10자)·Team ID(10자) 만들기(Certificates, Identifiers & Profiles → Keys → Apple Push Notifications service). 키를 만들 때 환경을 고르게 되어 있으면 **Sandbox & Production 둘 다**를 고른다(서버는 키 하나로 개발용·배포용 앱 모두에 보냄. 운영 전용 키면 Xcode로 직접 깐 개발 빌드에는 알림이 안 감).
+- ☐ (S10a) 라즈베리파이에 비밀 파일 넣기: `server/deploy/README.md` "알림 켜기" 절에 따라 `/etc/contact/secrets/`에 0600으로 두고 `systemctl edit contact-server`로 `LoadCredential` 두 줄, config.json 에 `apns_key_path`·`apns_key_id`·`apns_team_id`·`apns_topic`(app.mie.contact)·`fcm_credentials_path`. 다시 시작 후 로그에 "APNs 켬"·"FCM 켬" 확인.
+- ☐ (S10b 뒤) Push Notifications capability 가 켜진 유료 Apple Developer 계정이어야 Xcode 서명이 된다(무료 개인 팀은 Push 를 쓸 수 없어 서명 실패).
 - ☐ 서명·아카이브·TestFlight·심사 제출(`docs/release.md`).
 - ☐ (S9) iPhone 캡처 막기의 보안 입력 칸 방식은 Apple이 지원하지 않는 비공식 방법이다. 심사에서 2.5.1(API 목적 외 사용)로 거절되면 `app/ios/Runner/Info.plist`의 `ContactSecureLayer`를 false로 바꿔 다시 제출할지 결정(그때도 캡처 알림·녹화 가림·앱 전환 가림은 남음). 자동 검사가 "비공개 API 이름 문자열"(`_UITextLayoutCanvasView` 등)을 이유로 거절해도 같은 방법으로 false 로 바꿔 다시 제출.
 
 ## 5. Google
-- ☐ Firebase 프로젝트, Android 앱(app.mie.contact) 등록 → API 키·앱 ID·프로젝트 ID·발신자 ID를 gradle 속성으로(`docs/release.md`에 방법).
-- ☐ FCM 서비스 계정 JSON → 서버 설정(파일 권한 600).
+- ☐ Firebase 프로젝트, Android 앱(app.mie.contact) 등록 → API 키·앱 ID·프로젝트 ID·발신자 ID를 gradle 속성으로(아래 S10b 줄).
+- ☐ FCM 서비스 계정 JSON(Firebase 콘솔 → 프로젝트 설정 → 서비스 계정 → 새 비공개 키) → 위 Apple 절의 LoadCredential 방법으로 서버에. 이 파일은 비밀번호와 같다(저장소·메신저에 올리지 않음).
+- ☐ (S10b) Android 값 네 개를 내 컴퓨터 `~/.gradle/gradle.properties`(또는 CI 비밀 `ORG_GRADLE_PROJECT_…`)에: `contactFirebaseAppId`(1:…:android:…), `contactFirebaseApiKey`, `contactFirebaseProjectId`, `contactFirebaseSenderId`. Firebase 콘솔의 Android 앱 설정에서 `google-services.json`을 받아 그 안의 값을 옮겨 적으면 된다(파일 자체는 저장소에 넣지 않음). 없으면 Android 알림만 꺼진 채 앱은 정상.
 - ☐ Play Console 등록, 업로드 키·앱 서명, 내부 테스트.
 
 ## 6. 기기 확인
