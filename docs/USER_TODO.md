@@ -1,0 +1,53 @@
+# 사용자 손이 필요한 일
+
+개발 작업자가 대신할 수 없는 일(계정·기기·결정)을 모은다. 단계가 진행되며 계속 갱신한다. ☐ 아직 · ☑ 끝남.
+
+## 1. 결정·확인
+- ☐ 앱 이름 확정(지금은 CONTACT 임시). 정해지면 표시 이름·웹 페이지·스토어 글을 바꿈.
+- ☐ 계획 확인에서 새로 정한 것 확인 (PLAN.md 6장):
+  - 읽음 표시를 v1에서 뺌
+  - 보내기 = 배달 토큰(서명 없음), 봉인 발신자
+  - 초대·처리방침·지원 페이지를 GitHub Pages(`mie-geung.github.io/contact`)로
+  - 만료 시각 규칙(서버 시각·받은 때 중 이른 것, 시계 되감기 막기)
+  - 알림은 네이티브, iOS에 Firebase 없음
+  - 백그라운드 청소 없음(앱을 열 때 청소)
+  - 사라지는 시간 3가지(1시간/24시간/7일), 기본 24시간
+- ☐ Figma에 없는 (제안) 화면·문구 확인:
+  - 빈 대화 목록 문구(S4)
+  - 보내기 실패 표시, "더 보낼 수 없어요" 줄, 모두에게서 지우기 메뉴(S6)
+  - 받기 전 사진 회색 상자(S7)
+  - 시간 시트 여는 위치(방 머리 링), 요청 중일 때 버튼 비활성 이유(S8)
+  - 녹화 중 가림 화면(S9)
+  - 차단 목록, 상대 메뉴(안전 번호·차단·신고), 신고 고르기, 앱 잠금, 알림 안내, 사용법, 모두 지우기(S11)
+  - 사라지기 직전 말풍선 흐림 규칙(마지막 10%)
+  - 앱 아이콘(S12)
+
+## 2. 서버 (라즈베리파이)
+- ☐ 라즈베리파이 64비트 OS 준비, `server/deploy/README.md` 순서대로 설치.
+- ☐ 도메인 하나와 Cloudflare 계정, Cloudflare Tunnel 연결(서버 주소 예: `https://contact.<도메인>`).
+- ☐ 앱 릴리스 빌드에 서버 주소 넣기(`--dart-define=CONTACT_SERVER=…`).
+
+## 3. 웹 페이지 (GitHub Pages)
+- ☐ 공개 저장소 `mie-geung/mie-geung.github.io`(없으면 만들기)에 `web/contact/`를 `/contact/`로, `web/.well-known/`을 루트 `/.well-known/`으로 복사. (비공개 저장소 CONTACT는 무료 Pages를 못 씀. 공개 저장소 이름을 `contact`로 하면 비공개 `CONTACT`와 이름이 겹쳐 만들 수 없음.)
+- ☐ `.nojekyll` 파일을 저장소 루트에 둬야 `.well-known` 폴더가 올라감.
+- ☐ AASA에 Apple Team ID, assetlinks에 Play 앱 서명 인증서 SHA-256 넣기.
+- ☐ App Store·Play 주소가 생기면 초대 페이지 버튼에 넣기.
+
+## 4. Apple
+- ☐ 번들 ID `app.mie.contact` 등록, Associated Domains·Push Notifications capability.
+- ☐ APNs 인증 키(.p8)·Key ID·Team ID → 라즈베리파이 서버 설정(파일 권한 600).
+- ☐ 서명·아카이브·TestFlight·심사 제출(`docs/release.md`).
+
+## 5. Google
+- ☐ Firebase 프로젝트, Android 앱(app.mie.contact) 등록 → API 키·앱 ID·프로젝트 ID·발신자 ID를 gradle 속성으로(`docs/release.md`에 방법).
+- ☐ FCM 서비스 계정 JSON → 서버 설정(파일 권한 600).
+- ☐ Play Console 등록, 업로드 키·앱 서명, 내부 테스트.
+
+## 6. 기기 확인
+- ☐ `docs/device_checklist.md`(S12) 전체, 특히 iPhone 캡처 알림·녹화 가림·보안 칸 가림, 재설치 후 이전 친구가 남지 않는지.
+
+## 7. 그 밖
+- ☐ 지원·신고 메일 주소 정하기.
+- ☐ 개인정보 처리방침 최종 문구 확인.
+- ☐ 출시 전 외부 보안 점검(권장): 암호 조합(X3DH식 시작 + Double Ratchet + 봉인)을 우리가 직접 엮었기 때문.
+- ☐ GitHub 브랜치 보호: main에 `ci-ok` 필수 검사 걸기.

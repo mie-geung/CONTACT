@@ -1,0 +1,414 @@
+# CONTACT 프로토콜 v1
+
+이 문서가 서버·앱 구현의 기준이다. 코드와 이 문서가 다르면 둘 중 하나를 고치는 PR을 낸다(몰래 다르게 두지 않음).
+모든 새 결정은 (제안)이다(계획 확인 2026-12-21).
+
+목차
+1. 공통 규칙
+2. 신분·ID·배달 토큰
+3. 서버 API
+4. 요청 서명
+5. 연결 카드(QR·초대 링크)
+6. 암호 프로토콜(X3DH식 시작, Double Ratchet, 봉인)
+7. 봉투와 내부 형식
+8. 앱 사이 메시지(payload)
+9. 시간·만료 규칙
+10. 시간 변경 상태 기계
+11. 보내기·받기 처리 순서
+12. 안전 번호
+13. 기기 안 저장 형식
+14. 제한 값 한눈에
+
+---
+
+## 1. 공통 규칙
+
+- **b64u**: RFC 4648 §5 base64url, 패딩(`=`) 없음. 받을 때 패딩·공백·다른 알파벳·정규형이 아닌 값(마지막 글자의 남는 비트가 0이 아님)은 거부한다.
+- 정수의 바이트 표기: 빅엔디언(u32 = 4바이트, u64 = 8바이트).
+- 시각: 유닉스 밀리초(정수). JSON에서는 숫자.
+- 문자열 상수는 ASCII 바이트 그대로이고 끝에 0바이트를 붙이지 않는다. `||` 는 바이트 이어 붙이기.
+- 서버 JSON: UTF-8, `Content-Type: application/json`, **모르는 필드가 있으면 400**, 같은 키 두 번이면 400, 깊이 3 넘으면 400.
+- 앱 사이 JSON(8장): 모르는 필드는 무시(앞으로 판 올림 대비), 필수 필드가 없거나 형식이 틀리면 메시지를 버린다.
+- 난수는 모두 OS 보안 난수(Dart `Random.secure()` 를 쓰는 `cryptography` 함수, Go `crypto/rand`).
+- 비밀 값 비교는 일정 시간 비교(Go `subtle.ConstantTimeCompare`, Dart는 `cryptography`의 비교 또는 길이 고정 XOR 누적).
+
+## 2. 신분·ID·배달 토큰
+
+| 이름 | 크기 | 설명 |
+|---|---|---|
+| `sign_pub` / `sign_priv` | 32 / 32(seed) | Ed25519 신분 서명 열쇠 |
+| `dh_pub` / `dh_priv` | 32 / 32 | X25519 신분 교환 열쇠 |
+| `device_id` | 16바이트, 문자열로는 b64u 22글자 | `SHA-256(sign_pub)[0:16]` |
+| `delivery_token` | 32 | 무작위. 친구에게만 줌. 보낼 때 냄 |
+| `delivery_hash` | 32 | `SHA-256(delivery_token)`. 서버는 이것만 저장 |
+| `opk_id` / `opk_pub` | 16 / 32 | 1회용 X25519 열쇠(카드마다 새로) |
+
+`device_id`를 JSON에 쓸 때는 b64u 22글자. 바이너리 형식 안에서는 16바이트 원본.
+
+## 3. 서버 API
+
+기본 주소: 설정값 `CONTACT_SERVER`(예: `https://contact.example.com`). 모든 API는 `/v1/` 아래.
+
+### 3.1 공통 응답
+
+- 모든 응답에 헤더 `X-Contact-Now: <서버 현재 밀리초>`. 앱은 이것으로 시계 차이를 잰다(9장).
+- 오류: 상태 코드 + 본문 `{"error":"<코드>"}`. 추가 필드는 표에 적은 것만.
+- 응답 헤더: `Cache-Control: no-store`, `X-Content-Type-Options: nosniff`. 서버는 HTML을 내보내지 않는다.
+
+| 상태 | 코드 | 언제 |
+|---|---|---|
+| 400 | `bad_request` | 형식 오류, 모르는 필드, 잘못된 b64u, 허용되지 않은 ttl |
+| 401 | `bad_signature` | 서명 헤더 없음·형식 오류·검증 실패 |
+| 401 | `clock_skew` | 시각 차이 5분 초과. 본문에 `"now": <ms>` 추가 |
+| 401 | `replay` | 같은 기기·nonce를 10분 안에 다시 씀 |
+| 401 | `unknown_device` | 서명은 맞지만 등록되지 않은 기기 |
+| 404 | `not_found` | 경로 없음, 내 것이 아니거나 만료된 blob |
+| 404 | `unknown_recipient` | 받는 사람이 없거나 배달 토큰이 틀림(둘을 구분하지 않음) |
+| 404 | `invite_unavailable` | 초대가 없음·만료·이미 쓰임(구분하지 않음) |
+| 405 | `method_not_allowed` | |
+| 409 | `conflict` | 초대 ID 충돌 |
+| 411 | `length_required` | blob 올리기에 Content-Length 없음 |
+| 413 | `too_large` | 본문 한도 초과 |
+| 415 | `unsupported_media_type` | Content-Type 틀림 |
+| 429 | `rate_limited` | 요청 제한. 헤더 `Retry-After: <초>` |
+| 429 | `too_many_invites` | 살아 있는 초대 20개 초과 |
+| 507 | `mailbox_full` | 받는 사람의 대기 봉투 2,000개 또는 사진 200MiB 초과 |
+| 507 | `server_full` | 서버 전체 디스크 한도 초과 |
+| 500 | `internal` | 그 밖(내용은 로그에도 남기지 않음, 오류 종류만) |
+
+### 3.2 경로 목록
+
+표의 "인증"이 `서명`이면 4장의 헤더가 필요, `토큰`이면 `X-Contact-Delivery: <b64u(delivery_token)>`가 필요, `없음`은 아무것도 필요 없음.
+
+| 메서드·경로 | 인증 | 요청 | 성공 응답 |
+|---|---|---|---|
+| `POST /v1/devices` | 서명(등록용, 4.3) | `{"sign_pub":b64u32,"delivery_hash":b64u32}` | 새로: 201 `{"device_id":id}` / 이미 있음(같은 열쇠): 200 같은 본문, `delivery_hash`를 새 값으로 바꿈 |
+| `DELETE /v1/devices/me` | 서명 | 본문 없음 | 204. 기기·받을 봉투·받을 blob(파일 포함)·만든 초대·알림 토큰을 지우고 실시간 연결을 닫음 |
+| `PUT /v1/devices/me/push` | 서명 | `{"kind":"apns"\|"apns_sandbox"\|"fcm","token":문자열}` | 204 |
+| `DELETE /v1/devices/me/push` | 서명 | 없음 | 204 |
+| `POST /v1/envelopes` | 토큰 | `{"to":id,"ttl":3600\|86400\|604800,"body":b64u}` | 201 `{"id":b64u16,"server_ts":ms,"expires_at":ms}` |
+| `GET /v1/envelopes?after=<seq>&limit=<n>` | 서명 | `after` 기본 0, `limit` 1~100 기본 100 | 200 `{"now":ms,"envelopes":[{"seq":int,"id":b64u16,"server_ts":ms,"expires_at":ms,"body":b64u}],"more":bool}` |
+| `POST /v1/envelopes/ack` | 서명 | `{"ids":[b64u16, …]}` (1~100개) | 200 `{"deleted":n}`. 내 것이 아닌 ID는 조용히 무시 |
+| `POST /v1/blobs?to=<id>&ttl=<ttl>` | 토큰 | 본문 = blob 바이트, `Content-Type: application/octet-stream`, `Content-Length` 필수 | 201 `{"id":b64u16,"expires_at":ms}` |
+| `GET /v1/blobs/{id}` | 서명 | 없음 | 200 바이트(`application/octet-stream`). 받는 사람만 |
+| `DELETE /v1/blobs/{id}` | 서명 | 없음 | 204(없어도 204). 받는 사람만 |
+| `POST /v1/invites` | 서명 | `{"id":b64u16}` (= 카드의 `opk_id`) | 201 `{"expires_at":ms}` (= 지금 + 24시간) |
+| `POST /v1/invites/claim` | 없음 | `{"id":b64u16}` | 200 `{}` (그 행을 지움). 두 번째부터 404 `invite_unavailable` |
+| `GET /v1/ws` | 서명(업그레이드 요청) | WebSocket | 3.4 |
+| `GET /healthz` | 없음 | | 200 `ok` (text/plain) |
+
+세부 규칙
+- 봉투 보내기: `body`를 풀었을 때 1~65,536바이트. 요청 본문 전체 최대 90KiB. 서버는 `to` 기기의 `delivery_hash`와 `SHA-256(토큰)`을 일정 시간 비교한다. 기기가 없을 때도 비슷한 시간이 걸리도록 가짜 해시와 비교한다. `server_ts` = 서버가 받은 시각, `expires_at = server_ts + ttl*1000`.
+- 가져오기: `expires_at > 지금`이고 `to_id = 나`이고 `seq > after`인 것을 `seq` 오름차순으로. `seq`는 서버 전체에서 늘어나는 정수(내부 번호).
+- 확인(ack): 받은 즉시 행을 지운다(`secure_delete`).
+- blob: 1~10,485,760바이트(10MiB). 받는 사람별 합계 200MiB. ttl 규칙은 봉투와 같음. 파일 이름은 blob ID(무작위)이고 저장 폴더 밖으로 나갈 수 없음(ID는 b64u 22글자만 허용).
+- 초대: 기기당 살아 있는 초대 최대 20개. 만료·claim 즉시 행 삭제. `claim`은 `DELETE … WHERE id=? AND expires_at>?` 한 문장으로(동시에 두 명이 와도 한 명만 성공).
+- 알림 토큰: 1~4,096바이트, 출력 가능한 ASCII만.
+- 모든 서명 요청은 `devices.last_seen_day`(UTC 날짜 하나)를 덮어쓴다. 90일 지난 기기는 하루 한 번 청소에서 삭제.
+
+### 3.3 서버가 저장하는 것 (이것 말고는 없음)
+
+| 표 | 열 |
+|---|---|
+| devices | id, sign_pub, delivery_hash, push_kind, push_token, last_seen_day |
+| envelopes | seq, id, to_id, body, server_ts, expires_at |
+| blobs | id, to_id, size, expires_at (+ 디스크 파일) |
+| invites | id, owner_id, expires_at |
+
+메모리에만: 요청 제한 카운터(키 = HMAC(프로세스 시작 때 만든 무작위 비밀, IP)), 재전송 nonce 캐시, 실시간 연결 목록. 로그: 시작·종료·오류 종류·청소 건수만. 요청 경로·ID·IP·본문·토큰은 로그에 쓰지 않는다.
+
+### 3.4 실시간 연결 (`GET /v1/ws`)
+
+- 업그레이드 요청 자체를 4장 방식으로 서명(본문 없음). 실패하면 업그레이드하지 않고 401.
+- 서버 → 앱 텍스트 프레임(JSON): 연결 직후 `{"t":"ready","now":ms}`, 새 봉투가 오면 `{"t":"new"}`(1초에 최대 1번으로 묶음). 내용·보낸 사람 정보 없음.
+- 앱은 데이터를 보내지 않는다(보내면 서버가 닫음). 서버가 30초마다 ping, 60초 응답 없으면 닫음. 기기당 연결 최대 2개(새 연결이 오면 가장 오래된 것을 닫음). 프레임 최대 1KiB.
+- 앱은 `ready`·`new`를 받으면 가져오기(GET /v1/envelopes)를 한다. 끊기면 1, 2, 4 … 최대 60초 간격으로 다시 연결.
+
+### 3.5 알림 발송 (S10)
+
+봉투가 들어왔을 때 받는 기기에 실시간 연결이 없고 알림 토큰이 있으면, 기기당 30초에 한 번까지:
+- APNs: `alert` 에 `loc-key: "NEW_MESSAGE"`, `sound: default`, `apns-collapse-id: new`, `apns-expiration: <봉투 expires_at 초>`, `apns-push-type: alert`, `apns-priority: 10`. 다른 데이터 없음.
+- FCM HTTP v1: 데이터 메시지 `{"k":"n"}` 만, `android.ttl` = 봉투 남은 시간, `android.priority: high`, `collapse_key: new`. 앱의 네이티브 서비스가 고정 문구 알림을 띄움.
+- 토큰이 무효라는 응답(APNs 410 / FCM UNREGISTERED)이면 토큰을 지운다.
+
+### 3.6 요청 제한 (IP 기준, 메모리)
+
+| 대상 | 한도 |
+|---|---|
+| `POST /v1/devices` | IP당 10회/시간 |
+| `POST /v1/envelopes` | IP당 120회/분, 받는 사람당 600회/시간 |
+| `POST /v1/blobs` | IP당 30회/10분 |
+| `POST /v1/invites` | 기기당 30회/일 |
+| `POST /v1/invites/claim` | IP당 20회/시간 |
+| 그 밖의 서명 요청 | 기기당 300회/분 |
+| 동시 연결 | IP당 20 |
+
+IP는 설정 `trust_cf_header=true`일 때만 `CF-Connecting-IP`, 아니면 TCP 주소. 값은 설정 파일로 바꿀 수 있게 하되 위 값이 기본.
+
+## 4. 요청 서명
+
+### 4.1 헤더
+
+| 헤더 | 값 |
+|---|---|
+| `X-Contact-Device` | device_id (b64u 22글자) |
+| `X-Contact-Ts` | 유닉스 밀리초, 10진수, 앞자리 0 없음 |
+| `X-Contact-Nonce` | 무작위 16바이트 b64u(22글자) |
+| `X-Contact-Sig` | Ed25519 서명 64바이트 b64u(86글자) |
+
+### 4.2 서명할 바이트 (정확히 이 순서, 줄바꿈은 0x0A 한 바이트)
+
+```
+"CONTACT-v1-auth" 0x0A
+METHOD            0x0A     대문자, 예: GET
+REQUEST_URI       0x0A     요청 줄에 쓴 그대로의 경로+쿼리, 예: /v1/envelopes?after=12&limit=100
+TS                0x0A     X-Contact-Ts 값 그대로
+NONCE             0x0A     X-Contact-Nonce 값 그대로
+hex(SHA-256(BODY))         소문자 16진수 64글자. 본문이 없으면 빈 바이트의 해시
+```
+- 서버는 `r.RequestURI`(Go)를 그대로 쓴다. 앱은 서명한 문자열과 똑같은 경로·쿼리로 요청한다(쿼리 순서·인코딩을 바꾸지 않음). Cloudflare Tunnel은 경로를 바꾸지 않는다.
+- 검사 순서: 헤더 형식 → |서버 시각 − TS| ≤ 300,000ms → 기기 찾기(등록 요청 제외) → 서명 검증 → (기기, nonce)가 10분 안에 쓰인 적 없으면 기록. 서명 검증 전에는 nonce를 기록하지 않는다(쓰레기로 캐시를 채우지 못하게). 캐시 최대 100만 개, 넘치면 가장 오래된 것부터 버림.
+- 서버를 다시 켜면 캐시가 비므로, 켠 뒤 5분 동안은 같은 요청을 다시 보낼 수 있는 틈이 있다. 서명 요청은 모두 같은 일을 두 번 해도 안전하게(멱등) 만들어 피해를 없앤다.
+
+### 4.3 등록 요청
+
+`POST /v1/devices`는 기기가 아직 없으므로 본문의 `sign_pub`으로 검증한다. `X-Contact-Device`가 `b64u(SHA-256(sign_pub)[0:16])`와 다르면 401 `bad_signature`.
+
+## 5. 연결 카드 (QR·초대 링크)
+
+카드를 **보여 주는 쪽 = R(응답자)**, 카드를 **읽는 쪽 = I(시작자)**.
+
+### 5.1 바이너리 형식
+
+```
+ver        1   0x01
+kind       1   0x01 = QR, 0x02 = 초대 링크
+sign_pub  32   R
+dh_pub    32   R
+opk_id    16   무작위 (초대 링크면 서버 초대 ID로도 씀)
+opk_pub   32   R의 1회용 X25519 공개 열쇠
+token     32   R의 delivery_token
+ttl        4   u32, 방 시간(초): 3600 | 86400 | 604800  (R의 "새 대화 기본 시간")
+issued    8   u64, 만든 시각(ms, R의 시계, 표시·참고용)
+name_len   1   1..120
+name       n   R의 이름 UTF-8 (9장의 이름 규칙)
+sig       64   Ed25519(R.sign_priv, "CONTACT-v1-card" || 위의 모든 바이트)
+```
+최대 343바이트. 받는 쪽은 길이·ver·kind·ttl·이름·서명을 모두 검사하고 하나라도 틀리면 "쓸 수 없는 코드예요"를 보여 준다.
+
+### 5.2 주소 형식
+
+- 초대 링크·QR 모두: `https://mie-geung.github.io/contact/i/#` + b64u(card)
+  - `#` 뒤는 브라우저가 어떤 서버에도 보내지 않는다. 웹 페이지 주소는 설정값 `CONTACT_WEB_BASE`.
+- 앱 직접 열기(웹 페이지의 "앱 열기" 버튼): `miecontact://i?c=` + b64u(card)
+  - Android 웹 버튼은 `intent://i?c=<card>#Intent;scheme=miecontact;package=app.mie.contact;end` 로 우리 앱에만 전달(다른 앱이 같은 scheme을 가로채지 못하게).
+- 앱은 세 형식(https 링크, miecontact 링크, QR 글자)을 모두 같은 해석기로 읽는다. 그 밖의 주소는 무시.
+- 웹 페이지는 카드에서 이름만 꺼내 `textContent`로 보여 준다(HTML로 넣지 않음). 서명 검사는 하지 않는다(표시용).
+
+### 5.3 유효 기간과 1회용
+
+- QR 카드: 화면을 열 때 새로 만들고, 30분 지나거나 한 번 쓰이면 새 카드로 바꿔 그린다. `opk` 유효 = 만든 때 + 30분.
+- 초대 링크: 만들 때 `POST /v1/invites {"id": opk_id}`를 먼저 성공시키고 나서 링크를 내준다. `opk` 유효 = 서버가 준 `expires_at`.
+- R은 opk의 `valid_until`을 내 시계 기준으로 저장한다(QR = 만든 때 + 30분, 초대 = 서버 `expires_at − offset`). `hello` 봉투의 `server_ts − offset`(9장)이 `valid_until` 이하일 때만 받아들인다. 늦게 처리하더라도 서버가 받은 시각으로 판단하므로, 24시간 안에 claim·전송했으면 R이 며칠 뒤 앱을 열어도 연결된다(봉투 ttl 안이라면). 기간이 지난 opk 비밀 열쇠는 만료 엔진이 지운다(유효 + 7일 뒤, 늦게 도착한 봉투 처리용).
+- I는 초대 링크면 연결하기 전에 `POST /v1/invites/claim`을 성공해야 한다. 404면 "이 링크는 이미 쓰였거나 만료됐어요". QR은 claim이 없다.
+
+## 6. 암호 프로토콜
+
+### 6.1 KDF·서명 맥락 문자열 (모두 ASCII)
+
+| 쓰임 | 문자열 |
+|---|---|
+| X3DH 공유 비밀 | `CONTACT-v1 X3DH` |
+| 루트 체인 | `CONTACT-v1 root` |
+| 메시지 열쇠 펼치기 | `CONTACT-v1 msgkeys` |
+| 봉인 | `CONTACT-v1 seal` |
+| 사진 blob AAD | `CONTACT-v1 blob` |
+| 안전 번호 | `CONTACT-v1 safety` |
+| 세션 AD 앞머리 | `CONTACT-v1` |
+| 카드 서명 | `CONTACT-v1-card` |
+| hello 서명 | `CONTACT-v1-hello` |
+| 요청 서명 | `CONTACT-v1-auth` + 0x0A |
+
+HKDF는 모두 HKDF-SHA256. X25519 결과가 32바이트 모두 0이면 즉시 중단(작은 부분군 공격 방어).
+
+### 6.2 X3DH식 시작
+
+I가 카드를 읽고 새 임시 열쇠 `EK`를 만든다.
+```
+DH1 = X25519(I.dh_priv,  R.opk_pub)
+DH2 = X25519(EK.priv,    R.dh_pub)
+DH3 = X25519(EK.priv,    R.opk_pub)
+SK  = HKDF(ikm = 0xFF×32 || DH1 || DH2 || DH3, salt = 0x00×32, info = "CONTACT-v1 X3DH", L = 32)
+AD  = "CONTACT-v1" || I.sign_pub || I.dh_pub || R.sign_pub || R.dh_pub        (138바이트)
+```
+R은 같은 값을 자기 쪽 열쇠로 계산(DH1 = X25519(opk_priv, I.dh_pub), DH2 = X25519(R.dh_priv, EK), DH3 = X25519(opk_priv, EK)).
+DH 계산이 끝나면 `EK.priv`, DH1~3을 지운다. R은 `hello` 복호화에 성공한 순간 opk를 "사용됨"으로 표시하고 opk 비밀 열쇠는 ratchet 첫 열쇠로만 남긴다(아래).
+
+### 6.3 Double Ratchet (Signal 명세, 아래 정의로 고정)
+
+```
+KDF_RK(rk, dh_out) = HKDF(ikm = dh_out, salt = rk, info = "CONTACT-v1 root", L = 64)
+                     → 새 rk = [0:32], 체인 열쇠 ck = [32:64]
+KDF_CK(ck)         = mk  = HMAC-SHA256(ck, 0x01)
+                     ck' = HMAC-SHA256(ck, 0x02)
+ENCRYPT(mk, pt, ad): okm = HKDF(ikm = mk, salt = 0x00×32, info = "CONTACT-v1 msgkeys", L = 56)
+                     key = okm[0:32], nonce = okm[32:56]
+                     ct  = XChaCha20-Poly1305(key, nonce, pt, aad = ad)  → 암호문 || 태그16
+HEADER             = dh_pub(32) || pn(u32) || n(u32)                        (40바이트)
+메시지 AD           = AD(6.2) || HEADER
+```
+- mk는 메시지마다 한 번만 쓰이므로 mk에서 nonce를 유도해도 nonce가 겹치지 않는다.
+- 초기화: I는 `DHs = 새 열쇠`, `DHr = R.opk_pub`, `(RK, CKs) = KDF_RK(SK, X25519(DHs, DHr))`. R은 `DHs = opk 열쇠쌍`, `RK = SK`, 체인 없음.
+- 나머지 규칙(DH 단계, 건너뛴 열쇠, pn)은 Signal 명세 그대로.
+- `MAX_SKIP = 1000`: 한 번에 건너뛸 수 있는 수, 그리고 세션당 저장된 건너뛴 열쇠 합계의 최대. 넘으면 그 메시지를 버림.
+- 건너뛴 열쇠는 저장한 때부터 7일 뒤 삭제.
+- 복호화 실패 시 상태를 바꾸지 않는다(복사본으로 시도하고 성공했을 때만 저장).
+- 쓴 mk, 지난 ck, 지난 DH 비밀 열쇠는 즉시 메모리·DB에서 지운다.
+
+### 6.4 봉인(seal)
+
+받는 사람 R의 `dh_pub`으로:
+```
+e       = 새 X25519 열쇠쌍
+shared  = X25519(e.priv, R.dh_pub)
+key     = HKDF(ikm = shared, salt = e.pub || R.dh_pub, info = "CONTACT-v1 seal", L = 32)
+nonce   = 무작위 24바이트
+body    = 0x01 || e.pub(32) || nonce(24) || XChaCha20-Poly1305(key, nonce, inner, aad = 0x01 || e.pub || R.dh_pub)
+```
+봉인은 서버에게서 보낸 사람·ratchet 헤더를 숨기는 용도다. 보낸 사람 확인은 안쪽 ratchet(또는 hello 서명)이 한다. 봉인 열쇠는 오래 쓰는 열쇠라 앞으로의 비밀은 없다(보낸 사람 ID만 해당, 내용은 ratchet이 지킴).
+
+## 7. 봉투와 내부 형식
+
+서버의 `body` = 6.4의 봉인 바이트. 봉인을 푼 `inner`:
+
+```
+ver         1   0x01
+type        1   0x01 = 보통, 0x02 = 시작(prekey)
+sender_id  16   보낸 기기 ID 원본
+-- type 0x02 일 때만 --
+sender_sign_pub 32
+sender_dh_pub   32
+ek_pub          32
+opk_id          16
+hello_sig       64  Ed25519(sender_sign_priv, "CONTACT-v1-hello" || R.sign_pub || sender_dh_pub || ek_pub || opk_id)
+-- 공통 --
+header     40   6.3의 HEADER
+ct          ≥16 6.3의 암호문
+```
+받는 쪽 검사
+1. 봉인 풀기 실패 → 버리고 ack.
+2. type 0x02: `sender_id == SHA-256(sender_sign_pub)[0:16]`, hello_sig 검증, opk_id가 내 것이고 유효 기간 안. 처음 쓰이는 opk면 X3DH로 세션 생성 후 복호화. 이미 같은 (sender_sign_pub, ek_pub)로 쓰인 opk면 그 세션으로 복호화(I가 답을 받기 전에 여러 개 보낸 경우). 다른 사람이 쓴 opk면 버림.
+3. type 0x01: `sender_id`로 세션을 찾아 복호화. 세션이 없으면 버림.
+4. 복호화 실패·패딩 오류·JSON 오류 → 버리고 ack(다시 와도 같은 결과이므로). 오류 내용은 로그에 남기지 않고 개수만 셈.
+5. 차단한 상대면 복호화 뒤 내용 저장 없이 버리고 ack.
+
+I는 R에게서 무엇이든 한 통 받기 전까지 모든 봉투를 type 0x02로 보낸다(같은 ek·opk). 받은 뒤부터 0x01.
+
+평문 패딩: `pt = JSON바이트 || 0x80 || 0x00…` 로 전체 길이를 256의 배수로. 풀 때 끝의 0x00을 지우고 마지막이 0x80인지 확인. JSON은 최대 20KiB.
+
+동시 연결(서로 동시에 QR을 찍은 경우): 같은 상대와 세션이 둘 생기면, **시작자의 device_id 바이트가 더 작은 세션**으로 보낸다. 다른 세션은 받기 전용으로 7일 유지 뒤 삭제. 이미 친구인 같은 신분에게서 새 hello가 오면 새 세션으로 바꾸고 방은 유지(재설치가 아닌 재연결). 신분이 다르면 새 친구.
+
+## 8. 앱 사이 메시지 (payload JSON)
+
+공통 필드
+
+| 필드 | 형식 | 설명 |
+|---|---|---|
+| `v` | 1 | 판 |
+| `t` | 문자열 | 종류 |
+| `id` | b64u16 | 메시지 ID(무작위). 같은 ID가 다시 오면 무시 |
+| `at` | ms | 보낸 기기 시계. 표시용(만료 계산에 쓰지 않음) |
+| `ttl` | 3600\|86400\|604800 | 이 메시지의 사라지는 시간(봉투 ttl과 같아야 함, 다르면 버림) |
+| `ep` | 정수 ≥0 | 보낼 때의 방 시간 판(epoch) |
+
+종류
+
+| `t` | 추가 필드 | 받는 쪽 처리 |
+|---|---|---|
+| `hello` | `name`, `token`(I의 delivery_token b64u32), `ttl`은 카드의 ttl과 같아야 함, `ep`=0 | 친구·방 생성(이름, I의 열쇠, 토큰, 방 시간=ttl). 방에 "○○님과 연결됐어요" 줄. 첫 메시지는 반드시 hello여야 함(아니면 세션 버림) |
+| `text` | `body`: 1~4,000글자(유니코드 코드 포인트), 앞뒤 공백 제거 뒤 비면 안 됨 | 말풍선 |
+| `photo` | `blob`(b64u16), `key`(b64u32), `sha256`(b64u32, 올린 blob 바이트 전체의 해시), `size`(1~10MiB), `w`,`h`(1~4000) | blob 받기→해시 확인→복호화→저장→서버에서 삭제 |
+| `delete` | `targets`: 보낸 사람 자신의 메시지 ID 1~50개 | 해당 메시지(사진 파일 포함) 즉시 삭제. 남의 메시지 ID는 무시. 화면에 흔적 없음 (제안) |
+| `timer_request` | `req`(b64u16), `to`(ttl 값, 지금과 달라야 함) | 10장 |
+| `timer_accept` | `req`, `to`, `ep`=새 판 | 10장 |
+| `timer_decline` | `req` | 10장 |
+| `timer_cancel` | `req` | 10장 |
+| `screenshot` | 없음 | "○○님이 화면을 캡처했어요" 작은 줄(이 줄도 ttl 뒤 사라짐) |
+| `profile` | `name` | 상대 이름 바꿈. 방에 표시 줄 없음 |
+
+- 읽음 표시(`read`)는 v1에 없다(PLAN 0장).
+- 이름 규칙: NFC 정규화, 앞뒤 공백 제거, 제어 문자·줄바꿈·방향 바꿈 문자(U+200E, U+200F, U+202A–U+202E, U+2066–U+2069) 제거, 1~30 코드 포인트, UTF-8 120바이트 이하.
+- 모든 종류의 봉투 ttl = 보낼 때의 방 시간. 받는 쪽은 `ttl`이 세 값 중 하나가 아니면 버린다. `ep`가 지금 방 판보다 크면(내가 아직 accept를 못 받음) 그 값으로 따라가지 않고 메시지만 받는다.
+
+## 9. 시간·만료 규칙
+
+- 앱 `Clock.now()` = max(기기 시계, 저장된 최고 시각). 최고 시각은 1분마다·앱이 뒤로 갈 때 저장. (시계 되감기 막기)
+- 서버 시계 차이 `offset = X-Contact-Now − 응답 받은 순간의 Clock.now()`(마지막 값, 왕복 시간이 2초 넘는 응답은 쓰지 않음).
+- 받은 메시지 만료(내 시계 기준) = min(`server_ts − offset + ttl`, 처리한 때 + ttl).
+- 보낸 메시지 만료 = 보낸 때 + ttl, 서버 응답을 받으면 min(그 값, `server_ts − offset + ttl`).
+- 서버는 `expires_at`에 봉투를 지운다 → 오래 꺼져 있던 기기는 지난 메시지를 아예 받지 않는다.
+- 화면은 그리기 직전에 `expires_at <= Clock.now()`인 것을 거른다. 만료 엔진은 가장 가까운 만료 시각에 타이머를 건다.
+- 방 목록 링 = 그 방에서 가장 먼저 사라질 메시지의 남은 비율. 방 머리 링도 같음.
+
+## 10. 시간 변경 상태 기계
+
+방 상태: `ttl`(지금 시간), `ep`(판, 처음 0), `pending`(없음 | 내가 보낸 요청 | 받은 요청).
+
+- 요청 보내기: pending이 없을 때만. `timer_request{req, to}` 보내고 pending=내 요청. 화면: "7일로 바꾸자고 요청했어요 [취소]".
+- 요청 받기: pending이 없으면 pending=받은 요청("민지가 1시간으로 바꾸자고 해요 [거절][수락]").
+  - **동시 요청**: 내 요청이 pending인데 상대 요청이 오면, device_id 바이트가 더 작은 쪽의 요청만 남긴다. 두 기기가 같은 규칙으로 같은 결론을 내므로 추가 메시지가 필요 없다. 진 쪽 기기는 자기 요청 줄을 지운다.
+- 수락: `ep += 1`, `ttl = to`를 **수락 메시지를 보내는 순간** 적용하고 `timer_accept{req, to, ep}`를 보냄(이 봉투는 바뀐 ttl). 이후 내가 보내는 메시지부터 새 ttl.
+- 수락 받기: `req`가 내 pending과 같을 때만 `ep`, `ttl` 적용. 다르면 무시.
+- 거절·취소: `req`가 맞으면 pending 지움. 화면 줄도 지움(알림 줄 남기지 않음, 제안).
+- 요청 줄도 메시지처럼 ttl 뒤 사라진다. 사라지면 pending도 없어진다(양쪽 모두 자기 시계로).
+- 시간을 바꾸면 방 머리의 "24시간 뒤 사라져요" 글이 바뀐다. 이미 받은 메시지의 만료는 바뀌지 않는다.
+
+## 11. 보내기·받기 처리 순서
+
+보내기
+1. payload 만들기 → ratchet 암호화 → 봉인 → **보낼 함(outbox)에 봉투 바이트 저장**(ratchet 상태와 한 트랜잭션).
+2. `POST /v1/envelopes`. 성공하면 outbox에서 지우고 서버 시각으로 만료 보정.
+3. 네트워크 오류·5xx·429: 같은 바이트를 다시 보냄(1, 2, 4 … 최대 60초, 메시지 만료 전까지). 다시 암호화하지 않는다.
+4. 404 `unknown_recipient`: 실패로 표시("보낼 수 없어요"), 다시 보내지 않음. 507: 실패 표시.
+5. 사진은 먼저 blob을 올린 뒤 photo 메시지를 1~4 순서로.
+
+받기
+1. `GET /v1/envelopes` (실시간 신호, 앱이 앞으로 올 때, 실시간 연결이 없으면 앞에 있는 동안 60초마다).
+2. 봉투 ID가 "처리한 봉투" 목록에 있으면 ack만.
+3. 7장 검사·복호화 → 메시지·세션 상태·처리한 봉투 ID를 **한 트랜잭션으로 저장**.
+4. 모아서 `POST /v1/envelopes/ack`.
+5. 사진은 저장 후 blob 받기→삭제(실패하면 다음 가져오기 때 다시).
+
+## 12. 안전 번호
+
+각 사람마다 `fp = SHA-256("CONTACT-v1 safety" || sign_pub || dh_pub)`. 앞 30바이트를 5바이트씩 6조각으로 나눠 각 조각을 u40으로 읽고 `mod 100000` → 5자리(앞 0 채움) 6개 = 30자리. 두 사람의 30자리를 device_id 바이트가 작은 사람 먼저 이어 붙여 60자리, 5자리씩 12묶음으로 보여 준다. 두 기기에서 같으면 중간에 끼어든 사람이 없다.
+
+## 13. 기기 안 저장 형식
+
+- `SecretStore` 항목(Keychain/Keystore): `id_sign`, `id_dh`, `db_key`(32), `exp_<만료 칸 번호>`(32, 칸 번호 = floor(expires_at / 3,600,000)), `first_run_marker` 짝 확인용 값.
+- DB 필드 암호화: `0x01 || nonce(24, 무작위) || XChaCha20-Poly1305(key, nonce, 평문, aad = "<표>.<열>:<행 ID>")`.
+  - 메시지 내용·outbox 봉투·사진 열쇠: 해당 만료 칸 열쇠 `exp_*`.
+  - 이름·세션 상태·opk·토큰 등 오래 가는 값: `db_key`.
+- 사진 파일(받은 것·보낸 것 모두): `0x01 || nonce(24) || XChaCha20-Poly1305(photo_key, nonce, jpeg, aad = "CONTACT-v1 blob")` — 서버 blob과 같은 형식. `photo_key`는 메시지 행에 만료 칸 열쇠로 암호화해 둔다.
+- 만료 칸 열쇠는 그 칸의 마지막 시각이 지나고 그 칸의 메시지를 모두 지운 뒤 삭제. 칸 열쇠가 없는 행은 읽지 못하므로 바로 지운다.
+- DB: `journal_mode=TRUNCATE`, `secure_delete=ON`, 하루 한 번(앱이 앞에 있을 때) `VACUUM`. DB·사진 폴더는 iOS "백업 제외", Android 백업 끔.
+
+## 14. 제한 값 한눈에
+
+| 항목 | 값 |
+|---|---|
+| ttl | 3600, 86400, 604800 |
+| 봉투 body | 1~65,536바이트(봉인 후) |
+| payload JSON | ≤ 20KiB (패딩 전) |
+| 글 | 1~4,000 코드 포인트 |
+| 이름 | 1~30 코드 포인트, ≤120바이트 |
+| 사진 blob | ≤ 10MiB, 긴 변 ≤ 2,000px로 보냄(받을 때 w,h ≤ 4,000) |
+| 받는 사람별 대기 | 봉투 2,000개, blob 200MiB |
+| 가져오기 한 번 | 100개 |
+| ack 한 번 | 100개 |
+| 살아 있는 초대 | 기기당 20개, 24시간 |
+| QR 카드 | 30분, 1회 |
+| 건너뛴 열쇠 | 1,000개, 7일 |
+| 서명 시각 차이 | ±5분, nonce 10분 기억 |
+| 기기 미사용 삭제 | 90일 |
+| delete 대상 | 1~50개 |
