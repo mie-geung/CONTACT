@@ -1,0 +1,86 @@
+// 남은 시간 링: 가장 먼저 사라질 메시지까지 남은 시간을 작은 원으로 보여 준다.
+// 연한 회색 바탕 원 위에, 남은 비율만큼 12시 방향부터 시계 방향으로 진한 선을 그린다.
+import 'dart:math' as math;
+
+import 'package:flutter/widgets.dart';
+
+import '../tokens.dart';
+
+/// 남은 시간 링(지름 16, 선 1.5).
+class RemainingRing extends StatelessWidget {
+  const RemainingRing({
+    super.key,
+    required this.fraction,
+    this.size = AppShape.ringSize,
+  });
+
+  /// 남은 비율. 0(다 지남) ~ 1(가득). 범위 밖·숫자 아님은 잘라서 쓴다.
+  final double fraction;
+
+  /// 지름.
+  final double size;
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox.square(
+      dimension: size,
+      child: CustomPaint(painter: RemainingRingPainter(fraction: fraction)),
+    );
+  }
+}
+
+/// 링을 그리는 화가. 테스트에서 값을 확인할 수 있게 공개한다.
+class RemainingRingPainter extends CustomPainter {
+  RemainingRingPainter({required double fraction})
+    : fraction = _clamp(fraction);
+
+  /// 0~1 로 잘린 남은 비율.
+  final double fraction;
+
+  /// 선 굵기.
+  static const double strokeWidth = AppShape.ringStroke;
+
+  /// 바탕 원 색.
+  static const Color trackColor = AppColors.line;
+
+  /// 남은 시간 선 색.
+  static const Color valueColor = AppColors.ink;
+
+  /// 12시 방향(그리기 시작 각도).
+  static const double startAngle = -math.pi / 2;
+
+  /// 남은 선이 그리는 각도(라디안). 가득이면 한 바퀴(2π).
+  double get sweepAngle => 2 * math.pi * fraction;
+
+  static double _clamp(double v) {
+    if (v.isNaN) return 0;
+    return v.clamp(0.0, 1.0);
+  }
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final center = size.center(Offset.zero);
+    // 선이 밖으로 잘리지 않게 굵기 절반만큼 안쪽에 그린다.
+    final radius = (size.shortestSide - strokeWidth) / 2;
+    final track = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = strokeWidth
+      ..color = trackColor
+      ..isAntiAlias = true;
+    canvas.drawCircle(center, radius, track);
+
+    if (fraction <= 0) return;
+    final value = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = strokeWidth
+      ..strokeCap = StrokeCap.butt
+      ..color = valueColor
+      ..isAntiAlias = true;
+    final rect = Rect.fromCircle(center: center, radius: radius);
+    canvas.drawArc(rect, startAngle, sweepAngle, false, value);
+  }
+
+  @override
+  bool shouldRepaint(RemainingRingPainter oldDelegate) =>
+      oldDelegate.fraction != fraction;
+}

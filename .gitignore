@@ -1,0 +1,24 @@
+# 빌드 결과·도구 캐시
+app/build/
+.dart_tool/
+server/bin/
+server/contact-server
+.DS_Store
+
+# 데이터베이스(메시지가 담길 수 있음 — 절대 커밋하지 않음)
+*.db
+*.db-wal
+*.db-shm
+
+# 비밀 열쇠·인증서·서명 파일
+*.p8
+*.pem
+*.jks
+*.keystore
+.env
+key.properties
+google-services.json
+GoogleService-Info.plist
+
+# 서비스 계정 JSON 등 서버 비밀은 이 폴더에만 둔다(폴더째 무시)
+server/secrets/

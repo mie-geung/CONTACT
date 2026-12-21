@@ -1,0 +1,56 @@
+// 영어·한국어 arb 파일이 서로 맞는지 확인한다.
+// 키가 빠지거나 자리표시자({name} 같은 것)가 다르면 한쪽 언어 화면이 깨진다.
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+
+Map<String, dynamic> _load(String name) =>
+    jsonDecode(File('lib/src/l10n/$name').readAsStringSync())
+        as Map<String, dynamic>;
+
+/// 메타 정보(@로 시작)를 뺀 실제 글자 키.
+Set<String> _keys(Map<String, dynamic> arb) =>
+    arb.keys.where((k) => !k.startsWith('@')).toSet();
+
+/// 글자 안의 자리표시자 이름들. ICU 복수형 안쪽까지 단순하게 모은다.
+Set<String> _placeholders(String text) =>
+    RegExp(r'\{(\w+)').allMatches(text).map((m) => m.group(1)!).toSet();
+
+void main() {
+  final en = _load('app_en.arb');
+  final ko = _load('app_ko.arb');
+
+  test('언어 표시가 맞다', () {
+    expect(en['@@locale'], 'en');
+    expect(ko['@@locale'], 'ko');
+  });
+
+  test('en·ko 키 집합이 같다', () {
+    expect(_keys(ko), _keys(en));
+  });
+
+  test('자리표시자가 같다', () {
+    for (final key in _keys(en)) {
+      expect(
+        _placeholders(ko[key] as String),
+        _placeholders(en[key] as String),
+        reason: key,
+      );
+    }
+  });
+
+  test('빈 글자가 없다', () {
+    for (final key in _keys(en)) {
+      expect((en[key] as String).trim(), isNotEmpty, reason: 'en $key');
+      expect((ko[key] as String).trim(), isNotEmpty, reason: 'ko $key');
+    }
+  });
+
+  test('필수 글자: 앱 이름과 시작 화면 한 줄', () {
+    expect(en['appTitle'], 'CONTACT');
+    expect(ko['appTitle'], 'CONTACT');
+    expect(en['tagline'], 'Make talk easy');
+    expect(ko['tagline'], 'Make talk easy');
+  });
+}
