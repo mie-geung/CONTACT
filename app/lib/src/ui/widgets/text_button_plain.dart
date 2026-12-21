@@ -27,8 +27,9 @@ class TextButtonPlain extends StatelessWidget {
         behavior: HitTestBehavior.opaque,
         onTap: onPressed,
         child: ConstrainedBox(
-          // 손가락으로 누르기 쉬운 최소 높이(접근성 권장 44 이상).
-          constraints: const BoxConstraints(minHeight: 44),
+          // 손가락으로 누르기 쉬운 최소 크기 48×48(Android 권장 48dp, iOS 44pt 이상 모두 충족).
+          // 누르는 영역만 넓어지고 글자 모양은 그대로다.
+          constraints: const BoxConstraints(minHeight: 48, minWidth: 48),
           child: Center(
             widthFactor: 1,
             child: Padding(

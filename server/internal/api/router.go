@@ -10,6 +10,7 @@ package api
 import (
 	"encoding/json"
 	"net/http"
+	"path"
 	"strconv"
 	"strings"
 
@@ -44,7 +45,33 @@ func NewRouter(cfg Config) http.Handler {
 		WriteError(w, http.StatusNotFound, "not_found")
 	}))
 
-	return commonHeaders(clk, recoverPanic(mux))
+	return commonHeaders(clk, recoverPanic(rejectUncleanPath(mux)))
+}
+
+// rejectUncleanPath 는 정리되지 않은 경로(//healthz, /./healthz, /a/../healthz 등)를
+// 404 JSON 으로 끝낸다. 그대로 두면 Go ServeMux 가 HTML 본문을 담은 307 리디렉트를
+// 보내는데, 서버는 HTML 을 내보내지 않고 오류는 {"error":...} 로만 준다는 약속(PROTOCOL 3.1)과 다르다.
+// 끝의 "/" 하나는 허용한다(나중에 /v1/ 같은 경로를 위해).
+func rejectUncleanPath(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !isCleanPath(r.URL.Path) {
+			WriteError(w, http.StatusNotFound, "not_found")
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// isCleanPath 는 경로가 "/"로 시작하고 path.Clean 으로 정리해도 같은지 본다.
+func isCleanPath(p string) bool {
+	if p == "" || p[0] != '/' {
+		return false
+	}
+	cleaned := path.Clean(p)
+	if cleaned != "/" && strings.HasSuffix(p, "/") {
+		cleaned += "/"
+	}
+	return cleaned == p
 }
 
 // commonHeaders 는 모든 응답에 붙는 헤더를 넣는다(PROTOCOL 3.1).

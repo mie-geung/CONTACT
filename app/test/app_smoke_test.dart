@@ -2,6 +2,7 @@
 import 'package:contact/src/app.dart';
 import 'package:contact/src/core/clock.dart';
 import 'package:contact/src/features/onboarding/splash_screen.dart';
+import 'package:contact/src/l10n/app_localizations.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
@@ -31,6 +32,12 @@ void main() {
       final ctx = tester.element(find.byType(SplashScreen));
       expect(Provider.of<Clock>(ctx, listen: false), same(clock));
       expect(Localizations.localeOf(ctx).languageCode, locale.languageCode);
+      // 시작 화면 글자는 두 언어가 같으므로, 실제로 그 언어의 번역이 실렸는지
+      // 두 언어에서 다른 글자로 확인한다(번역 연결이 깨지면 여기서 잡힌다).
+      expect(
+        AppLocalizations.of(ctx).getStarted,
+        locale.languageCode == 'ko' ? '시작하기' : 'Get started',
+      );
     });
   }
 

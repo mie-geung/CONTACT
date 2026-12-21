@@ -152,3 +152,53 @@ func TestNilClockUsesReal(t *testing.T) {
 		t.Fatalf("X-Contact-Now = %d, 지금 시각 범위 밖", got)
 	}
 }
+
+// 정리되지 않은 경로는 리디렉트(HTML 본문) 대신 404 JSON 으로 끝난다(S0 검정 2번).
+func TestUncleanPathIs404JSON(t *testing.T) {
+	h := newTestRouter()
+	for _, target := range []string{
+		"//healthz",
+		"/./healthz",
+		"/healthz/../healthz",
+		"/x/../healthz",
+		"/healthz/.",
+		"/healthz//",
+		"///",
+	} {
+		t.Run(target, func(t *testing.T) {
+			res := do(t, h, http.MethodGet, target)
+			if res.StatusCode != http.StatusNotFound {
+				t.Fatalf("상태 = %d, want 404 (Location=%q)", res.StatusCode, res.Header.Get("Location"))
+			}
+			if ct := res.Header.Get("Content-Type"); ct != "application/json" {
+				t.Errorf("Content-Type = %q, want application/json", ct)
+			}
+			if body := readBody(t, res); body != "{\"error\":\"not_found\"}\n" {
+				t.Errorf("본문 = %q", body)
+			}
+			checkCommonHeaders(t, res)
+		})
+	}
+}
+
+func TestIsCleanPath(t *testing.T) {
+	cases := map[string]bool{
+		"/":        true,
+		"/healthz": true,
+		"/v1/":     true,
+		"/v1/a":    true,
+		"":         false,
+		"healthz":  false,
+		"//":       false,
+		"/a//b":    false,
+		"/a/./b":   false,
+		"/a/../b":  false,
+		"/a/..":    false,
+		"/v1//":    false,
+	}
+	for p, want := range cases {
+		if got := isCleanPath(p); got != want {
+			t.Errorf("isCleanPath(%q) = %v, want %v", p, got, want)
+		}
+	}
+}

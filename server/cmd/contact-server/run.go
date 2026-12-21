@@ -110,7 +110,8 @@ func runWithReady(ctx context.Context, args []string, stdout, stderr io.Writer, 
 
 	ln, err := net.Listen("tcp", cfg.addr)
 	if err != nil {
-		return fmt.Errorf("%w: -addr %s 에서 받을 수 없습니다: %v", errUsage, cfg.addr, err)
+		// 플래그 모양은 맞지만 환경 문제(포트를 이미 씀·권한 없음)이므로 "잘못된 사용"(2)이 아닌 일반 오류(1).
+		return fmt.Errorf("-addr %s 에서 받을 수 없습니다: %w", cfg.addr, err)
 	}
 
 	srv := newServer(api.NewRouter(api.Config{Clock: clock.Real{}}), logger)
@@ -131,10 +132,8 @@ func runWithReady(ctx context.Context, args []string, stdout, stderr io.Writer, 
 	case <-ctx.Done():
 	}
 
-	shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), shutdownTimeout)
-	defer cancel()
-	if err := srv.Shutdown(shutdownCtx); err != nil {
-		return fmt.Errorf("종료 중 오류: %w", err)
+	if err := shutdownServer(context.WithoutCancel(ctx), srv, shutdownTimeout); err != nil {
+		return err
 	}
 	if err := <-serveErr; err != nil && !errors.Is(err, http.ErrServerClosed) {
 		return fmt.Errorf("서버 오류: %w", err)
@@ -143,7 +142,22 @@ func runWithReady(ctx context.Context, args []string, stdout, stderr io.Writer, 
 	return nil
 }
 
-// exitCode 는 run 의 결과를 종료 코드로 바꾼다. 0 정상, 2 잘못된 사용, 1 그 밖의 오류.
+// shutdownServer 는 새 요청을 받지 않고 처리 중인 요청을 timeout 까지 기다린다.
+// 그때까지 못 끝나면 남은 연결을 강제로 닫고(srv.Close) 오류를 돌려준다.
+// S9 WebSocket 을 붙일 때: 가로챈(hijack) 연결은 Shutdown 이 기다리지도 닫지도 않으므로
+// srv.RegisterOnShutdown 으로 WebSocket 닫기를 꼭 등록한다.
+func shutdownServer(ctx context.Context, srv *http.Server, timeout time.Duration) error {
+	shutdownCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	if err := srv.Shutdown(shutdownCtx); err != nil {
+		closeErr := srv.Close()
+		return errors.Join(fmt.Errorf("종료 중 오류(남은 연결을 강제로 닫음): %w", err), closeErr)
+	}
+	return nil
+}
+
+// exitCode 는 run 의 결과를 종료 코드로 바꾼다.
+// 0 정상, 2 잘못된 사용(플래그·주소 모양이 틀림), 1 그 밖의 오류(포트를 이미 씀 등 환경 문제 포함).
 func exitCode(err error) int {
 	switch {
 	case err == nil, errors.Is(err, flag.ErrHelp):

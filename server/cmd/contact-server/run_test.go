@@ -138,7 +138,7 @@ func TestRunBadFlag(t *testing.T) {
 	}
 }
 
-// 이미 쓰는 포트면 시작하지 못하고 0 이 아닌 종료 코드.
+// 이미 쓰는 포트면 시작하지 못하고 종료 코드 1(환경 문제, "잘못된 사용" 2 가 아님).
 func TestRunAddrInUse(t *testing.T) {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -147,8 +147,66 @@ func TestRunAddrInUse(t *testing.T) {
 	defer ln.Close()
 	var stdout, stderr syncBuffer
 	err = run(context.Background(), []string{"-addr", ln.Addr().String()}, &stdout, &stderr)
-	if err == nil || exitCode(err) == 0 {
-		t.Fatalf("오류여야 함: %v", err)
+	if err == nil {
+		t.Fatal("오류여야 함")
+	}
+	if errors.Is(err, errUsage) || exitCode(err) != 1 {
+		t.Fatalf("종료 코드 = %d, want 1 (err=%v)", exitCode(err), err)
+	}
+}
+
+// 종료 기한 안에 끝나지 않는 요청이 있으면 남은 연결을 강제로 닫고 오류를 돌려준다(S0 검정 4번).
+func TestShutdownServerForceCloses(t *testing.T) {
+	started := make(chan struct{})
+	release := make(chan struct{})
+	defer close(release)
+	srv := newServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		close(started)
+		select {
+		case <-r.Context().Done(): // 연결이 닫히면 여기로 온다.
+		case <-release:
+		}
+	}), nil)
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	serveErr := make(chan error, 1)
+	go func() { serveErr <- srv.Serve(ln) }()
+
+	reqErr := make(chan error, 1)
+	go func() {
+		res, err := (&http.Client{Timeout: 10 * time.Second}).Get("http://" + ln.Addr().String() + "/slow")
+		if err == nil {
+			res.Body.Close()
+		}
+		reqErr <- err
+	}()
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("요청이 시작되지 않음")
+	}
+
+	begin := time.Now()
+	err = shutdownServer(context.Background(), srv, 100*time.Millisecond)
+	if err == nil || !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("시간 초과 오류여야 함: %v", err)
+	}
+	if d := time.Since(begin); d > 3*time.Second {
+		t.Errorf("종료가 너무 오래 걸림: %v", d)
+	}
+	// 강제로 닫혔으므로 느린 요청은 오류로 끝난다(10초 클라이언트 시간 초과보다 훨씬 먼저).
+	select {
+	case err := <-reqErr:
+		if err == nil {
+			t.Error("느린 요청이 정상으로 끝남 — 연결이 닫히지 않았다")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("남은 연결이 닫히지 않음")
+	}
+	if err := <-serveErr; !errors.Is(err, http.ErrServerClosed) {
+		t.Errorf("Serve = %v", err)
 	}
 }
 

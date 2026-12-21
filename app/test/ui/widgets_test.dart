@@ -114,6 +114,19 @@ void main() {
         AppColors.gray2,
       );
     });
+
+    testWidgets('누르는 영역이 48×48 이상(Android·iOS 접근성 지침)', (tester) async {
+      final handle = tester.ensureSemantics();
+      await tester.pumpWidget(
+        _host(TextButtonPlain(label: 'OK', onPressed: () {})),
+      );
+      final size = tester.getSize(find.byType(TextButtonPlain));
+      expect(size.height, greaterThanOrEqualTo(48));
+      expect(size.width, greaterThanOrEqualTo(48));
+      await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
+      await expectLater(tester, meetsGuideline(iOSTapTargetGuideline));
+      handle.dispose();
+    });
   });
 
   group('RemainingRing', () {
