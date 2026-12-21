@@ -40,3 +40,18 @@
 - **테스트 추가** (`app/test/data/expiry_keys_test.dart`): `bodiless_row_kept_on_restart`(열쇠가 없는 칸의 내용 없는 행은 재시작 뒤에도 남고, 같은 칸의 내용 있는 행·outbox 는 열쇠가 없으면 지워지며, 만료 시각이 지나면 sweep 이 지움), `bodiless_only_bucket_orphan_key_removed`. 두 테스트 모두 고치기 전 코드에서는 실패함을 확인했다. 테스트 도우미 `draft(body: null)` 로 내용 없는 행을 만들 수 있게 했다.
 - **PROTOCOL 13장**: 시작 때 맞추기와 "칸 열쇠가 없는 행" 문장을 "암호화한 열이 있는 행"으로 고치고 내용 없는 표시 줄 규칙을 적었다((제안)).
 - 로컬 검사: 형식 0 변경, analyze 문제 없음, `flutter test` 175개 통과. 이어서 main(S1b 머지, `e2d65be`)을 합쳤다 — 결과는 이 PR 의 커밋·CI 참고.
+
+## 재검정 (④ 최종 검정, 다시)
+
+- 판정: **통과** — F1 이 실제로 고쳐졌고, 고침이 새 높음·중간 문제를 만들지 않았다. 앞선 검정에서 통과한 (a)~(f) 도 다시 확인했다.
+- 대상: `d250bfb`(F1 고침), `a9d7ef4`(main S1b `e2d65be` 합침), 그리고 이번에 합친 `2fa038c`(main S4 계획 확인 `f8c0460`).
+
+| 항목 | 결과 | 근거 |
+|---|---|---|
+| F1 고침 | 확인 | `reconcileKeys` 의 칸 모으기·행 지우기·사진 file_trash 옮기기와 `_bucketEmpty` 가 모두 같은 조건 `messageNeedsKeySql`(`body IS NOT NULL OR photo_key IS NOT NULL`)을 쓴다. 메시지 표에서 칸 열쇠로 암호화하는 열은 `body`·`photo_key` 둘뿐이라(`db.dart` ‡ 표시, `MessageRepo.insert`) 조건이 빠짐없다. outbox 는 늘 암호화하므로 칸 전체 그대로. 칸 열쇠 유무로 행을 지우는 곳은 `reconcileKeys` 하나뿐(그 밖은 `expires_at`·ID·방 기준). 테스트 `bodiless_row_kept_on_restart`·`bodiless_only_bucket_orphan_key_removed` 가 재시작 유지·열쇠 없는 칸의 암호화 행만 지움·만료 때 sweep 삭제·내용 없는 칸의 남은 열쇠 지움을 확인한다. PROTOCOL 13장 문구도 맞게 고쳐짐 |
+| 고침이 만든 새 문제 | 없음 | `_bucketEmpty` 를 좁힌 것은 끝난 칸(`_deleteFinishedBucketKeys`, 그 칸에는 새 행이 못 들어옴 — `already_expired`)과 시작 때(아직 쓰기 전)에만 쓰여 경합이 없다. 내용 없는 행만 있는 미래 칸의 열쇠를 시작 때 지워도, 뒤에 내용 있는 행이 오면 `sealExpiring` 이 표에 먼저 넣고 새로 만든다. 내용 없는 행은 열쇠 없이 `_row` 가 그대로 돌려주고, 만료 시각에는 sweep 이 행과 사진 파일 이름(`expires_at <= now` 기준 file_trash)을 지우므로 시간 약속은 그대로다. (참고, 문제 아님: `photo_path` 만 있고 `photo_key` 가 없는 행은 S3 API 로 만들 수 있으나 어차피 읽을 수 없는 파일이고 만료 때 sweep 이 지운다 — S6 이 그런 행을 만들지 않으면 된다) |
+| main 합침 `a9d7ef4` | 확인 | 합친 뒤 `server/`·S1b 보고서는 main `e2d65be` 와 바이트까지 같다(`git diff e2d65be a9d7ef4 -- server` 비어 있음). `app/` 은 `d250bfb` 와 같다(main 은 app 을 바꾸지 않았음). PROTOCOL.md 는 main 쪽 S1b 내용과 S3 쪽 13장 추가가 모두 들어 있음 |
+| main 합침 `2fa038c` (S4.md 충돌) | 확인 | main 쪽 S4.md(계획 확인 `f8c0460`)를 그대로 썼다. S3 쪽이 더했던 네 항목 — 생명주기 연결(넓은 검정 12번, 테스트 `lifecycle_resume_runs_sweep_and_vacuum`·`high_water_saved_on_pause_wired`), 최고 시각 올리기(4번, `high_water_raised_from_server_time`), 시작 실패 화면(11번, `boot_failure_shows_retry`·`boot_failure_reset_requires_confirm`), `resetReason`(6번) — 은 main 쪽에 이미 더 자세한 규칙으로 모두 들어 있음을 대조했다 |
+| (c) 로컬 검사 | 통과 | `2fa038c` 에서: `dart format` 0 변경, `flutter analyze` 문제 없음, `flutter test` 175개 통과, `gofmt -l` 없음, `go vet` 통과, `go test -race ./...` 통과 |
+| (d) CI | 아래 머지 기록 참고 | 이 보고서 커밋의 모든 체크가 초록인 것을 확인한 뒤 머지한다 |
+| (e)(f) | 변함 없음 | 고침 커밋에 print/로그/비밀/TODO 없음, 화면·확정 사항 변경 없음 |
