@@ -219,7 +219,11 @@ TimerStep requestChange(
   );
 }
 
-/// 수락 보내기: 받은 요청이 살아 있을 때만. 보내는 순간 `ttl = to`, `ep += 1`, 요청 지움. 봉투 ttl = 새 시간.
+/// 수락 보내기: 받은 요청이 살아 있을 때만. 보내는 순간 `ttl = to`, `ep += 1`, 요청 지움.
+/// 봉투 ttl = max(옛 시간, 새 시간)(S8 최종 검정 F1): 시간을 **줄일** 때 수락 봉투를 새(짧은) 시간으로 보내면,
+/// 요청한 쪽이 새 시간보다 오래(요청 만료보다는 짧게) 앱을 열지 않았을 때 수락이 서버에서 먼저 사라져 요청한
+/// 쪽만 옛 시간에 남는다(그 뒤 그쪽 글이 합의보다 오래 남음). 요청한 쪽 요청은 늦어도 "요청이 올라간 때 + 옛
+/// 시간"에 사라지고 수락은 그보다 늦게 올라가므로, 옛 시간 이상이면 요청이 살아 있는 동안 늘 닿는다.
 TimerStep acceptChange(TimerRoom room, {required int nowMs}) {
   final r = room.alive(nowMs);
   final p = r.visible(nowMs);
@@ -232,7 +236,7 @@ TimerStep acceptChange(TimerRoom room, {required int nowMs}) {
     out: TimerOut(
       signal: TimerSignal.accept,
       req: p.req,
-      envelopeTtl: p.to,
+      envelopeTtl: p.to > r.ttl ? p.to : r.ttl,
       ep: ep,
       to: p.to,
     ),

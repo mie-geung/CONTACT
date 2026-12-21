@@ -114,7 +114,7 @@ void main() {
     expect(s.room.ep, 1);
     expect(s.room.pending, isNull);
     expect(s.out!.signal, TimerSignal.accept);
-    expect(s.out!.envelopeTtl, hour, reason: '수락 봉투는 바뀐 시간');
+    expect(s.out!.envelopeTtl, day, reason: '줄일 때 수락 봉투는 옛 시간(최종 검정 F1)');
     expect(s.out!.ep, 1);
     expect(s.out!.req, 'r1');
     // 받은 요청이 없으면 수락할 것이 없다.

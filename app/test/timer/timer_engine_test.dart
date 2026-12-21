@@ -59,12 +59,14 @@ void main() {
     expect(rb.ep, 1);
     expect(rb.pending, isNull);
     expect((await p.chatB.chat(p.roomB))!.roomTtl, hour, reason: '방 머리 글');
-    expect(inboxTtls(p.a), [hour], reason: '수락 봉투 = 새 시간');
+    expect(inboxTtls(p.a), [
+      day,
+    ], reason: '줄일 때 수락 봉투 = 옛 시간(요청이 살아 있는 동안 닿게, 최종 검정 F1)');
 
     // 수락 뒤 B 가 보내는 글은 새 시간.
     await p.chatB.sendText(p.roomB, '새 시간');
     await settle(p.b);
-    expect(inboxTtls(p.a), [hour, hour]);
+    expect(inboxTtls(p.a), [day, hour]);
     expect((await p.chatB.messages(p.roomB)).single.ttl, hour);
 
     await fetchAll(p.a);
@@ -91,9 +93,13 @@ void main() {
     await settle(p.b);
     net.advance(const Duration(seconds: 2));
     await settle(p.b);
-    expect(inboxTtls(p.a), [day, hour], reason: '먼저 저장된 글은 옛 시간 그대로, 순서도 그대로');
+    // 앞 = 수락 전 글(옛 시간), 뒤 = 수락 봉투(줄일 때는 옛 시간, 최종 검정 F1).
+    expect(inboxTtls(p.a), [day, day], reason: '먼저 저장된 글은 옛 시간 그대로');
     final mine = (await p.chatB.messages(p.roomB)).single;
     expect(mine.ttl, day, reason: '이미 있는 메시지 만료는 그대로');
+    await p.chatB.sendText(p.roomB, '수락 뒤');
+    await settle(p.b);
+    expect(inboxTtls(p.a), [day, day, hour], reason: '수락 뒤 글은 새 시간, 순서도 그대로');
   });
 
   test('decline_and_cancel_clear_both', () async {
@@ -522,5 +528,39 @@ void main() {
         reason: '말풍선 없음',
       );
     }
+  });
+
+  // S8 최종 검정 F1: 시간을 줄이는 요청을 상대가 곧 수락했는데, 요청한 쪽이 새(짧은) 시간보다 오래 앱을 열지
+  // 않았다. 수락 봉투가 새 시간으로 서버에서 먼저 사라지면 요청한 쪽만 옛 시간에 남아, 그 뒤 그쪽 글이 합의보다
+  // 오래 남는다. 수락 봉투 ttl = max(옛, 새) 이므로 요청이 살아 있는 동안 늘 닿는다.
+  test('shrink_accept_reaches_requester_away_longer_than_new_ttl', () async {
+    final p = await pair(net); // 24시간 방
+    expect(await p.chatA.requestTimer(p.roomA, hour), TimerResult.queued);
+    await settle(p.a);
+    await fetchAll(p.b);
+    net.advance(const Duration(minutes: 1));
+    expect(await p.chatB.acceptTimer(p.roomB), TimerResult.queued);
+    await settle(p.b);
+    net.advance(const Duration(hours: 2)); // A 는 2시간 동안 앱을 열지 않음
+    await fetchAll(p.a);
+    final ra = await roomOf(p.a, p.roomA);
+    final rb = await roomOf(p.b, p.roomB);
+    expect(rb.ttl, hour);
+    expect(ra.ttl, hour, reason: '두 기기 같은 시간');
+    expect(ra.ep, rb.ep);
+    expect(ra.pending, isNull, reason: '요청 줄도 사라짐');
+    await p.chatA.sendText(p.roomA, '줄인 뒤');
+    await settle(p.a);
+    expect(inboxTtls(p.b), [hour], reason: 'A 의 다음 글도 새 시간');
+  });
+
+  test('grow_accept_envelope_uses_new_ttl', () async {
+    final p = await pair(net, ttl: hour);
+    await p.chatA.requestTimer(p.roomA, day);
+    await settle(p.a);
+    await fetchAll(p.b);
+    expect(await p.chatB.acceptTimer(p.roomB), TimerResult.queued);
+    await settle(p.b);
+    expect(inboxTtls(p.a), [day], reason: '늘릴 때 수락 봉투 = 새 시간');
   });
 }
