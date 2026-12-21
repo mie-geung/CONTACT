@@ -45,7 +45,7 @@ void main() {
 
     // 정의대로 계산한 값과 같다(HKDF(0xFF×32 || DH1 || DH2 || DH3, 0×32, "CONTACT-v1 X3DH")).
     final ek = await x25519NewKeyPair();
-    final init2 = await x3dhInitiate(
+    final init2 = await x3dhInitiateWithEphemeralForTesting(
       me: i,
       responderSignPub: r.public.signPub,
       responderDhPub: r.public.dhPub,

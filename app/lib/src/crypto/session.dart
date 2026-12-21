@@ -39,8 +39,16 @@ final class Session {
          initiatorDeviceId,
        ).asUnmodifiableView() {
     if (this.ad.length != sessionAdLength ||
+        !bytesEqual(this.ad.sublist(0, 10), sessionAdPrefix) ||
         this.initiatorDeviceId.length != deviceIdLength ||
         (pendingPrekey != null && !isInitiator)) {
+      throw const CryptoFailure('bad_state');
+    }
+    final p = pendingPrekey;
+    // 기다리는 시작 정보의 보낸 이 열쇠는 AD 안의 시작자(= 나) 열쇠와 같아야 한다.
+    if (p != null &&
+        (!bytesEqual(p.senderSignPub, this.ad.sublist(10, 42)) ||
+            !bytesEqual(p.senderDhPub, this.ad.sublist(42, 74)))) {
       throw const CryptoFailure('bad_state');
     }
   }
@@ -137,6 +145,25 @@ final class Session {
   String toString() => 'Session(initiator: $isInitiator, …)';
 }
 
+/// 저장해 둔 세션을 되살리고 서로 맞는지까지 확인한다(S3 가 DB 에서 읽을 때 쓴다):
+/// [Session.fromBytes] 의 검사 + 시작자 device_id = SHA-256(AD 안 시작자 sign_pub)[0:16]
+/// + ratchet DHs 공개 열쇠가 비밀 열쇠와 맞는지([checkRatchetKeys]).
+/// 틀리면 [CryptoFailure]('bad_state').
+Future<Session> restoreSession(List<int> bytes) async {
+  final s = Session.fromBytes(bytes);
+  if (!bytesEqual(await deviceIdOf(s.initiatorSignPub), s.initiatorDeviceId)) {
+    s.ratchet.destroy();
+    throw const CryptoFailure('bad_state');
+  }
+  try {
+    await checkRatchetKeys(s.ratchet);
+  } on CryptoFailure {
+    s.ratchet.destroy();
+    rethrow;
+  }
+  return s;
+}
+
 /// 보내기 결과: 새 세션과 서버에 보낼 봉인 바이트(`body`).
 final class SessionSendResult {
   const SessionSendResult(this.session, this.body);
@@ -156,16 +183,19 @@ final class SessionReceiveResult {
 // ---------------------------------------------------------------- 보내기
 
 /// I 쪽: 카드로 세션을 시작하고 첫 메시지(hello, n = 0)를 봉인해 돌려준다(6.2).
-/// hello 의 ttl 은 카드의 ttl 과 같아야 한다(8장).
-/// [ephemeral]·[ratchetKey] 는 테스트용으로만 넘긴다.
+/// hello 의 ttl 은 카드의 ttl 과 같아야 한다(8장). 내 카드면 [CryptoFailure]('self')
+/// (자기 자신을 친구로 만들지 않음, 7장).
+/// 임시 열쇠 EK·첫 ratchet 열쇠는 늘 새로 만든다(바깥에서 넣을 수 없음).
 Future<SessionSendResult> startSession({
   required IdentityKeys me,
   required ContactCard card,
   required HelloPayload hello,
   required int nowMs,
-  DhKeyPair? ephemeral,
-  DhKeyPair? ratchetKey,
 }) async {
+  if (bytesEqual(card.signPub, me.public.signPub) ||
+      bytesEqual(card.dhPub, me.public.dhPub)) {
+    throw const CryptoFailure('self');
+  }
   if (hello.ttl != card.ttl) {
     throw const CryptoFailure('bad_payload');
   }
@@ -174,13 +204,11 @@ Future<SessionSendResult> startSession({
     responderSignPub: card.signPub,
     responderDhPub: card.dhPub,
     responderOpkPub: card.opkPub,
-    ephemeral: ephemeral,
   );
   try {
     final ratchet = await ratchetInitInitiator(
       sk: init.secret.sk,
       responderOpkPub: card.opkPub,
-      dhs: ratchetKey,
     );
     final sig = await signHello(
       me: me,
@@ -242,10 +270,25 @@ Future<Inner> openEnvelope(List<int> body, IdentityKeys me) async {
   return Inner.parse(inner);
 }
 
-/// 있는 세션으로 inner 를 복호화한다(7장 3, 그리고 같은 시작의 type 0x02 재사용).
+/// 있는 세션으로 type 0x01 inner 를 복호화한다(7장 3).
 /// 성공하면 시작자는 더 이상 type 0x02 로 보내지 않는다(답을 받았으므로).
+/// type 0x02 inner 는 받지 않는다([CryptoFailure]('use_receive_prekey')): 그 시작 정보
+/// (보낸 이 열쇠·ek·opk_id·hello 서명)는 ratchet AD 에 들어가지 않아 여기서는 확인할 수 없으므로,
+/// 반드시 [receivePrekey] 로 확인한 뒤 연다.
 /// 실패(보낸 사람 불일치·복호화·패딩·JSON)는 [CryptoFailure] 이고 세션은 그대로다.
 Future<SessionReceiveResult> sessionReceive({
+  required Session session,
+  required Inner inner,
+  required int nowMs,
+}) async {
+  if (inner.prekey != null) {
+    throw const CryptoFailure('use_receive_prekey');
+  }
+  return _decryptInSession(session: session, inner: inner, nowMs: nowMs);
+}
+
+// 세션으로 inner 를 연다. 시작 정보 확인은 부르는 쪽 책임([sessionReceive]·[receivePrekey]).
+Future<SessionReceiveResult> _decryptInSession({
   required Session session,
   required Inner inner,
   required int nowMs,
@@ -337,8 +380,11 @@ final class PrekeyReceiveResult {
 /// - [envelopeLocalMs]: 봉투 `server_ts − offset`(9장). opk 유효 기한 이하여야 한다.
 /// - [existingSession]: opk 가 이미 같은 (sender_sign_pub, ek) 로 쓰였을 때 그 세션.
 ///
-/// 거부(서명·ID 불일치, 모르는 opk, 기한 지남, 다른 사람이 쓴 opk, 첫 payload 가 hello 가
-/// 아님, 복호화 실패)는 모두 [CryptoFailure] 이고 아무 상태도 바뀌지 않는다.
+/// 거부(내 열쇠, 서명·ID 불일치, 모르는 opk, 기한 지남, 다른 사람이 쓴 opk, 첫 payload 가
+/// hello 가 아님, 복호화 실패)는 모두 [CryptoFailure] 이고 아무 상태도 바뀌지 않는다.
+/// 단 하나 [CryptoFailure]('too_early')(hello 보다 먼저 온 같은 시작의 뒷 메시지)는 버리지 말고
+/// ack 하지 않은 채 두었다가 hello 로 세션이 생긴 뒤 다시 처리한다([CryptoFailure.retryLater],
+/// 7장 2).
 Future<PrekeyReceiveResult> receivePrekey({
   required IdentityKeys me,
   required Inner inner,
@@ -349,6 +395,11 @@ Future<PrekeyReceiveResult> receivePrekey({
 }) async {
   final p = inner.prekey;
   if (p == null) throw const CryptoFailure('not_prekey');
+  // 내 열쇠로 온 시작 = 내 카드를 내가 읽은 것: 자기 자신과는 연결하지 않는다(7장).
+  if (bytesEqual(p.senderSignPub, me.public.signPub) ||
+      bytesEqual(p.senderDhPub, me.public.dhPub)) {
+    throw const CryptoFailure('self');
+  }
   if (!bytesEqual(await deviceIdOf(p.senderSignPub), inner.senderId)) {
     throw const CryptoFailure('wrong_sender');
   }
@@ -379,7 +430,8 @@ Future<PrekeyReceiveResult> receivePrekey({
         !bytesEqual(existingSession.initiatorDhPub, p.senderDhPub)) {
       throw const CryptoFailure('opk_used');
     }
-    final r = await sessionReceive(
+    // 시작 정보(서명·ID·opk·ek)는 위에서 모두 확인했다.
+    final r = await _decryptInSession(
       session: existingSession,
       inner: inner,
       nowMs: nowMs,
@@ -412,14 +464,20 @@ Future<PrekeyReceiveResult> receivePrekey({
       initiatorDeviceId: inner.senderId,
       pendingPrekey: null,
     );
-    final r = await sessionReceive(
+    final r = await _decryptInSession(
       session: session,
       inner: inner,
       nowMs: nowMs,
     );
     // 첫 메시지는 반드시 hello 이고 ttl 은 카드의 ttl 과 같아야 한다(6.2, 8장).
     final payload = r.payload;
-    if (payload is! HelloPayload || payload.ttl != opk.cardTtl) {
+    if (payload is! HelloPayload) {
+      // 진짜(복호화에 성공한) 같은 시작의 뒷 메시지(n ≥ 1)가 서버 순서 탓에 hello 보다 먼저
+      // 왔다: 버리지 말고 나중에 다시 처리하라고 알린다(7장 2, 'too_early' → ack 하지 않음).
+      if (inner.header.n > 0) throw const CryptoFailure('too_early');
+      throw const CryptoFailure('not_hello');
+    }
+    if (payload.ttl != opk.cardTtl) {
       throw const CryptoFailure('not_hello');
     }
     return PrekeyReceiveResult(
@@ -438,9 +496,23 @@ Future<PrekeyReceiveResult> receivePrekey({
 
 /// 같은 상대와 세션이 둘 이상이면 **시작자의 device_id 바이트가 더 작은 세션**으로 보낸다.
 /// 두 기기가 같은 규칙으로 같은 세션을 고른다. 나머지는 받기 전용(7일 뒤 삭제는 S3).
+///
+/// [sessions] 는 "보내기 후보"만이다. 같은 시작자의 세션이 둘이면(재연결 뒤 옛 세션을 후보에서
+/// 빼지 않음) 두 기기가 같은 것을 고른다는 보장이 없으므로 [ArgumentError] 로 막는다
+/// (재연결은 옛 세션을 받기 전용으로 돌린다, 7장).
 Session chooseSendSession(List<Session> sessions) {
   if (sessions.isEmpty) {
     throw ArgumentError('세션이 없음');
+  }
+  for (var i = 0; i < sessions.length; i++) {
+    for (var j = i + 1; j < sessions.length; j++) {
+      if (bytesEqual(
+        sessions[i].initiatorDeviceId,
+        sessions[j].initiatorDeviceId,
+      )) {
+        throw ArgumentError('같은 시작자의 보내기 후보 세션이 둘');
+      }
+    }
   }
   var best = sessions.first;
   for (final s in sessions.skip(1)) {

@@ -441,6 +441,7 @@ void main() {
     );
     final tInner = await openEnvelope(t.body, f.r);
     // hello(n = 0)가 오기 전에 text(n = 1)가 먼저 와도 세션을 만들지 않는다.
+    // 진짜 뒷 메시지이므로 버리지 않고 나중에 다시 처리하라고 알린다(too_early, 7장 2).
     await expectLater(
       receivePrekey(
         me: f.r,
@@ -449,7 +450,11 @@ void main() {
         envelopeLocalMs: t0,
         nowMs: t0,
       ),
-      _failsWith('not_hello'),
+      throwsA(
+        isA<CryptoFailure>()
+            .having((e) => e.code, 'code', 'too_early')
+            .having((e) => e.retryLater, 'retryLater', isTrue),
+      ),
     );
     // opk 는 그대로 쓸 수 있다(상태를 바꾸지 않았으므로 hello 가 오면 연결).
     final ok = await receivePrekey(

@@ -4,7 +4,8 @@
 // - 필수 필드가 없거나 형식이 틀리면 [CryptoFailure]('bad_payload') → 부르는 쪽은 버리고 ack.
 // - JSON 바이트는 20KiB(20,480바이트)까지(패딩 전).
 // - 이름 규칙(8장): NFC → 금지 문자 제거 → 앞뒤 공백 제거 → 다시 NFC. 받는 쪽은
-//   `정리(name) == name` 이고 1~30 코드 포인트, UTF-8 120바이트 이하일 때만 받는다.
+//   `정리(name) == name` 이고 1~30 코드 포인트, UTF-8 120바이트 이하이고 보이는 글자가
+//   하나 이상일 때만 받는다.
 //
 // 만들 때도 같은 검사를 거친다([Payload.encode] 가 자기 결과를 다시 해석해 본다).
 // 그래서 규칙에 어긋난 메시지는 보내지도 못한다.
@@ -49,10 +50,43 @@ bool _isForbiddenNameRune(int r) {
   if (r < 0x20 || (r >= 0x7F && r <= 0x9F)) return true;
   // 줄·문단 나눔 문자.
   if (r == 0x2028 || r == 0x2029) return true;
-  // 방향 바꿈 문자.
-  if (r == 0x200E || r == 0x200F) return true;
+  // 방향 바꿈 문자(U+061C ARABIC LETTER MARK 포함, S2 고침).
+  if (r == 0x061C || r == 0x200E || r == 0x200F) return true;
   if (r >= 0x202A && r <= 0x202E) return true;
   if (r >= 0x2066 && r <= 0x2069) return true;
+  return false;
+}
+
+// 화면에 아무것도 그리지 않는 글자(유니코드 Default_Ignorable_Code_Point 전부 + 공백 문자
+// White_Space + 한글 채움·점자 빈칸). 이름 **안에** 있을 수는 있지만(이모지의 ZWJ·변형 선택자,
+// 페르시아어 ZWNJ 등) 이런 글자만으로 된 이름은 빈 이름처럼 보여 사칭에 쓰이므로 받지 않는다
+// (PROTOCOL 8장, (제안)).
+bool _isInvisibleRune(int r) {
+  // Default_Ignorable_Code_Point (Unicode 15.1 DerivedCoreProperties).
+  if (r == 0x00AD || r == 0x034F || r == 0x061C) return true;
+  if (r == 0x115F || r == 0x1160) return true; // 한글 초성·중성 채움
+  if (r == 0x17B4 || r == 0x17B5) return true;
+  if (r >= 0x180B && r <= 0x180F) return true;
+  if (r >= 0x200B && r <= 0x200F) return true;
+  if (r >= 0x202A && r <= 0x202E) return true;
+  if (r >= 0x2060 && r <= 0x206F) return true;
+  if (r == 0x3164) return true; // 한글 채움 문자
+  if (r >= 0xFE00 && r <= 0xFE0F) return true;
+  if (r == 0xFEFF) return true;
+  if (r == 0xFFA0) return true; // 반각 한글 채움
+  if (r >= 0xFFF0 && r <= 0xFFF8) return true;
+  if (r >= 0x1BCA0 && r <= 0x1BCA3) return true;
+  if (r >= 0x1D173 && r <= 0x1D17A) return true;
+  if (r >= 0xE0000 && r <= 0xE0FFF) return true;
+  // White_Space.
+  if ((r >= 0x09 && r <= 0x0D) || r == 0x20 || r == 0x85 || r == 0xA0) {
+    return true;
+  }
+  if (r == 0x1680 || (r >= 0x2000 && r <= 0x200A)) return true;
+  if (r == 0x2028 || r == 0x2029 || r == 0x202F || r == 0x205F) return true;
+  if (r == 0x3000) return true;
+  // 점자 빈칸(보이지 않지만 위 목록에 없음).
+  if (r == 0x2800) return true;
   return false;
 }
 
@@ -79,11 +113,13 @@ String canonicalizeName(String input) {
   return unorm.nfc(s);
 }
 
-/// 받은 이름이 규칙에 맞는지: `정리(name) == name`, 1~30 코드 포인트, UTF-8 120바이트 이하.
+/// 받은 이름이 규칙에 맞는지: `정리(name) == name`, 1~30 코드 포인트, UTF-8 120바이트 이하,
+/// 보이는 글자가 하나 이상(보이지 않는 글자만으로 된 이름 거부, (제안)).
 bool isValidName(String name) {
   if (canonicalizeName(name) != name) return false;
   final cps = name.runes.length;
   if (cps < 1 || cps > maxNameCodePoints) return false;
+  if (name.runes.every(_isInvisibleRune)) return false;
   return utf8.encode(name).length <= maxNameBytes;
 }
 

@@ -45,17 +45,12 @@ Future<SecretBytes> _sealKey(
   );
 }
 
-/// [inner] 를 받는 사람 [recipientDhPub] 에게 봉인한다.
-/// [ephemeral] 은 테스트용으로만 넘긴다.
-Future<Uint8List> seal(
-  List<int> inner,
-  List<int> recipientDhPub, {
-  DhKeyPair? ephemeral,
-}) async {
+/// [inner] 를 받는 사람 [recipientDhPub] 에게 봉인한다. 임시 열쇠 e 는 늘 새로 만든다.
+Future<Uint8List> seal(List<int> inner, List<int> recipientDhPub) async {
   if (recipientDhPub.length != 32) {
     throw const CryptoFailure('bad_seal');
   }
-  final e = ephemeral?.copy() ?? await x25519NewKeyPair();
+  final e = await x25519NewKeyPair();
   SecretBytes? shared;
   SecretBytes? key;
   try {

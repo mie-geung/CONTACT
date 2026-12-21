@@ -188,7 +188,8 @@ final class RatchetState {
     return concatBytes(parts);
   }
 
-  /// [toBytes] 결과를 되살린다. 판·길이·개수·중복이 틀리면 [CryptoFailure]('bad_state').
+  /// [toBytes] 결과를 되살린다. 판·flags 조합·길이·개수·중복이 틀리면 [CryptoFailure]('bad_state').
+  /// DHs 공개 열쇠가 비밀 열쇠와 맞는지는 비동기라 [restoreRatchetState] 가 본다.
   static RatchetState fromBytes(List<int> bytes) {
     // 가장 긴 상태: 2 + 64 + 32×4 + 12 + 2 + 1000×76.
     if (bytes.length > 2 + 64 + 128 + 12 + 2 + maxSkippedKeys * 76) {
@@ -198,7 +199,11 @@ final class RatchetState {
       final r = ByteReader(Uint8List.fromList(bytes));
       if (r.u8() != ratchetStateVersion) throw const CryptoFailure('bad_state');
       final flags = r.u8();
-      if (flags & ~7 != 0) throw const CryptoFailure('bad_state');
+      // 가능한 조합은 셋뿐이다: 0 = R 이 첫 메시지를 받기 전(체인 없음), 3 = I 가 답을 받기 전
+      // (DHr = R.opk_pub, CKs), 7 = 양쪽 체인 모두. 그 밖(예: CKr 있는데 DHr 없음)은 거부.
+      if (flags != 0 && flags != 3 && flags != 7) {
+        throw const CryptoFailure('bad_state');
+      }
       final dhsPriv = SecretBytes.adopt(r.take(32));
       final dhsPub = r.take(32);
       final dhr = flags & 1 != 0 ? r.take(32) : null;
@@ -224,6 +229,10 @@ final class RatchetState {
         mk.destroy();
       }
       r.expectEnd();
+      // 체인이 하나도 없는 R 의 처음 상태는 번호·건너뛴 열쇠도 없어야 한다.
+      if (flags == 0 && (ns != 0 || nr != 0 || pn != 0 || count != 0)) {
+        throw const CryptoFailure('bad_state');
+      }
       final state = RatchetState._(
         dhs: DhKeyPair.unchecked(dhsPriv, dhsPub),
         dhr: dhr,
@@ -247,6 +256,32 @@ final class RatchetState {
 
   @override
   String toString() => 'RatchetState(ns: $ns, nr: $nr, pn: $pn, …)';
+}
+
+/// 저장해 둔 상태를 되살리고 서로 맞는지까지 확인한다(S3 가 DB 에서 읽을 때 쓴다):
+/// [RatchetState.fromBytes] 의 검사 + [checkRatchetKeys]. 틀리면 [CryptoFailure]('bad_state').
+Future<RatchetState> restoreRatchetState(List<int> bytes) async {
+  final state = RatchetState.fromBytes(bytes);
+  try {
+    await checkRatchetKeys(state);
+  } on CryptoFailure {
+    state.destroy();
+    rethrow;
+  }
+  return state;
+}
+
+/// DHs 공개 열쇠를 비밀 열쇠로 다시 계산해 같은지 본다. 틀리면 [CryptoFailure]('bad_state').
+Future<void> checkRatchetKeys(RatchetState state) async {
+  final DhKeyPair again;
+  try {
+    again = await x25519KeyPairFromPrivate(state.dhs.privateKey.bytes);
+  } on CryptoFailure {
+    throw const CryptoFailure('bad_state');
+  }
+  final same = bytesEqual(again.publicKey, state.dhs.publicKey);
+  again.destroy();
+  if (!same) throw const CryptoFailure('bad_state');
 }
 
 // ---------------------------------------------------------------- KDF
@@ -333,31 +368,36 @@ Future<Uint8List> _decryptWithMk(
 // ---------------------------------------------------------------- 초기화 (PROTOCOL 6.3)
 
 /// I 쪽 초기화: `DHs = 새 열쇠`, `DHr = R.opk_pub`, `(RK, CKs) = KDF_RK(SK, X25519(DHs, DHr))`.
-/// [dhs] 는 테스트용으로만 넘긴다.
+/// DHs 는 늘 새로 만든다(바깥에서 넣을 수 없음 — 같은 열쇠를 다시 쓰지 않게).
 Future<RatchetState> ratchetInitInitiator({
   required SecretBytes sk,
   required List<int> responderOpkPub,
-  DhKeyPair? dhs,
 }) async {
-  final mine = dhs?.copy() ?? await x25519NewKeyPair();
-  final dh = await x25519(mine.privateKey, responderOpkPub);
-  final (rk, cks) = await kdfRk(sk, dh);
-  dh.destroy();
-  final state = RatchetState._(
-    dhs: mine,
-    dhr: responderOpkPub,
-    rk: rk,
-    cks: cks,
-    ckr: null,
-    ns: 0,
-    nr: 0,
-    pn: 0,
-    skipped: const [],
-  );
-  mine.destroy();
-  rk.destroy();
-  cks.destroy();
-  return state;
+  final mine = await x25519NewKeyPair();
+  SecretBytes? dh;
+  SecretBytes? rk;
+  SecretBytes? cks;
+  try {
+    dh = await x25519(mine.privateKey, responderOpkPub);
+    (rk, cks) = await kdfRk(sk, dh);
+    return RatchetState._(
+      dhs: mine,
+      dhr: responderOpkPub,
+      rk: rk,
+      cks: cks,
+      ckr: null,
+      ns: 0,
+      nr: 0,
+      pn: 0,
+      skipped: const [],
+    );
+  } finally {
+    // 상태 객체는 값을 복사해 두므로 여기 것은 성공·실패 모두 지운다.
+    mine.destroy();
+    dh?.destroy();
+    rk?.destroy();
+    cks?.destroy();
+  }
 }
 
 /// R 쪽 초기화: `DHs = opk 열쇠쌍`, `RK = SK`, 체인 없음.

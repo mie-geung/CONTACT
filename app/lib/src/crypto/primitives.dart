@@ -2,11 +2,14 @@
 // (테스트 `only_primitives_imports_cryptography` 가 지킨다).
 //
 // 원시 연산(X25519, Ed25519, SHA-256, HKDF, HMAC, XChaCha20-Poly1305)은 직접 만들지 않고
-// 모두 `cryptography` 패키지를 쓴다(CLAUDE.md). 앱에서는 main.dart 가
-// `FlutterCryptography.enable()` 로 기기 네이티브 가속을 켜고, 테스트는 순수 Dart 구현으로 돈다.
+// 모두 `cryptography` 패키지를 쓴다(CLAUDE.md). 앱에서는 `cryptography_flutter` 플러그인이
+// 스스로 등록되어(따로 부르는 코드 없음) iOS 는 X25519·Ed25519 에 CryptoKit 을 쓰고,
+// Android 는 대부분 순수 Dart 구현으로 돈다. 테스트도 순수 Dart 구현으로 돈다(PROTOCOL 6.5).
 //
 // 여기서 하는 일은 "올바르게 쓰기" 뿐이다:
 // - X25519 결과가 32바이트 모두 0이면 [CryptoFailure]('zero_dh') (PROTOCOL 6.1, 작은 부분군 방어).
+// - Ed25519 공개 열쇠가 작은 위수 점(8개)이거나 정규형이 아니면 검증하지 않고 실패로 본다
+//   (그런 열쇠로는 비밀 열쇠 없이도 아무 메시지에나 맞는 서명을 만들 수 있음, PROTOCOL 6.1).
 // - 서명·태그 실패는 [CryptoFailure] 하나로 알린다(내용·열쇠를 메시지에 넣지 않음).
 // - 길이가 틀린 열쇠·nonce 는 받지 않는다.
 // - 다 쓴 중간 비밀 값은 0으로 덮는다(최선 노력: Dart GC 가 만든 복사본까지는 못 지움).
@@ -167,13 +170,69 @@ Future<Uint8List> ed25519Sign(SignKeyPair keyPair, List<int> message) async {
   }
 }
 
-/// Ed25519 서명 검증. 길이가 틀리거나 검증에 실패하면 false.
+// 작은 위수 점 8개의 y 좌표(리틀엔디언 32바이트, 맨 위 비트 = x 부호 비트는 뺀 값).
+// 8개 점의 y 는 이 5개뿐이다(위수 1: y=1, 위수 2: y=−1, 위수 4: y=0, 위수 8: 아래 두 값).
+// Go `filippo.io/edwards25519` 로 [8]P = 항등원인지 확인한 값이다(S2 고침).
+const List<String> _smallOrderEd25519Y = [
+  '0000000000000000000000000000000000000000000000000000000000000000',
+  '0100000000000000000000000000000000000000000000000000000000000000',
+  'ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f',
+  '26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc05',
+  'c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac037a',
+];
+
+final List<Uint8List> _smallOrderY = [
+  for (final h in _smallOrderEd25519Y)
+    Uint8List.fromList([
+      for (var i = 0; i < 64; i += 2)
+        int.parse(h.substring(i, i + 2), radix: 16),
+    ]),
+];
+
+/// Ed25519 공개 열쇠(32바이트)가 서명 확인에 쓰면 안 되는 값인지(PROTOCOL 6.1, (제안)).
+///
+/// - 작은 위수 점(8개, 부호 비트 두 가지 모두): 이런 "열쇠"는 비밀 열쇠 없이도 아무 메시지에나
+///   맞는 서명을 만들 수 있다(예: 항등원 열쇠 + 서명 `01 00…00 ‖ 0…0`).
+/// - y 가 p = 2^255 − 19 이상인 정규형 아닌 인코딩: 같은 점을 다른 바이트로 쓴 것이라 거부.
+/// 공개 값만 보므로 일정 시간 비교가 필요 없다.
+bool isWeakEd25519PublicKey(List<int> publicKey) {
+  if (publicKey.length != 32) return true;
+  final y = Uint8List.fromList(publicKey);
+  y[31] &= 0x7F;
+  // y ≥ p ? p = ed ff … ff 7f (리틀엔디언). 그보다 크거나 같으려면 가운데가 모두 ff,
+  // 마지막이 7f, 첫 바이트가 0xed 이상이어야 한다.
+  var middleAllFf = true;
+  for (var i = 1; i < 31; i++) {
+    if (y[i] != 0xFF) {
+      middleAllFf = false;
+      break;
+    }
+  }
+  if (middleAllFf && y[31] == 0x7F && y[0] >= 0xED) return true;
+  for (final s in _smallOrderY) {
+    var same = true;
+    for (var i = 0; i < 32; i++) {
+      if (s[i] != y[i]) {
+        same = false;
+        break;
+      }
+    }
+    if (same) return true;
+  }
+  return false;
+}
+
+/// Ed25519 서명 검증. 길이가 틀리거나, 공개 열쇠가 약한 값([isWeakEd25519PublicKey])이거나,
+/// 검증에 실패하면 false.
 Future<bool> ed25519Verify(
   List<int> publicKey,
   List<int> message,
   List<int> signature,
 ) async {
   if (publicKey.length != 32 || signature.length != 64) {
+    return false;
+  }
+  if (isWeakEd25519PublicKey(publicKey)) {
     return false;
   }
   try {

@@ -17,6 +17,8 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:meta/meta.dart';
+
 import 'bytes.dart';
 import 'crypto_failure.dart';
 import 'identity.dart';
@@ -108,19 +110,68 @@ Future<SecretBytes> _deriveSk(
 }
 
 /// I 쪽 계산. [responderOpkPub]·[responderDhPub] 는 카드에서 온 값(작은 부분군 점이면
-/// [CryptoFailure]('zero_dh')). [ephemeral] 은 테스트용으로만 넘긴다(보통은 새로 만듦).
+/// [CryptoFailure]('zero_dh')). 임시 열쇠 EK 는 늘 새로 만든다.
 Future<X3dhInitiation> x3dhInitiate({
   required IdentityKeys me,
   required List<int> responderSignPub,
   required List<int> responderDhPub,
   required List<int> responderOpkPub,
-  DhKeyPair? ephemeral,
 }) async {
-  final ek = ephemeral?.copy() ?? await x25519NewKeyPair();
+  final ek = await x25519NewKeyPair();
+  try {
+    return await _initiate(
+      me: me,
+      responderSignPub: responderSignPub,
+      responderDhPub: responderDhPub,
+      responderOpkPub: responderOpkPub,
+      ek: ek,
+    );
+  } finally {
+    ek.destroy();
+  }
+}
+
+/// 테스트 전용: EK 를 바깥에서 넣어 결과를 고정한다(시험 벡터·대조용). 앱 코드(lib/)에서
+/// 부르면 EK 가 재사용되므로 쓰지 않는다(분석기 경고 + 테스트
+/// `test_only_crypto_apis_not_used_in_lib` 가 지킨다).
+@visibleForTesting
+Future<X3dhInitiation> x3dhInitiateWithEphemeralForTesting({
+  required IdentityKeys me,
+  required List<int> responderSignPub,
+  required List<int> responderDhPub,
+  required List<int> responderOpkPub,
+  required DhKeyPair ephemeral,
+}) async {
+  final ek = ephemeral.copy();
+  try {
+    return await _initiate(
+      me: me,
+      responderSignPub: responderSignPub,
+      responderDhPub: responderDhPub,
+      responderOpkPub: responderOpkPub,
+      ek: ek,
+    );
+  } finally {
+    ek.destroy();
+  }
+}
+
+Future<X3dhInitiation> _initiate({
+  required IdentityKeys me,
+  required List<int> responderSignPub,
+  required List<int> responderDhPub,
+  required List<int> responderOpkPub,
+  required DhKeyPair ek,
+}) async {
+  // 중간 비밀(DH1~3)은 만든 순서대로 모아 두고, 성공·실패 모두 마지막에 지운다.
+  final temps = <SecretBytes>[];
   try {
     final dh1 = await x25519(me.dh.privateKey, responderOpkPub);
+    temps.add(dh1);
     final dh2 = await x25519(ek.privateKey, responderDhPub);
+    temps.add(dh2);
     final dh3 = await x25519(ek.privateKey, responderOpkPub);
+    temps.add(dh3);
     final sk = await _deriveSk(dh1, dh2, dh3);
     final ad = sessionAd(
       initiatorSignPub: me.public.signPub,
@@ -130,7 +181,9 @@ Future<X3dhInitiation> x3dhInitiate({
     );
     return X3dhInitiation._(X3dhSecret._(sk, ad), ek.publicKey);
   } finally {
-    ek.destroy();
+    for (final t in temps) {
+      t.destroy();
+    }
   }
 }
 
@@ -143,17 +196,27 @@ Future<X3dhSecret> x3dhRespond({
   required List<int> initiatorDhPub,
   required List<int> ekPub,
 }) async {
-  final dh1 = await x25519(opk.privateKey, initiatorDhPub);
-  final dh2 = await x25519(me.dh.privateKey, ekPub);
-  final dh3 = await x25519(opk.privateKey, ekPub);
-  final sk = await _deriveSk(dh1, dh2, dh3);
-  final ad = sessionAd(
-    initiatorSignPub: initiatorSignPub,
-    initiatorDhPub: initiatorDhPub,
-    responderSignPub: me.public.signPub,
-    responderDhPub: me.public.dhPub,
-  );
-  return X3dhSecret._(sk, ad);
+  final temps = <SecretBytes>[];
+  try {
+    final dh1 = await x25519(opk.privateKey, initiatorDhPub);
+    temps.add(dh1);
+    final dh2 = await x25519(me.dh.privateKey, ekPub);
+    temps.add(dh2);
+    final dh3 = await x25519(opk.privateKey, ekPub);
+    temps.add(dh3);
+    final sk = await _deriveSk(dh1, dh2, dh3);
+    final ad = sessionAd(
+      initiatorSignPub: initiatorSignPub,
+      initiatorDhPub: initiatorDhPub,
+      responderSignPub: me.public.signPub,
+      responderDhPub: me.public.dhPub,
+    );
+    return X3dhSecret._(sk, ad);
+  } finally {
+    for (final t in temps) {
+      t.destroy();
+    }
+  }
 }
 
 Uint8List _helloMessage({

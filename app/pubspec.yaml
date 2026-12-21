@@ -21,6 +21,9 @@ dependencies:
   flutter_localizations:
     sdk: flutter
   intl: ^0.20.2
+  # `@visibleForTesting` 표시(테스트 전용 함수를 앱 코드가 쓰면 분석기가 막음, S2 고침).
+  # Flutter SDK 가 이미 쓰는 패키지라 새 코드가 들어오지 않는다.
+  meta: ^1.16.0
   # 화면 사이에 상태를 나눠 쓰기
   provider: ^6.1.2
   # 이름 NFC 정규화(Dart 기본 라이브러리에 없음, 순수 Dart).
