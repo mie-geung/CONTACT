@@ -81,3 +81,23 @@
 ## S7(PR #14)과 겹침 (짧게)
 
 두 PR 이 함께 고치는 파일: `chat_service.dart`(지우기 경로 — S7 사진 지우기와 같은 함수일 수 있음), `envelope_receiver.dart`(`_saveInSession` 의 종류별 분기), `room_screen.dart`·`room_controller.dart`, `pairing_service.dart`, arb 두 개(둘 다 `ringDays` 뒤에 덧붙여 **글자 충돌 확실**), 만들어진 l10n 세 파일(머지 뒤 `flutter gen-l10n` 다시), `chat_fakes.dart`, `PROTOCOL.md`(11장 보내기 4), `USER_TODO.md`. 나중에 머지하는 쪽이 지우기 ttl(문제 2)과 사진 지우기가 함께 맞는지 다시 확인해야 한다.
+
+## 처리 결과 (②' 고침, 커밋 b9a1385)
+
+| 번호 | 심각도 | 결과 | 무엇을 했는지 · 시험 |
+|---|---|---|---|
+| 1 | 중간 | **고침** b9a1385 | 요청 봉투 payload `id` = `req`. 보내기 성공(`_onSent`)에서 메시지 행이 없고 같은 `req` 인 내 요청(보이는 것·숨은 것)이 살아 있으면 만료를 max(지금, min(`server_ts − offset + ttl`, 지금 + ttl))로 늘림(`RoomRepo.extendMyPending`) — 받는 쪽 요청 줄과 같은 규칙. 시험 `request_expiry_extends_from_upload_time`(R1: 이제 두 기기 24시간), `request_expiry_extends_hidden_too`. PROTOCOL 8·10·11장(보내기 2). |
+| 2 | 중간 | **고침** b9a1385 | 지우기 ttl = 대상 메시지의 ttl(`deleteTtlFor(m.ttl)`, 모르면 7일). 시험 `delete_ttl_covers_late_uploaded_target`(R3: 지우기 봉투 서버 만료 ≥ 대상), `delete_ttl_is_target_ttl`, 기존 `delete_ttl_covers_target_after_ttl_shrink` 그대로 통과. PROTOCOL 11장 보내기 4, S8.md. |
+| 3 | 중간 | **고침** b9a1385 | `StorageChatService.debugBeforeTimerSave`(시험용 걸쇠: 첫 판단 뒤·저장 트랜잭션 전)로 `timer_raced` 경로를 실제로 탐. 시험 `accept_after_cancel_arrived_does_nothing`(noRequest, outbox 그대로, ttl·ep 그대로, 상대도 그대로), `request_raced_by_incoming_request_busy`, `decline_raced_by_cancel_no_request`, `cancel_raced_by_accept_no_request`. 고치기 전 코드로 1·2번 시험이 실패함을 확인. |
+| 4 | 낮음 | **보류** | 칸이 하나라 막으려면 옛 `req` 를 둘 열(DB 판 올림)이 필요하다. "취소 → 곧바로 새 요청 → 그 전에 상대가 이미 수락"이 겹쳐야 하고, 각 메시지는 제 ttl 로 사라져 약속은 지켜지며 다음 수락으로 다시 맞는다. PROTOCOL 10장 한계·USER_TODO 에 적음. |
+| 5 | 낮음 | **일부 고침·보류** b9a1385 | 앱이 스스로 끝날 때(`dispose`)는 보내는 중인 진 쪽 취소 저장을 기다림. 받기 커밋과 취소 저장 사이(ms)에 강제 종료되는 경우는 보류: 기록하려면 settings 행 + sweep·시작 때 다시 보내기가 더 필요하고, 세 가지(동시 요청·이긴 쪽 취소 후 진 요청 수락·그 ms 사이 강제 종료)가 겹쳐야 함. PROTOCOL 10장 한계에 적음. |
+| 6 | 낮음 | **고침** b9a1385 | 요청 줄 [수락]·[거절]·[취소]: 보내는 동안 버튼 끔, `unavailable` 이면 입력 줄 위 "보내지 못했어요. 다시 시도해 주세요." 한 줄(새 arb 없음, 기존 `timerFailed`). 시험 `request_line_failure_shows_notice`, `request_line_buttons_off_while_sending`. USER_TODO (제안). |
+| 7 | 낮음 | **고침** b9a1385 | 시트가 `RoomController` 를 따라감(ListenableBuilder): "지금"·막힘이 바뀌고, 고른 값이 새 "지금"이면 고른 것을 지우며, 더 보낼 수 없게 되면 닫힘. 결과 `same` → 고른 것 지움(실패 문구 없음), `recipientGone` → 닫힘. 시험 `sheet_follows_room_changes`, `sheet_same_result_clears_pick`, `sheet_closes_on_recipient_gone`. |
+| 8 | 낮음 | **고침** b9a1385 | 문구 "내 QR·초대 링크로 새로 연결하는 대화에 적용돼요." / "Applies to new chats started from your QR or invite link."(USER_TODO (제안) 함께). gen-l10n 다시 만듦. |
+| 9 | 낮음 | **고침** b9a1385 | 트랜잭션 안 다시 판단을 `_s.nowMs()` 새 시각으로(보낼 신호 비교는 그대로). |
+| 10 | 낮음 | **고침** b9a1385 | 수락 받기 `ep = max(지금, min(받은 ep, 지금 + 1))`. 시험 `accept_huge_ep_capped`. PROTOCOL 10장. |
+| 11 | 낮음 | **고침** b9a1385 | 링 버튼 `Semantics(label: timerSheetTitle)`. 시험 `ring_has_screen_reader_label`. |
+| 12 | 낮음 | **고침** b9a1385 | 저장을 한 줄로 세우고, 마지막 고른 것의 결과만 화면에 반영, 실패하면 실제 저장 값을 다시 읽어 보임. 시험 `default_timer_rapid_picks_failure_shows_stored`. |
+| 13 | 낮음 | **고침** b9a1385 | `ttlKey` 하나(`timer_state.dart`)로 합치고 `room_screen.dart` 는 다시 내보냄(기존 시험 그대로). S7 머지 때 `room_screen.dart` 가져오기 줄이 겹칠 수 있음. |
+
+고친 뒤 로컬 검사(CI 결제 문제로 로컬에서): `flutter gen-l10n` 뒤 변경 없음, `dart format --set-exit-if-changed` 0 변경, `flutter analyze` 문제 없음, `flutter test` **586 통과**·21 건너뜀(e2e), server `gofmt -l` 없음·`go vet` 통과·`go test -race ./...` 통과, e2e(실제 서버 `-config app/test/e2e/server-config.json -web-dir web`, 포트 18097) **21 통과**, web `node --test web/test/*.test.mjs` 7 통과. 네이티브(android/·ios/) 변경 없음.
