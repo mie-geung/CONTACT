@@ -17,6 +17,7 @@ import 'features/onboarding/splash_screen.dart';
 import 'features/pairing/invite_intro_screen.dart';
 import 'features/pairing/link_router.dart';
 import 'features/pairing/pairing_scope.dart';
+import 'features/pairing/pairing_service.dart';
 import 'features/pairing/plugins.dart';
 import 'l10n/app_localizations.dart';
 import 'ui/theme.dart';
@@ -63,6 +64,17 @@ class _ContactAppState extends State<ContactApp> {
     widget.controller.start();
   }
 
+  PairingScope? _scope;
+
+  /// 준비가 끝나 백엔드가 생기면 그때 한 번 만든다(같은 백엔드면 같은 것).
+  PairingScope? _scopeOf(PairingBackend? backend) {
+    final p = widget.plugins;
+    if (backend == null || p == null) return _scope = null;
+    final s = _scope;
+    if (s != null && identical(s.backend, backend)) return s;
+    return _scope = PairingScope(backend: backend, plugins: p);
+  }
+
   @override
   void dispose() {
     _router?.dispose();
@@ -84,6 +96,14 @@ class _ContactAppState extends State<ContactApp> {
         locale: widget.locale,
         localizationsDelegates: AppLocalizations.localizationsDelegates,
         supportedLocales: AppLocalizations.supportedLocales,
+        // 친구 연결 기능은 Navigator 바깥(builder)에 둔다. 그래야 대화 목록 위에 쌓는 화면(친구 연결·방)도 찾는다.
+        builder: (context, child) => ListenableBuilder(
+          listenable: widget.controller,
+          builder: (context, _) => Provider<PairingScope?>.value(
+            value: _scopeOf(widget.controller.backend),
+            child: child,
+          ),
+        ),
         home: AppRoot(
           controller: widget.controller,
           router: _router,
@@ -155,10 +175,8 @@ class AppRoot extends StatelessWidget {
     final backend = controller.backend;
     final p = plugins;
     if (backend == null || p == null) return const ChatsScreen();
-    return Provider<PairingScope?>.value(
-      value: PairingScope(backend: backend, plugins: p),
-      child: _LinkOpener(router: router, child: const ChatsScreen()),
-    );
+    // PairingScope 는 ContactApp 의 builder 가 Navigator 바깥에 넣어 둔다.
+    return _LinkOpener(router: router, child: const ChatsScreen());
   }
 }
 

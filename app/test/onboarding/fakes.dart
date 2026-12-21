@@ -11,6 +11,8 @@ import 'package:contact/src/core/clock.dart';
 import 'package:contact/src/crypto/identity.dart';
 import 'package:contact/src/data/bootstrap.dart';
 import 'package:contact/src/data/repos/identity_repo.dart';
+import 'package:contact/src/features/pairing/pairing_service.dart';
+import 'package:contact/src/features/pairing/plugins.dart';
 import 'package:contact/src/net/api_client.dart';
 import 'package:contact/src/net/fake_api_client.dart';
 import 'package:contact/src/net/server_time.dart';
@@ -135,6 +137,8 @@ class Harness {
     FakeSession? session,
     this.config = okConfig,
     List<Object>? bootFailures,
+    this.backend,
+    this.plugins,
   }) : session = session ?? FakeSession(),
        bootFailures = bootFailures ?? [] {
     controller = AppController(
@@ -150,6 +154,7 @@ class Harness {
         serverTime = time;
         return api;
       },
+      backend: backend == null ? null : (s, a, t, c) => backend!,
       wipe: () async {
         wipes++;
         if (wipeFailures.isNotEmpty) throw wipeFailures.removeAt(0);
@@ -159,6 +164,10 @@ class Harness {
 
   final FakeSession session;
   final ConfigResult config;
+
+  /// 친구 연결(S5) 가짜. 둘 다 있어야 + 버튼·링크 받기가 켜진다.
+  final PairingBackend? backend;
+  final PairingPlugins? plugins;
   final List<Object> bootFailures;
   final List<Object> wipeFailures = [];
   final FakeApiClient api = FakeApiClient();
@@ -175,7 +184,12 @@ class Harness {
     Locale locale = const Locale('en'),
   }) async {
     await tester.pumpWidget(
-      ContactApp(controller: controller, clock: session.clock, locale: locale),
+      ContactApp(
+        controller: controller,
+        clock: session.clock,
+        locale: locale,
+        plugins: plugins,
+      ),
     );
     await settle(tester);
   }

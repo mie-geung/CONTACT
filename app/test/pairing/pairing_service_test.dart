@@ -308,6 +308,36 @@ void main() {
     expect(await b.backend.check('$testWeb/i/#AAAA'), isA<CardInvalid>());
   });
 
+  test('same_sign_pub_other_dh_rejected', () async {
+    final a = await Device.create(net, 'Alex');
+    final b = await Device.create(net, '민지');
+    await b.backend.connect(
+      await freshCard(b, (await a.backend.createQr()).text),
+    );
+    // a 의 서명 열쇠 + 다른 교환 열쇠로 만든 카드(같은 서명 공개 열쇠, 다른 dh_pub).
+    final other = await IdentityKeys.generate();
+    final forged = await IdentityKeys.restore(
+      signSeed: a.keys.signSeed.bytes,
+      dhPrivate: other.dhPrivate.bytes,
+    );
+    final opk = await IdentityKeys.generate();
+    final bytes = await buildCard(
+      me: forged,
+      kind: CardKind.qr,
+      opkId: randomBytes(16),
+      opkPub: opk.public.dhPub,
+      token: SecretBytes(randomBytes(32)),
+      ttl: 86400,
+      issuedMs: base,
+      name: 'Alex',
+    );
+    final before = a.inbox();
+    final c = await b.backend.check(cardWebLink(bytes, testWeb));
+    expect(c, isA<CardInvalid>());
+    expect(a.inbox(), before, reason: '아무것도 보내지 않음');
+    expect((await b.backend.rooms()).length, 1);
+  });
+
   test('known_identity_rehello_replaces_session', () async {
     final a = await Device.create(net, 'Alex', ttl: 86400);
     final b = await Device.create(net, '민지');
