@@ -121,6 +121,13 @@ class _RoomScreenState extends State<RoomScreen> with WidgetsBindingObserver {
     if (!mounted) return;
     // 더 보낼 수 없게 되면 키보드를 닫는다.
     if ((_c?.peerGone ?? false) && _focus.hasFocus) _focus.unfocus();
+    // 글이 모두 사라져 목록이 없어지면(빈 방 두 줄) 다음 목록은 맨 아래에서 새로 시작하므로 따라가기를 다시
+    // 켠다. 꺼진 채로 두면 다시 생긴 목록에서 새 글이 화면 아래 밖으로 밀린다(S6b 최종 검정 2차 N1).
+    if (_c?.messages.isEmpty ?? false) {
+      _follow = true;
+      _pendingShift = 0;
+      _restoreGen++;
+    }
     final anchor = _follow ? null : _captureAnchor();
     setState(() {});
     if (anchor != null) {

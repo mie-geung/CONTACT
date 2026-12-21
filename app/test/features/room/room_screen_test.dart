@@ -1188,6 +1188,70 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
+    // 2차 N1: 위로 올려 보던 중 글이 모두 사라져(빈 방 두 줄) 목록이 없어졌다가 다시 생기면, 새 목록은 맨
+    // 아래를 따라간다(꺼진 채로 남으면 새 글이 화면 아래 밖으로 밀림).
+    testWidgets('all_gone_while_scrolled_up_new_list_follows_bottom', (
+      tester,
+    ) async {
+      longRoom(h.chat, 40);
+      await open(tester);
+      await tester.drag(_k('room.list'), const Offset(0, 400));
+      await tester.pumpAndSettle();
+      h.chat.roomMessages['r']!.clear();
+      h.chat.emit('r');
+      for (var i = 0; i < 4; i++) {
+        await tester.pump();
+      }
+      expect(_k('room.connected'), findsOneWidget);
+      final now = h.chat.nowMs;
+      for (var i = 0; i < 30; i++) {
+        h.chat.roomMessages['r']!.add(
+          h.chat.msg('z$i', body: 'Z$i', sortAt: now - (30 - i) * 1000),
+        );
+      }
+      h.chat.emit('r');
+      for (var i = 0; i < 4; i++) {
+        await tester.pump();
+      }
+      for (var j = 0; j < 3; j++) {
+        await arrive(tester, 'n$j', 'N$j\nx\ny');
+        expect(listPos(tester).pixels, 0, reason: 'arrival $j');
+        expect(fullyVisible(tester, 'N$j\nx\ny'), isTrue);
+      }
+    });
+
+    // iOS(튕기는 스크롤)에서도: 올려 봄 → 받은 글 → 보냄 → 답장이 보이고, 맨 아래에서 당겨 튕기는 중 온 글도 보인다.
+    testWidgets('ios_bounce_send_and_overscroll_arrival_visible', (
+      tester,
+    ) async {
+      longRoom(h.chat, 40);
+      await open(tester);
+      await tester.drag(_k('room.list'), const Offset(0, 400));
+      await tester.pumpAndSettle();
+      await arrive(tester, 'in', 'IN\nx');
+      await tester.enterText(_k('room.input'), 'MINE');
+      await tester.tap(_k('room.send'));
+      for (var i = 0; i < 4; i++) {
+        await tester.pump();
+      }
+      expect(listPos(tester).pixels, 0);
+      await arrive(tester, 'r0', 'R0\nx');
+      expect(fullyVisible(tester, 'R0\nx'), isTrue);
+      final g = await tester.startGesture(tester.getCenter(_k('room.list')));
+      for (var i = 0; i < 5; i++) {
+        await g.moveBy(const Offset(0, -20));
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      expect(listPos(tester).pixels, lessThan(0));
+      await arrive(tester, 'r1', 'R1\nx');
+      await g.up();
+      await tester.pumpAndSettle();
+      expect(listPos(tester).pixels, 0);
+      expect(fullyVisible(tester, 'R1\nx'), isTrue);
+      await arrive(tester, 'r2', 'R2');
+      expect(fullyVisible(tester, 'R2'), isTrue);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
+
     // 위로 올려 보다가 손으로 끝까지 내리면 따라가기가 다시 켜져 새 글이 보인다.
     testWidgets('scroll_back_to_bottom_by_hand_follows_again', (tester) async {
       longRoom(h.chat, 40);
