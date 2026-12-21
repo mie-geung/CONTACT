@@ -11,9 +11,13 @@
 //      안에서** hello 로 새 세션이 생길 때마다 그 자리에서 다시 처리한다(새 세션 하나당 한 번씩). 끝까지
 //      `too_early` 면 ack 하지 않는다(다음 가져오기에 다시 옴).
 //      단, 카드 하나로 편지함을 막지 못하게 남기는 것을 좁힌다(S5 넓은 검정 2번, PROTOCOL 7장 2):
-//      서버가 받은 지 [tooEarlyWindow] 가 지났거나, 같은 opk 로 [maxTooEarlyPerOpk] 통, 한 가져오기에
-//      [maxTooEarlyPerFetch] 통을 넘으면 버리고 ack 한다.
+//      같은 opk 로 [maxTooEarlyPerOpk] 통, 한 가져오기에 [maxTooEarlyPerFetch] 통을 넘으면 버리고 ack 한다.
+//      서버가 받은 지 [tooEarlyWindow] 가 지난 것(서버 지금 − server_ts 로 잼)은 **가져오기가 끝날 때** 버리고
+//      ack 한다 — 단 그 가져오기에 일시 실패(DB 오류 등)가 하나라도 있었으면 버리지 않는다. 일시 실패가 바로
+//      그 hello 였을 수 있기 때문이다(S5 최종 검정 F2).
 //   6. 그 밖의 실패는 버리고 ack. 저장 실패(DB 오류)는 ack 하지 않는다(다음에 다시).
+// 종류별 저장(S6a): `text` 는 메시지 행(ttl·sort_at 포함), `delete` 는 보낸 사람 자신의 메시지만 같은 트랜잭션에서
+// 지움(남의 것·없는 ID 는 무시, 흔적 없음). 차단한 상대는 세션 상태·처리한 ID 만. 그 밖 종류는 상태·처리한 ID 만.
 // 저장은 상대 잠금 안에서 한 트랜잭션(EnvelopeStore.saveReceivedEnvelope). 오류 내용·봉투는 로그에 남기지 않는다.
 
 import 'dart:async';
@@ -66,6 +70,29 @@ const int maxTooEarlyPerFetch = 50;
 class TooEarlyQueue {
   final List<FetchedEnvelope> _items = [];
   final Map<String, String> _opkOf = {};
+  final Set<String> _stale = {};
+
+  /// 이 가져오기에 일시 실패(DB 오류·판 충돌 등 — ack 하지 않은 것)가 있었는지. 있으면 창이 지난 것도
+  /// 버리지 않는다(F2).
+  bool hadTransientFailure = false;
+
+  /// 창([tooEarlyWindow])이 지난 것으로 표시한다(가져오기가 끝날 때 버릴 후보).
+  void markStale(FetchedEnvelope e) {
+    if (contains(e)) _stale.add(e.id);
+  }
+
+  /// 가져오기가 끝날 때: 일시 실패가 없었으면 창이 지난 것을 빼서 ID 를 돌려준다(부르는 쪽이 ack).
+  List<String> takeStaleIfClean() {
+    if (hadTransientFailure) return const [];
+    final out = <String>[];
+    for (final e in List.of(_items)) {
+      if (_stale.contains(e.id)) {
+        out.add(e.id);
+        remove(e);
+      }
+    }
+    return out;
+  }
 
   int get length => _items.length;
   bool get isEmpty => _items.isEmpty;
@@ -90,18 +117,22 @@ class TooEarlyQueue {
   void remove(FetchedEnvelope e) {
     _items.removeWhere((x) => x.id == e.id);
     _opkOf.remove(e.id);
+    _stale.remove(e.id);
   }
 }
 
 enum _Outcome { ack, keep, failed, saved, connected }
 
 class _Result {
-  const _Result(this.outcome, [this.change, this.opkKey]);
+  const _Result(this.outcome, [this.change, this.opkKey, this.stale = false]);
   final _Outcome outcome;
   final RoomChange? change;
 
   /// keep(`too_early`)일 때 그 시작의 opk ID(b64u). 상한을 셀 때 쓴다.
   final String? opkKey;
+
+  /// keep 일 때 서버가 받은 지 [tooEarlyWindow] 가 지났는지.
+  final bool stale;
 }
 
 class EnvelopeReceiver {
@@ -110,15 +141,20 @@ class EnvelopeReceiver {
     required EnvelopeStore store,
     required int Function() offsetMs,
     required void Function(RoomChange) onChange,
+    int Function()? serverNowMs,
   }) : _s = storage,
        _store = store,
        _offsetMs = offsetMs,
-       _onChange = onChange;
+       _onChange = onChange,
+       _serverNowMs = serverNowMs ?? (() => storage.nowMs() + offsetMs());
 
   final Storage _s;
   final EnvelopeStore _store;
   final int Function() _offsetMs;
   final void Function(RoomChange) _onChange;
+
+  /// 서버 기준 지금(`ServerTime.serverNowMs`). `too_early` 창을 잴 때 쓴다(앱 시계와 offset 을 섞지 않음).
+  final int Function() _serverNowMs;
 
   /// 한 번의 가져오기: 모든 페이지를 처리하고 ack 를 보낸다. 받은 봉투 수.
   Future<int> fetchOnce(ApiClient api, DeviceAuth auth) async {
@@ -139,6 +175,8 @@ class EnvelopeReceiver {
       pendingAcks.addAll(await processPage(page, auth.keys, deferred));
       await sendAcks();
     });
+    // 창이 지난 too_early 는 가져오기가 끝날 때 버린다(일시 실패가 있었으면 남김, F2).
+    pendingAcks.addAll(deferred.takeStaleIfClean());
     await sendAcks();
     return total;
   }
@@ -153,14 +191,14 @@ class EnvelopeReceiver {
     final acks = <String>[];
     for (final e in page) {
       final r = await _process(e, me);
-      _apply(e, r, acks, deferred);
+      _apply(e, r, acks, deferred, requeue: false);
       if (r.outcome == _Outcome.connected && deferred.isNotEmpty) {
         // 새 세션이 생겼다: 모아 둔 봉투를 한 번씩 다시(이 안에서 또 새 세션이 생겨도 다시 돌지 않음).
         for (final d in deferred.snapshot()) {
           final r2 = await _process(d, me);
           if (r2.outcome == _Outcome.keep) continue;
           deferred.remove(d);
-          _apply(d, r2, acks, null);
+          _apply(d, r2, acks, deferred, requeue: true);
         }
       }
     }
@@ -171,20 +209,25 @@ class EnvelopeReceiver {
     FetchedEnvelope e,
     _Result r,
     List<String> acks,
-    TooEarlyQueue? deferred,
-  ) {
+    TooEarlyQueue deferred, {
+    required bool requeue,
+  }) {
     switch (r.outcome) {
       case _Outcome.ack:
       case _Outcome.saved:
       case _Outcome.connected:
         acks.add(e.id);
       case _Outcome.keep:
-        // 상한을 넘으면 남기지 않고 버린다(ack). 다시 처리 중(deferred == null)이면 이미 목록에 있다.
-        if (deferred != null && !deferred.tryAdd(e, r.opkKey ?? '')) {
-          acks.add(e.id);
+        // 상한을 넘으면 남기지 않고 버린다(ack). 다시 처리 중(requeue)이면 이미 목록에 있다.
+        if (!requeue) {
+          if (!deferred.tryAdd(e, r.opkKey ?? '')) {
+            acks.add(e.id);
+          } else if (r.stale) {
+            deferred.markStale(e);
+          }
         }
       case _Outcome.failed:
-        break;
+        deferred.hadTransientFailure = true;
     }
     final c = r.change;
     if (c != null) _onChange(c);
@@ -217,12 +260,16 @@ class EnvelopeReceiver {
       );
     } on CryptoFailure catch (f) {
       if (!f.retryLater) return const _Result(_Outcome.ack);
-      // 서버가 받은 지 오래됐는데 아직 hello 가 없으면 남기지 않는다(편지함 막기 방어).
-      if (_s.nowMs() - _localMs(e) > tooEarlyWindow.inMilliseconds) {
-        return const _Result(_Outcome.ack);
-      }
+      // 서버가 받은 지 오래됐는데 아직 hello 가 없으면 가져오기 끝에 버린다(편지함 막기 방어). 창은 서버 시각끼리
+      // 비교한다(서버 지금 − server_ts).
+      final stale = _serverNowMs() - e.serverTs > tooEarlyWindow.inMilliseconds;
       final p = inner.prekey;
-      return _Result(_Outcome.keep, null, p == null ? '' : b64uEncode(p.opkId));
+      return _Result(
+        _Outcome.keep,
+        null,
+        p == null ? '' : b64uEncode(p.opkId),
+        stale,
+      );
     } on StaleSessionException {
       return const _Result(_Outcome.failed);
     } on StorageException catch (s) {
@@ -333,6 +380,8 @@ class EnvelopeReceiver {
           extra = (txn, ctx) async {
             await _s.contacts.setDeliveryToken(ctx.contactId, token, ex: txn);
             final rid = ctx.roomId;
+            // 상대가 새 hello 를 보냈다 = 서버에 다시 있다(더 보낼 수 없음 표시를 끔, S6a).
+            if (rid != null) await _s.rooms.setPeerGone(rid, false, ex: txn);
             if (peerSmaller && rid != null) {
               final room = await _s.rooms.get(rid, ex: txn);
               if (room != null && room.ttl != hello.ttl) {
@@ -363,6 +412,7 @@ class EnvelopeReceiver {
             final rid = ctx.roomId;
             if (rid != null) {
               await _s.rooms.setTtl(rid, ttl: hello.ttl, ep: 0, ex: txn);
+              await _s.rooms.setPeerGone(rid, false, ex: txn);
             }
           };
       }
@@ -421,8 +471,9 @@ class EnvelopeReceiver {
     }
   }
 
-  /// 있는 세션으로 연 봉투 저장. 이 단계에서 저장하는 내용은 `text` 뿐(화면은 S6). 그 밖 종류는 세션 상태와
-  /// 처리한 봉투 ID 만 저장한다(S6~S11 이 넓힘).
+  /// 있는 세션으로 연 봉투 저장(S6a). `text` 는 메시지 행, `delete` 는 보낸 사람 자신의 메시지 지우기.
+  /// 그 밖 종류는 세션 상태와 처리한 봉투 ID 만 저장한다(S7~S11 이 넓힘). 차단한 상대면 내용·지우기 없이
+  /// 세션 상태·처리한 ID 만(`saveReceivedEnvelope` 가 막음).
   Future<_Result> _saveInSession(
     FetchedEnvelope e,
     StoredSession read,
@@ -431,11 +482,18 @@ class EnvelopeReceiver {
   ) async {
     try {
       MessageDraft Function(String roomId)? message;
+      ReceiveExtra? deleteTargets;
+      var deleted = false;
+      var revived = false;
       final now = _s.nowMs();
       if (payload is TextPayload) {
         final ttlMs = payload.ttl * 1000;
-        var exp = _localMs(e) + ttlMs;
+        // 만료 = min(server_ts − offset + ttl, 처리한 때 + ttl). 보낸 쪽 시계(`at`)는 쓰지 않는다.
+        final local = _localMs(e);
+        var exp = local + ttlMs;
         if (exp > now + ttlMs) exp = now + ttlMs;
+        // 화면 순서 = 서버가 받은 때(내 시계로), 단 처리한 때보다 늦지 않게.
+        final sortAt = local < now ? local : now;
         final room = await _s.rooms.byContact(read.contactId);
         final dup =
             room != null &&
@@ -451,20 +509,61 @@ class EnvelopeReceiver {
             status: 'received',
             body: utf8.encode(payload.body),
             serverTs: e.serverTs,
+            ttl: payload.ttl,
+            sortAt: sortAt,
           );
         }
+      } else if (payload is DeletePayload) {
+        // 보낸 사람 자신의 메시지(그 방에서 from_me = 0)만. 남의 메시지·없는 ID 는 무시(묘비 없음).
+        deleteTargets = (txn, ctx) async {
+          final rid = ctx.roomId;
+          if (rid == null) return;
+          final ids = <String>[];
+          for (final t in payload.targets.toSet()) {
+            final id = await _s.messages.idByMsgId(
+              rid,
+              t,
+              fromMe: false,
+              ex: txn,
+            );
+            if (id != null) ids.add(id);
+          }
+          if (ids.isEmpty) return;
+          await _s.messages.deleteByIds(ids, ex: txn);
+          deleted = true;
+        };
       }
+      // 상대 세션에서 온 봉투를 저장하면(차단이 아닐 때) 그 방의 "더 보낼 수 없음"을 푼다. 서버에서 지워졌던
+      // 상대가 같은 열쇠·토큰으로 다시 등록했을 수 있고(PROTOCOL 3.1), 같은 신분끼리는 hello 가 다시 오지 않기
+      // 때문이다(S6a 넓은 검정 2번). 아직 없으면 다음 보내기가 다시 404 를 받아 다시 켠다.
+      Future<void> extra(Transaction txn, ReceiveContext ctx) async {
+        final rid = ctx.roomId;
+        if (rid != null && await _s.rooms.clearPeerGone(rid, ex: txn)) {
+          revived = true;
+        }
+        final d = deleteTargets;
+        if (d != null) await d(txn, ctx);
+      }
+
       final saved = await _store.saveReceivedEnvelope(
         envelopeId: e.id,
         envelopeExpiresAt: _localMs(e) + _envTtl(e) * 1000,
         read: read,
         newState: newState,
         message: message,
+        extra: extra,
       );
+      if (deleted) {
+        // 지운 메시지의 사진 파일(S7)은 커밋 뒤에 지운다. 실패하면 다음 sweep 이 다시.
+        try {
+          await _s.fileTrash.retry();
+        } catch (_) {}
+      }
       final rid = saved.roomId;
+      final changed = saved.messageId != null || deleted || revived;
       return _Result(
         _Outcome.saved,
-        rid == null || saved.messageId == null ? null : RoomChange(roomId: rid),
+        rid == null || !changed ? null : RoomChange(roomId: rid),
       );
     } finally {
       newState.ratchet.destroy();

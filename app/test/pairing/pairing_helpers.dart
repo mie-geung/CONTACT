@@ -92,6 +92,7 @@ class Device {
       webBase: testWeb,
       defaultTtl: ttl,
       startPolling: false,
+      expiryChanges: boot.engine.changes,
     );
     final d = Device._(net, env, boot, keys, api, backend);
     net.devices.add(d);
