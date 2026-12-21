@@ -5,6 +5,7 @@ import 'package:flutter/widgets.dart';
 
 import 'src/app.dart';
 import 'src/core/clock.dart';
+import 'src/features/pairing/plugins.dart';
 import 'src/wiring.dart';
 import 'src/ui/orientation.dart';
 
@@ -30,5 +31,11 @@ void main() {
   const deviceClock = SystemClock();
   final controller = productionController(deviceClock);
 
-  runApp(ContactApp(controller: controller, clock: deviceClock));
+  runApp(
+    ContactApp(
+      controller: controller,
+      clock: deviceClock,
+      plugins: PairingPlugins.platform(),
+    ),
+  );
 }

@@ -79,4 +79,96 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get configError =>
       'This version of CONTACT can\'t connect. Please update the app.';
+
+  @override
+  String get pairTitle => 'Add a friend';
+
+  @override
+  String get pairSubtitle => 'Your friend scans this code to connect.';
+
+  @override
+  String get scanFriendQr => 'Scan friend\'s QR';
+
+  @override
+  String get myQrCode => 'My QR code';
+
+  @override
+  String get qrFailed => 'Couldn\'t make your code. Try again.';
+
+  @override
+  String get inviteFailed => 'Couldn\'t make a link. Try again.';
+
+  @override
+  String get scanHint => 'Point the camera at your friend\'s QR code.';
+
+  @override
+  String get cameraDenied => 'Allow camera access in Settings.';
+
+  @override
+  String get codeInvalid => 'This code can\'t be used.';
+
+  @override
+  String get codeOwn => 'This is your code.';
+
+  @override
+  String invitedBy(String name) {
+    return 'Invited by $name';
+  }
+
+  @override
+  String inviteNameSubtitle(String name) {
+    return '$name will see this name.';
+  }
+
+  @override
+  String get next => 'Next';
+
+  @override
+  String connectTitle(String name) {
+    return 'Connect with $name?';
+  }
+
+  @override
+  String get connectBody =>
+      'Once connected, only you two\ncan message each other.';
+
+  @override
+  String get connect => 'Connect';
+
+  @override
+  String get notNow => 'Not now';
+
+  @override
+  String get linkUsed => 'This link was already used or has expired.';
+
+  @override
+  String roomDisappears(String ttl) {
+    String _temp0 = intl.Intl.selectLogic(ttl, {
+      'hour': '1 hour',
+      'week': '7 days',
+      'other': '24 hours',
+    });
+    return 'Disappears after $_temp0';
+  }
+
+  @override
+  String roomConnected(String name) {
+    return 'You\'re connected with $name';
+  }
+
+  @override
+  String roomEmptyBody(String ttl) {
+    String _temp0 = intl.Intl.selectLogic(ttl, {
+      'hour': '1 hour',
+      'week': '7 days',
+      'other': '24 hours',
+    });
+    return 'Messages here disappear after $_temp0.';
+  }
+
+  @override
+  String get back => 'Back';
+
+  @override
+  String get addFriend => 'Add a friend';
 }

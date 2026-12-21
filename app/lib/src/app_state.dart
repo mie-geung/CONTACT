@@ -27,6 +27,8 @@ import 'crypto/delivery_token.dart';
 import 'crypto/identity.dart';
 import 'crypto/payload.dart';
 import 'data/bootstrap.dart';
+import 'data/storage.dart';
+import 'features/pairing/pairing_service.dart';
 import 'data/repos/identity_repo.dart';
 import 'data/repos/settings_repo.dart';
 import 'net/api_client.dart';
@@ -157,6 +159,9 @@ class StorageSession implements AppSession, HighWaterControl {
   @override
   ResetReason get resetReason => _r.resetReason;
 
+  /// 열린 저장소(친구 연결·받기·보내기, S5).
+  Storage get storage => _r.storage;
+
   @override
   ProfileStore get profile => _profile;
 
@@ -239,6 +244,15 @@ typedef WipeFn = Future<void> Function();
 /// 서버 클라이언트를 만드는 함수.
 typedef ApiFactory = ApiClient Function(AppConfig config, ServerTime time);
 
+/// 준비가 끝났을 때(등록 완료) 친구 연결·받기·보내기 묶음을 만드는 함수(S5).
+typedef BackendFactory =
+    PairingBackend Function(
+      AppSession session,
+      ApiClient api,
+      ServerTime time,
+      AppConfig config,
+    );
+
 /// 시작 상태 기계.
 class AppController extends ChangeNotifier with WidgetsBindingObserver {
   AppController({
@@ -246,16 +260,21 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
     required BootFn boot,
     required ApiFactory api,
     required WipeFn wipe,
+    BackendFactory? backend,
   }) : _bootFn = boot,
        _apiFactory = api,
-       _wipe = wipe;
+       _wipe = wipe,
+       _backendFactory = backend;
 
   final ConfigResult config;
   final BootFn _bootFn;
   final ApiFactory _apiFactory;
   final WipeFn _wipe;
+  final BackendFactory? _backendFactory;
 
   AppPhase _phase = const Booting();
+  PairingBackend? _backend;
+  bool _foreground = true;
   AppSession? _session;
   ApiClient? _api;
   ServerTime? _time;
@@ -296,10 +315,31 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
   /// 부팅 뒤의 저장소.
   AppSession? get session => _session;
 
+  /// 친구 연결·받기·보내기(준비가 끝난 뒤, S5). 만드는 함수가 없으면(S4 시험) null.
+  PairingBackend? get backend => _backend;
+
   void _set(AppPhase p) {
     if (_disposed) return;
+    if (p is Ready) _ensureBackend();
     _phase = p;
     notifyListeners();
+  }
+
+  // 준비가 끝나면 한 번 만든다(가져오기 5초 폴링·outbox 보내기 시작).
+  void _ensureBackend() {
+    final f = _backendFactory;
+    final s = _session;
+    final api = _api;
+    final time = _time;
+    final cfg = config.config;
+    if (_backend != null || f == null || s == null || api == null) return;
+    if (time == null || cfg == null) return;
+    try {
+      final b = _backend = f(s, api, time, cfg);
+      b.setForeground(_foreground);
+    } catch (_) {
+      // 만들지 못하면 친구 연결 없이 대화 목록만(내용은 남기지 않음).
+    }
   }
 
   void _notify() {
@@ -506,6 +546,14 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    final fg = state == AppLifecycleState.resumed;
+    if (fg != _foreground &&
+        (fg ||
+            state == AppLifecycleState.paused ||
+            state == AppLifecycleState.hidden)) {
+      _foreground = fg;
+      _backend?.setForeground(fg);
+    }
     if (state == AppLifecycleState.resumed) {
       final s = _session;
       if (s != null) {
@@ -525,6 +573,11 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
     WidgetsBinding.instance.removeObserver(this);
     _retryAfterTimer?.cancel();
     _retryAfterTimer = null;
+    final backend = _backend;
+    _backend = null;
+    try {
+      await backend?.close();
+    } catch (_) {}
     final api = _api;
     _api = null;
     try {

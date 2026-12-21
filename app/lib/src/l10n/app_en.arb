@@ -91,5 +91,127 @@
   "configError": "This version of CONTACT can't connect. Please update the app.",
   "@configError": {
     "description": "(제안) 설정 오류(서버 주소가 없거나 잘못됨) 시작 실패 화면 한 줄. 지워도 고쳐지지 않으므로 버튼이 없다."
+  },
+  "pairTitle": "Add a friend",
+  "@pairTitle": {
+    "description": "(제안 영어) 화면 4(친구 연결) 큰 제목. 한국어는 디자인 그대로."
+  },
+  "pairSubtitle": "Your friend scans this code to connect.",
+  "@pairSubtitle": {
+    "description": "(제안 영어) 화면 4 제목 아래 회색 한 줄."
+  },
+  "scanFriendQr": "Scan friend's QR",
+  "@scanFriendQr": {
+    "description": "(제안 영어) 화면 4 강조 버튼. 누르면 카메라 찍기 화면."
+  },
+  "myQrCode": "My QR code",
+  "@myQrCode": {
+    "description": "화면 4 의 QR 그림 이름표. 화면에는 보이지 않고 화면 읽기(접근성)에서만 읽힌다."
+  },
+  "qrFailed": "Couldn't make your code. Try again.",
+  "@qrFailed": {
+    "description": "(제안) 화면 4 에서 내 QR 을 만들지 못했을 때(기기 안 저장 실패) QR 자리의 한 줄."
+  },
+  "inviteFailed": "Couldn't make a link. Try again.",
+  "@inviteFailed": {
+    "description": "(제안) 초대 링크를 만들지 못했을 때(연결 실패·서버 거절·저장 실패) 버튼 아래 작은 한 줄. 링크는 보여 주지 않는다."
+  },
+  "scanHint": "Point the camera at your friend's QR code.",
+  "@scanHint": {
+    "description": "(제안) 찍기 화면 아래 회색 한 줄."
+  },
+  "cameraDenied": "Allow camera access in Settings.",
+  "@cameraDenied": {
+    "description": "(제안) 카메라 권한이 없을 때 찍기 화면의 한 줄."
+  },
+  "codeInvalid": "This code can't be used.",
+  "@codeInvalid": {
+    "description": "(제안) 찍은 코드·연 링크가 CONTACT 코드가 아니거나 틀렸을 때 작은 한 줄."
+  },
+  "codeOwn": "This is your code.",
+  "@codeOwn": {
+    "description": "(제안) 내 QR·링크를 찍었을 때 작은 한 줄. 아무것도 보내지 않는다."
+  },
+  "invitedBy": "Invited by {name}",
+  "@invitedBy": {
+    "description": "초대 흐름 I2: 제목 위 작은 칩(링크 아이콘 옆). name = 초대한 사람 이름.",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "inviteNameSubtitle": "{name} will see this name.",
+  "@inviteNameSubtitle": {
+    "description": "초대 흐름 I2: 이름 화면 제목 아래 회색 한 줄.",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "next": "Next",
+  "@next": {
+    "description": "초대 흐름 I2 의 강조 버튼(이름 정하고 다음으로)."
+  },
+  "connectTitle": "Connect with {name}?",
+  "@connectTitle": {
+    "description": "초대 흐름 I3 큰 글.",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "connectBody": "Once connected, only you two\ncan message each other.",
+  "@connectBody": {
+    "description": "초대 흐름 I3 회색 두 줄(\\n 자리에서 줄바꿈)."
+  },
+  "connect": "Connect",
+  "@connect": {
+    "description": "초대 흐름 I3 강조 버튼."
+  },
+  "notNow": "Not now",
+  "@notNow": {
+    "description": "초대 흐름 I3 글자 버튼. 아무것도 보내지 않고 대화 목록으로."
+  },
+  "linkUsed": "This link was already used or has expired.",
+  "@linkUsed": {
+    "description": "초대 링크 claim 이 거절됐을 때(이미 쓰였거나 24시간 지남) 버튼 아래 한 줄."
+  },
+  "roomDisappears": "Disappears after {ttl, select, hour{1 hour} week{7 days} other{24 hours}}",
+  "@roomDisappears": {
+    "description": "방 머리 이름 아래 작은 회색 한 줄. ttl = hour(1시간)·day(24시간)·week(7일).",
+    "placeholders": {
+      "ttl": {
+        "type": "String"
+      }
+    }
+  },
+  "roomConnected": "You're connected with {name}",
+  "@roomConnected": {
+    "description": "빈 방 가운데 첫 줄(저장하지 않는 표시).",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "roomEmptyBody": "Messages here disappear after {ttl, select, hour{1 hour} week{7 days} other{24 hours}}.",
+  "@roomEmptyBody": {
+    "description": "빈 방 가운데 둘째 줄(회색). ttl 은 roomDisappears 와 같음.",
+    "placeholders": {
+      "ttl": {
+        "type": "String"
+      }
+    }
+  },
+  "back": "Back",
+  "@back": {
+    "description": "뒤로 가기 버튼 이름표(화면 읽기용)."
+  },
+  "addFriend": "Add a friend",
+  "@addFriend": {
+    "description": "대화 목록 + 버튼 이름표(화면 읽기용)."
   }
 }

@@ -76,4 +76,95 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get configError => '이 CONTACT 판은 연결할 수 없어요. 앱을 업데이트해 주세요.';
+
+  @override
+  String get pairTitle => '친구 연결';
+
+  @override
+  String get pairSubtitle => '친구가 이 코드를 찍으면 바로 연결돼요.';
+
+  @override
+  String get scanFriendQr => '친구 QR 찍기';
+
+  @override
+  String get myQrCode => '내 QR 코드';
+
+  @override
+  String get qrFailed => '코드를 만들지 못했어요. 다시 시도해 주세요.';
+
+  @override
+  String get inviteFailed => '링크를 만들지 못했어요. 다시 시도해 주세요.';
+
+  @override
+  String get scanHint => '친구의 QR 코드를 비춰 주세요.';
+
+  @override
+  String get cameraDenied => '설정에서 카메라를 허용해 주세요';
+
+  @override
+  String get codeInvalid => '쓸 수 없는 코드예요';
+
+  @override
+  String get codeOwn => '내 코드예요';
+
+  @override
+  String invitedBy(String name) {
+    return '$name님의 초대';
+  }
+
+  @override
+  String inviteNameSubtitle(String name) {
+    return '$name님에게 이 이름으로 보여요.';
+  }
+
+  @override
+  String get next => '다음';
+
+  @override
+  String connectTitle(String name) {
+    return '$name님과 연결할까요?';
+  }
+
+  @override
+  String get connectBody => '연결하면 서로에게만 메시지를\n보낼 수 있어요.';
+
+  @override
+  String get connect => '연결하기';
+
+  @override
+  String get notNow => '나중에';
+
+  @override
+  String get linkUsed => '이 링크는 이미 쓰였거나 만료됐어요';
+
+  @override
+  String roomDisappears(String ttl) {
+    String _temp0 = intl.Intl.selectLogic(ttl, {
+      'hour': '1시간',
+      'week': '7일',
+      'other': '24시간',
+    });
+    return '$_temp0 뒤 사라져요';
+  }
+
+  @override
+  String roomConnected(String name) {
+    return '$name님과 연결됐어요';
+  }
+
+  @override
+  String roomEmptyBody(String ttl) {
+    String _temp0 = intl.Intl.selectLogic(ttl, {
+      'hour': '1시간',
+      'week': '7일',
+      'other': '24시간',
+    });
+    return '이 대화의 메시지는 $_temp0 뒤 사라져요.';
+  }
+
+  @override
+  String get back => '뒤로';
+
+  @override
+  String get addFriend => '친구 연결';
 }
