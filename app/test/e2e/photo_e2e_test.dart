@@ -123,6 +123,8 @@ void main() {
 
       a.env.advance(1000);
       await a.backend.fetchOnce();
+      // 사진 내려받기는 가져오기와 따로 돈다(기다리지 않음) — 끝날 때까지.
+      await a.backend.photos.downloadsIdle();
       final got = (await a.backend.chat.messages(roomA)).single;
       expect(got.kind, 'photo');
       expect(got.photo!.ready, isTrue);

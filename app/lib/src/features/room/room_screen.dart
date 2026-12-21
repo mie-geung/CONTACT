@@ -12,6 +12,7 @@
 // 대화 기능([PairingScope.chat])이 없으면(친구 연결 화면 시험의 가짜) 머리와 빈 방 두 줄만 보인다.
 
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 
@@ -363,7 +364,14 @@ class _RoomScreenState extends State<RoomScreen> with WidgetsBindingObserver {
     if (picker == null || photos == null || c == null || _picking) return;
     _picking = true;
     try {
-      final picked = await picker.pick();
+      final Uint8List? picked;
+      try {
+        picked = await picker.pick();
+      } on PhotoPrepareException {
+        rethrow;
+      } catch (_) {
+        throw const PhotoPrepareException('pick');
+      }
       if (picked == null || !mounted) {
         if (picked != null) wipe(picked);
         return;
@@ -371,6 +379,11 @@ class _RoomScreenState extends State<RoomScreen> with WidgetsBindingObserver {
       final PreparedPhoto prepared;
       try {
         prepared = await preparePhoto(picked);
+      } on PhotoPrepareException {
+        rethrow;
+      } catch (_) {
+        // isolate 가 죽음(메모리 부족 등 RemoteError) 같은 예상 못 한 오류도 "보낼 수 없어요" 한 줄로.
+        throw const PhotoPrepareException('format');
       } finally {
         wipe(picked);
       }

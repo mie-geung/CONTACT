@@ -1,5 +1,6 @@
 // 앱 서버 클라이언트의 사진 blob 요청(S7, PROTOCOL 3.2): 올리기(배달 토큰·octet-stream·쿼리), 받기(서명·기대 크기
 // 한도), 지우기(없어도 성공), 오류 코드.
+import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:contact/src/core/clock.dart';
@@ -71,11 +72,25 @@ void main() {
     expect(got, blob);
     expect(server.requests.last.headers[SigHeaders.device], me.deviceId);
 
-    // 기대 크기보다 크면 끊는다.
+    // 서버의 바이트 응답이 기대 크기보다 크면 끊는다(다시 받아도 같은 바이트 — tooLarge).
     await expectLater(
       api.getBlob(me, up.id, maxBytes: blob.length - 1),
-      throwsApi(ApiErrorKind.badResponse),
+      throwsApi(ApiErrorKind.tooLarge),
     );
+
+    // 종속 포털·프록시: 리디렉트, 오류 코드 없는 HTML 오류, 200 HTML 은 모두 badResponse(일시 실패, S7 고침).
+    server.blobGetRaw.addAll([
+      (302, 'text/html', utf8.encode('<a href="http://login">')),
+      (403, 'text/html', utf8.encode('<html>blocked</html>')),
+      (200, 'text/html; charset=utf-8', List.filled(blob.length * 4, 0x20)),
+    ]);
+    for (var i = 0; i < 3; i++) {
+      await expectLater(
+        api.getBlob(me, up.id, maxBytes: blob.length),
+        throwsApi(ApiErrorKind.badResponse),
+      );
+    }
+    expect(await api.getBlob(me, up.id, maxBytes: blob.length), blob);
 
     // 남의 지우기는 아무 일 없음, 내 지우기는 지움, 다시 지워도 성공.
     await api.deleteBlob(other, up.id);

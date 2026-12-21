@@ -2,6 +2,7 @@
 // 보내기(올리기 → 로컬 파일 → outbox), 받기(내려받기·검증·저장·서버 삭제), 실패 처리, 다시 보내기, 만료·지우기 때
 // 파일 삭제, 디스크에 평문 없음, 시작 때 고아 파일 정리.
 
+import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -9,6 +10,7 @@ import 'package:contact/src/features/photo/photo_prepare.dart';
 import 'package:contact/src/features/photo/photo_service.dart';
 import 'package:contact/src/features/room/chat_service.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:image/image.dart' as img;
 
 import '../chat/chat_helpers.dart';
 import '../data/storage_helpers.dart' show containsBytes;
@@ -252,4 +254,141 @@ void main() {
       expect(await again.storage.fileTrash.removeUnreferencedMedia(), 0);
     },
   );
+
+  // ------------------------------------------------ S7 넓은 검정 고침(문제 3·4·5·10)
+
+  group('받기 검증·일시 실패(S7 고침)', () {
+    test(
+      'photo_receive_redirect_is_transient (302·HTML 오류 한 번 → 다음에 받음)',
+      () async {
+        final (p, jpeg) = await sent();
+        net.server.blobGetRaw.addAll([
+          (302, 'text/html', [0x3C]),
+          (403, 'text/html', '<html>proxy</html>'.codeUnits),
+        ]);
+        await p.a.fetch();
+        var m = await onlyMessage(p.a, p.roomA);
+        expect(m.status, MessageStatus.received);
+        expect(m.photo!.ready, isFalse);
+        expect(net.server.blobs, hasLength(1), reason: '서버 blob 을 지우지 않음');
+        await p.a.fetch();
+        m = await onlyMessage(p.a, p.roomA);
+        expect(m.status, MessageStatus.received);
+        await p.a.fetch();
+        m = await onlyMessage(p.a, p.roomA);
+        expect(m.photo!.ready, isTrue);
+        expect(await p.a.backend.photos.open(m.id), jpeg);
+        expect(net.server.blobs, isEmpty);
+      },
+    );
+
+    test('종속 포털의 200 HTML(크기 아무거나) → 일시 실패, 다음에 받음', () async {
+      final (p, jpeg) = await sent();
+      final size = net.server.blobs.values.single.$2.length;
+      net.server.blobGetRaw.addAll([
+        (200, 'text/html', List.filled(size * 2, 0x20)),
+        (200, 'text/html', List.filled(size, 0x20)),
+      ]);
+      await p.a.fetch();
+      await p.a.fetch();
+      var m = await onlyMessage(p.a, p.roomA);
+      expect(m.status, MessageStatus.received);
+      expect(net.server.blobs, hasLength(1));
+      await p.a.fetch();
+      m = await onlyMessage(p.a, p.roomA);
+      expect(await p.a.backend.photos.open(m.id), jpeg);
+    });
+
+    test('서버 바이트 응답이 기대 크기보다 크면 받을 수 없음 + 서버에서 지움', () async {
+      final (p, _) = await sent();
+      net.server.mapBlobDownload = (b) => Uint8List.fromList([...b, 0]);
+      await p.a.fetch();
+      final m = await onlyMessage(p.a, p.roomA);
+      expect(m.status, photoUnavailableStatus);
+      expect(net.server.blobs, isEmpty);
+      expect(mediaFiles(p.a), isEmpty);
+    });
+
+    test('photo_receive_rejects_non_jpeg (준비를 건너뛴 큰 PNG → 받을 수 없음)', () async {
+      final p = await pair(net);
+      // 작은 파일 안의 아주 큰 그림(풀면 수백 MB). 메타는 작다고 속인다.
+      final bomb = img.encodePng(
+        img.Image(width: 6000, height: 6000, numChannels: 1),
+        level: 9,
+      );
+      expect(
+        await p.b.backend.photos.sendPhoto(
+          p.roomB,
+          PreparedPhoto(jpeg: bomb, width: 100, height: 100),
+        ),
+        SendResult.queued,
+      );
+      await settle(p.b);
+      await p.a.fetch();
+      final m = await onlyMessage(p.a, p.roomA);
+      expect(m.status, photoUnavailableStatus);
+      expect(m.photo!.ready, isFalse);
+      expect(mediaFiles(p.a), isEmpty);
+      expect(net.server.blobs, isEmpty);
+      expect(await p.a.backend.photos.open(m.id), isNull);
+    });
+
+    test('JPEG 크기가 메타와 다르면 받을 수 없음', () async {
+      final p = await pair(net);
+      final real = photo(60, 80);
+      // 메타만 바꾼다(가로 61 이라 속임).
+      expect(
+        await p.b.backend.photos.sendPhoto(
+          p.roomB,
+          PreparedPhoto(jpeg: real.jpeg, width: 61, height: 80),
+        ),
+        SendResult.queued,
+      );
+      await settle(p.b);
+      await p.a.fetch();
+      final m = await onlyMessage(p.a, p.roomA);
+      expect(m.status, photoUnavailableStatus);
+      expect(mediaFiles(p.a), isEmpty);
+    });
+
+    test('photo_download_does_not_block_fetch (느린 내려받기 중에도 새 글을 받음)', () async {
+      final (p, jpeg) = await sent();
+      final gate = Completer<void>();
+      net.server.beforeBlobGet = () => gate.future;
+      // 첫 가져오기: 사진 메시지를 받고, 내려받기는 기다리지 않고 끝난다.
+      expect(await p.a.backend.fetchOnce(), 1);
+      // 내려받기가 막혀 있는 동안 온 글도 바로 받는다.
+      expect(await p.b.backend.chat.sendText(p.roomB, 'hi'), SendResult.queued);
+      await settle(p.b);
+      expect(await p.a.backend.fetchOnce(), 1);
+      final ms = await p.a.backend.chat.messages(p.roomA);
+      expect(ms.map((m) => m.kind), ['photo', 'text']);
+      expect(ms.first.photo!.ready, isFalse);
+      // 풀어 주면 사진도 받는다.
+      gate.complete();
+      net.server.beforeBlobGet = null;
+      await p.a.backend.photos.downloadsIdle();
+      final got = (await p.a.backend.chat.messages(p.roomA)).first;
+      expect(got.photo!.ready, isTrue);
+      expect(await p.a.backend.photos.open(got.id), jpeg);
+    });
+
+    test('지난번 서버 지우기 실패가 다음 사진 받기를 막지 않음', () async {
+      final (p, _) = await sent();
+      net.server.blobDeleteFailures.add((500, 'internal'));
+      await p.a.fetch();
+      expect((await onlyMessage(p.a, p.roomA)).photo!.ready, isTrue);
+      expect(net.server.blobs, hasLength(1), reason: '지우기 실패 → 다음 차례에 다시');
+      // 둘째 사진. 남은 blob 지우기가 또 실패해도(429) 새 사진은 받는다.
+      await p.b.backend.photos.sendPhoto(p.roomB, photo());
+      await settle(p.b);
+      net.server.blobDeleteFailures.add((429, 'rate_limited'));
+      await p.a.fetch();
+      final ms = await p.a.backend.chat.messages(p.roomA);
+      expect(ms.map((m) => m.photo!.ready), [true, true]);
+      // 그다음 차례에 남은 것도 지운다.
+      await p.a.fetch();
+      expect(net.server.blobs, isEmpty);
+    });
+  });
 }

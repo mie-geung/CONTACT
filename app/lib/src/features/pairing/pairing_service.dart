@@ -259,6 +259,7 @@ class StoragePairingBackend implements PairingBackend {
       api: api,
       flush: _sender.flush,
       onChange: _emit,
+      loadAuth: _downloadAuth,
     );
     if (startPolling) _sync.setReady(true);
   }
@@ -620,14 +621,27 @@ class StoragePairingBackend implements PairingBackend {
     try {
       final auth = await DeviceAuth.fromToken(keys, token);
       final n = await _receiver.fetchOnce(_api, auth);
-      // 받은 사진의 blob 은 ack 까지 끝난 뒤 내려받는다(S7). 실패해도 가져오기는 성공(다음 가져오기 때 다시).
-      try {
-        await _photos.downloadPending(auth);
-      } catch (_) {}
+      // 받은 사진의 blob 은 ack 까지 끝난 뒤 내려받는다(S7). 부탁만 하고 기다리지 않는다 — 느린 사진 내려받기가
+      // 다음 가져오기(새 글)를 막지 않게(S7 넓은 검정 문제 5). 내려받기는 자기 열쇠를 따로 불러 쓴다.
+      _photos.requestDownloads();
       return n;
     } finally {
       token.destroy();
       keys.destroy();
+    }
+  }
+
+  // 사진 내려받기 한 차례의 서명 정보(가져오기와 따로 불러 쓰고 지움).
+  Future<DownloadAuth> _downloadAuth() async {
+    final (keys, me) = await _me();
+    final token = SecretBytes.adopt(me.deliveryToken!);
+    try {
+      return (await DeviceAuth.fromToken(keys, token), keys.destroy);
+    } catch (_) {
+      keys.destroy();
+      rethrow;
+    } finally {
+      token.destroy();
     }
   }
 
@@ -637,6 +651,7 @@ class StoragePairingBackend implements PairingBackend {
   @override
   Future<void> close() async {
     await _sync.dispose();
+    await _photos.close();
     await _chat.dispose();
     await _changes.close();
   }

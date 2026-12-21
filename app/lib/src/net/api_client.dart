@@ -67,6 +67,11 @@ enum ApiErrorKind {
 
   /// 위에 없는 서버 오류 코드(이 단계에서 쓰지 않는 경로의 코드 등).
   other,
+
+  /// 서버가 `application/octet-stream` 으로 준 성공 응답 본문이 기대 크기(사진 받기의 `size`)보다 큼(S7 고침).
+  /// 다시 받아도 같은 바이트이므로 받는 쪽은 영구 실패로 본다. 종속 포털·프록시의 HTML 같은 다른 응답은
+  /// [badResponse](일시 실패).
+  tooLarge,
 }
 
 const Map<String, ApiErrorKind> _codes = {
@@ -572,7 +577,10 @@ class HttpApiClient implements ApiClient {
       maxBytes: maxBytes,
       timeoutOverride: blobRequestTimeout,
     );
-    if (r.status != 200) throw const ApiException(ApiErrorKind.badResponse);
+    // 서버의 blob 응답은 늘 200 + `application/octet-stream`. 그 밖의 성공 응답(종속 포털의 HTML 등)은 일시 실패.
+    if (r.status != 200 || !isOctetStream(r.headers)) {
+      throw const ApiException(ApiErrorKind.badResponse);
+    }
     return r.body;
   }
 
@@ -747,13 +755,24 @@ class HttpApiClient implements ApiClient {
       // 시각은 머리를 받은 때 재고, 최고 시각 고치기는 본문을 다 읽은 뒤에 한다.
       final now = parseServerNow(streamed.headers['x-contact-now']);
       // 기대 크기 한도는 성공 응답의 본문에만(오류 응답의 JSON 은 기본 한도).
+      // 기대 크기 한도는 서버의 바이트 응답(`application/octet-stream`)에만 — 종속 포털·프록시가 끼워 넣은 다른
+      // 응답(HTML 등)은 기본 한도로 읽고 부르는 쪽이 모양을 보고 일시 실패로 다룬다(S7 고침).
       final ok = streamed.statusCode >= 200 && streamed.statusCode < 300;
-      final limit = ok ? (maxBytes ?? maxResponseBytes) : maxResponseBytes;
+      final sized = ok && maxBytes != null && isOctetStream(streamed.headers);
+      final limit = sized ? maxBytes : maxResponseBytes;
+      final tooBig = ApiException(
+        sized ? ApiErrorKind.tooLarge : ApiErrorKind.badResponse,
+        status: sized ? streamed.statusCode : null,
+      );
       final declared = streamed.contentLength;
-      if (declared != null && declared > limit) {
-        throw const ApiException(ApiErrorKind.badResponse);
+      if (declared != null && declared > limit) throw tooBig;
+      final Uint8List bytes;
+      try {
+        bytes = await _readCapped(streamed.stream, limit).timeout(timeout);
+      } on ApiException catch (e) {
+        if (e.kind == ApiErrorKind.badResponse) throw tooBig;
+        rethrow;
       }
-      final bytes = await _readCapped(streamed.stream, limit).timeout(timeout);
       timer.cancel();
       if (now != null) {
         try {
@@ -832,6 +851,12 @@ class HttpApiClient implements ApiClient {
       retryAfter: retryAfter,
     );
   }
+}
+
+/// 응답 머리의 Content-Type 이 `application/octet-stream`(매개변수 없음, 대소문자 무시)인지.
+bool isOctetStream(Map<String, String> headers) {
+  final v = headers['content-type'];
+  return v != null && v.trim().toLowerCase() == 'application/octet-stream';
 }
 
 Map<String, dynamic> _decodeObject(List<int> body) {

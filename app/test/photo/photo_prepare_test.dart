@@ -92,6 +92,47 @@ void main() {
     );
   });
 
+  test('16비트 PNG 는 메모리 예산으로 더 작게 묶음(25MP 거부, S7 고침 6)', () {
+    // 작은 16비트 PNG 의 머리(IHDR)만 5000×5000 으로 고친다 — 8비트면 통과할 크기지만 16비트는 한 점에 8바이트.
+    Uint8List withSize(int bits, int w, int h) {
+      final small = img.Image(
+        width: 4,
+        height: 4,
+        format: bits == 16 ? img.Format.uint16 : img.Format.uint8,
+      );
+      final b = Uint8List.fromList(img.encodePng(small));
+      expect(b[24], bits); // IHDR 의 비트 깊이
+      final bd = ByteData.sublistView(b);
+      bd.setUint32(16, w);
+      bd.setUint32(20, h);
+      // IHDR 조각의 검사 합(CRC-32, 종류 4바이트 + 내용 13바이트)도 다시 계산한다.
+      bd.setUint32(29, _crc32(b.sublist(12, 29)));
+      return b;
+    }
+
+    expect(
+      () => preparePhotoSync(withSize(16, 5000, 5000)),
+      throwsA(
+        isA<PhotoPrepareException>().having(
+          (e) => e.kind,
+          'kind',
+          'dimensions',
+        ),
+      ),
+    );
+    // 8비트 같은 크기는 크기 검사를 지나 디코드로 간다(픽셀이 모자라 format 실패).
+    expect(
+      () => preparePhotoSync(withSize(8, 5000, 5000)),
+      throwsA(
+        isA<PhotoPrepareException>().having(
+          (e) => e.kind,
+          'kind',
+          isNot('dimensions'),
+        ),
+      ),
+    );
+  });
+
   test('투명 PNG 는 흰 바탕 JPEG 로', () {
     final im = img.Image(width: 10, height: 10, numChannels: 4);
     img.fill(im, color: img.ColorRgba8(0, 0, 0, 0));
@@ -106,4 +147,16 @@ void main() {
     expect((out.width, out.height), (30, 20));
     expect(jpegMarkers(out.jpeg), isNot(contains(0xFFE1)));
   });
+}
+
+// PNG 조각 검사 합(CRC-32, 시험에서 머리를 고칠 때만 씀 — 암호가 아님).
+int _crc32(List<int> data) {
+  var c = 0xFFFFFFFF;
+  for (final x in data) {
+    c ^= x;
+    for (var k = 0; k < 8; k++) {
+      c = (c & 1) != 0 ? 0xEDB88320 ^ (c >> 1) : c >> 1;
+    }
+  }
+  return c ^ 0xFFFFFFFF;
 }

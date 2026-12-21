@@ -1,7 +1,9 @@
 // 사진 준비(S7, PLAN 2.6): 고른 사진을 보낼 수 있는 JPEG 로 다시 만든다.
 //
 // 순서(별도 isolate 에서 — 화면이 멈추지 않게):
-//   1. 머리만 읽어 가로·세로를 안다. 픽셀 수가 [maxPhotoPixels] 를 넘으면 거부(디코드하다 메모리가 터지지 않게).
+//   1. 머리만 읽어 가로·세로를 안다. 픽셀 수가 [maxPhotoPixels] 를 넘거나, 풀었을 때 메모리가 [maxDecodeBytes] 를
+//      넘으면(16비트 PNG 는 한 점에 8바이트) 거부(디코드하다 메모리가 터지지 않게). `image` 안쪽 디코더의 한도도
+//      같은 픽셀 수로 묶는다.
 //   2. 디코드(움직이는 그림은 첫 장) → EXIF 방향을 픽셀에 굽기(bakeOrientation).
 //   3. 긴 변이 [sendPhotoMaxSide] 보다 길면 줄인다.
 //   4. **새 흰 바탕 그림**에 픽셀만 옮긴다. 새 그림에는 EXIF(GPS·기기 정보·찍은 시각)·ICC·글 메타가 없고, 투명한
@@ -23,6 +25,10 @@ const int sendPhotoMaxSide = 2000;
 /// 디코드해 볼 가장 큰 그림(가로×세로, 40MP, 제안). image_picker 가 이미 2000 으로 줄이지만, 줄이지 못한
 /// 형식이 오면 이것으로 막는다.
 const int maxPhotoPixels = 40 * 1000 * 1000;
+
+/// 푼 그림 하나가 쓸 메모리의 최대(바이트, 제안 — S7 넓은 검정 문제 6). 8비트 그림은 한 점에 4바이트라 40MP 와 같고,
+/// 16비트 PNG 는 한 점에 8바이트라 20MP 까지.
+const int maxDecodeBytes = maxPhotoPixels * 4;
 
 /// JPEG 품질(제안: 80, 너무 크면 [fallbackJpegQuality]).
 const int photoJpegQuality = 80;
@@ -67,11 +73,24 @@ class PhotoPrepareException implements Exception {
 Future<PreparedPhoto> preparePhoto(Uint8List input) =>
     Isolate.run(() => preparePhotoSync(input));
 
-/// [preparePhoto] 의 본체(같은 isolate, 시험용으로도 씀).
+/// [preparePhoto] 의 본체(같은 isolate, 시험용으로도 씀). 예상 못 한 오류도 [PhotoPrepareException] 으로 바꾼다.
 PreparedPhoto preparePhotoSync(Uint8List input) {
+  try {
+    return _prepare(input);
+  } on PhotoPrepareException {
+    rethrow;
+  } catch (_) {
+    // 이상한 그림에서 디코더·굽기·줄이기·인코드가 던지는 오류(메모리 부족 포함).
+    throw const PhotoPrepareException('format');
+  }
+}
+
+PreparedPhoto _prepare(Uint8List input) {
   if (input.isEmpty || input.length > maxPickedBytes) {
     throw const PhotoPrepareException('size');
   }
+  // 안쪽 디코더(움직이는 그림의 모든 장 포함)도 같은 픽셀 수로 묶는다. 디코더를 만들 때 읽는 값이라 먼저.
+  img.Decoder.defaultMaxPixels = maxPhotoPixels;
   final decoder = img.findDecoderForData(input);
   if (decoder == null) throw const PhotoPrepareException('format');
   final img.DecodeInfo? info;
@@ -83,7 +102,9 @@ PreparedPhoto preparePhotoSync(Uint8List input) {
   if (info == null || info.width < 1 || info.height < 1) {
     throw const PhotoPrepareException('format');
   }
-  if (info.width * info.height > maxPhotoPixels) {
+  final pixels = info.width * info.height;
+  final bytesPerPixel = (info is img.PngInfo && info.bits > 8) ? 8 : 4;
+  if (pixels > maxPhotoPixels || pixels * bytesPerPixel > maxDecodeBytes) {
     throw const PhotoPrepareException('dimensions');
   }
   img.Image? decoded;

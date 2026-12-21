@@ -7,10 +7,12 @@
 //   한 트랜잭션(`encryptAndSave`) → 커밋 뒤 보내기. 트랜잭션이 실패하면 사진 파일을 지운다. 올리기 실패는 아무것도
 //   남기지 않는다(서버에 올라간 blob 은 서버 만료로 사라지고 받는 사람만 읽을 수 있는 암호문).
 // 받기(11장 받기 5): 받기 쪽(EnvelopeReceiver)이 메시지 행을 먼저 저장한다(파일 이름만 정해 두고 파일은 아직 없음).
-//   가져오기가 끝나면 [StoragePhotoService.downloadPending] 이 파일이 없는 받은 사진마다 blob 을 받아 크기·해시·복호화를
-//   확인하고 **받은 blob 바이트 그대로** 파일로 쓴 뒤 서버에서 지운다. 404·검증 실패는 `unavailable`(다시 받지 않음).
-//   연결 실패·429·5xx 는 다음 가져오기 때 다시.
-// 열기: 파일을 메모리에서 복호화해 JPEG 바이트를 돌려준다(디스크에 평문을 쓰지 않음).
+//   가져오기가 끝나면 [StoragePhotoService.requestDownloads] 로 내려받기를 **부탁만** 한다(기다리지 않음 — 느린 사진이
+//   새 글 받기를 막지 않게). 내려받기는 자기 차례에 열쇠를 따로 불러 쓰고 지우며, 파일이 없는 받은 사진마다 blob 을
+//   받아 크기·해시·복호화·JPEG 머리(가로·세로가 메타와 같음)를 확인하고 **받은 blob 바이트 그대로** 파일로 쓴 뒤 서버에서
+//   지운다. 404·검증 실패·기대보다 큰 바이트 응답은 `unavailable`(다시 받지 않음). 그 밖의 실패(연결·429·5xx·리디렉트·
+//   종속 포털의 HTML 같은 엉뚱한 응답)는 다음 가져오기 때 다시.
+// 열기: 파일을 메모리에서 복호화해 JPEG 바이트를 돌려준다(디스크에 평문을 쓰지 않음). 머리가 메타와 다르면 null.
 // 사진·열쇠·ID 는 로그에 찍지 않는다. 쓰고 난 열쇠·평문 바이트는 0으로 덮는다(최선 노력).
 
 import 'dart:async';
@@ -30,6 +32,7 @@ import '../../data/storage.dart';
 import '../../net/api_client.dart';
 import '../../net/envelope_receiver.dart' show RoomChange;
 import '../room/chat_service.dart' show SendResult, MessageStatus;
+import 'jpeg_header.dart';
 import 'photo_blob.dart';
 import 'photo_meta.dart';
 import 'photo_prepare.dart';
@@ -51,6 +54,9 @@ abstract interface class PhotoService {
   Future<Uint8List?> open(String messageId);
 }
 
+/// 내려받기 한 차례에 쓸 서명 정보와, 다 쓴 뒤 열쇠를 지우는 함수.
+typedef DownloadAuth = (DeviceAuth auth, void Function() destroy);
+
 /// 실제 구현.
 class StoragePhotoService implements PhotoService {
   StoragePhotoService({
@@ -60,12 +66,14 @@ class StoragePhotoService implements PhotoService {
     required ApiClient api,
     required Future<void> Function() flush,
     required void Function(RoomChange) onChange,
+    required Future<DownloadAuth> Function() loadAuth,
   }) : _s = storage,
        _store = store,
        _profile = profile,
        _api = api,
        _flush = flush,
-       _onChange = onChange;
+       _onChange = onChange,
+       _loadAuth = loadAuth;
 
   final Storage _s;
   final EnvelopeStore _store;
@@ -73,6 +81,8 @@ class StoragePhotoService implements PhotoService {
   final ApiClient _api;
   final Future<void> Function() _flush;
   final void Function(RoomChange) _onChange;
+  final Future<DownloadAuth> Function() _loadAuth;
+  bool _closed = false;
 
   // 받아서 저장했지만 서버에서 지우지 못한 blob ID(다음 차례에 다시, 앱이 꺼지면 서버 만료에 맡김).
   final Set<String> _undeleted = {};
@@ -239,11 +249,19 @@ class StoragePhotoService implements PhotoService {
       } on FileSystemException {
         return null;
       }
+      final Uint8List plain;
       try {
-        return await openPhotoFile(box, key);
+        plain = await openPhotoFile(box, key);
       } on CryptoFailure {
         return null;
       }
+      // 받을 때 확인했지만, 화면이 풀기 전에 한 번 더(메타와 다른 그림은 풀지 않음).
+      final meta = PhotoMeta.decode(m.body);
+      if (meta == null || !isJpegOfSize(plain, meta.width, meta.height)) {
+        wipe(plain);
+        return null;
+      }
+      return plain;
     } finally {
       if (key != null) wipe(key);
       final b = m.body;
@@ -253,33 +271,56 @@ class StoragePhotoService implements PhotoService {
 
   // ------------------------------------------------------------ 받기
 
-  /// 받은 사진 중 파일이 아직 없는 것을 내려받는다(가져오기가 끝난 뒤 부름). 도는 중이면 끝난 뒤 한 번 더.
-  Future<void> downloadPending(DeviceAuth auth) {
-    final running = _downloading;
-    if (running != null) {
+  /// 받은 사진 중 파일이 아직 없는 것을 내려받도록 부탁한다(가져오기가 끝난 뒤 부름, **기다리지 않음**).
+  /// 도는 중이면 끝난 뒤 한 번 더. 실패는 조용히(다음 가져오기 때 다시).
+  void requestDownloads() {
+    if (_closed) return;
+    if (_downloading != null) {
       _again = true;
-      return running;
+      return;
     }
-    final f = _downloadLoop(auth).whenComplete(() => _downloading = null);
-    _downloading = f;
-    return f;
+    _downloading = _downloadLoop().whenComplete(() => _downloading = null);
   }
 
-  Future<void> _downloadLoop(DeviceAuth auth) async {
+  /// 지금 도는 내려받기가 끝날 때까지(시험·닫기용). 돌고 있지 않으면 바로.
+  Future<void> downloadsIdle() => _downloading ?? Future<void>.value();
+
+  /// 더 내려받지 않고, 도는 것이 끝나기를 기다린다.
+  Future<void> close() async {
+    _closed = true;
+    await downloadsIdle();
+  }
+
+  Future<void> _downloadLoop() async {
     do {
       _again = false;
-      await _downloadOnce(auth);
-    } while (_again);
+      try {
+        await _downloadOnce();
+      } catch (_) {
+        // 열쇠를 못 불러옴·저장소 오류 등. 다음 가져오기 때 다시.
+      }
+    } while (_again && !_closed);
   }
 
-  Future<void> _downloadOnce(DeviceAuth auth) async {
-    // 지난번에 지우지 못한 서버 blob 부터.
+  Future<void> _downloadOnce() async {
+    final (auth, destroy) = await _loadAuth();
+    try {
+      await _downloadWith(auth);
+    } finally {
+      destroy();
+    }
+  }
+
+  Future<void> _downloadWith(DeviceAuth auth) async {
+    // 지난번에 지우지 못한 서버 blob 부터. 지우기 실패는 받기를 막지 않는다(연결이 안 될 때만 이번 차례를 멈춤).
     for (final id in List.of(_undeleted)) {
       try {
         await _api.deleteBlob(auth, id);
         _undeleted.remove(id);
+      } on ApiException catch (e) {
+        if (e.kind == ApiErrorKind.network) return;
       } catch (_) {
-        return; // 연결이 안 되면 다음에.
+        return;
       }
     }
     final rows = await _s.db.query(
@@ -291,6 +332,7 @@ class StoragePhotoService implements PhotoService {
       orderBy: 'sort_at, seq',
     );
     for (final r in rows) {
+      if (_closed) return;
       final goOn = await _downloadOne(auth, r['id'] as String);
       if (!goOn) return;
     }
@@ -319,12 +361,13 @@ class StoragePhotoService implements PhotoService {
           await _markUnavailable(m);
           return true;
         }
-        // 응답이 기대 크기보다 큼 = 다른 바이트. 다시 받아도 같다.
-        if (e.kind == ApiErrorKind.badResponse) {
+        // 서버의 바이트 응답이 기대 크기보다 큼 = 다른 바이트. 다시 받아도 같다.
+        if (e.kind == ApiErrorKind.tooLarge) {
           await _markUnavailable(m);
           await _deleteBlob(auth, meta.blob);
           return true;
         }
+        // 그 밖(연결 실패·429·5xx·리디렉트·종속 포털·프록시의 엉뚱한 응답)은 일시 실패: 다음 가져오기 때 다시.
         return false;
       }
       try {
@@ -334,7 +377,10 @@ class StoragePhotoService implements PhotoService {
           sha256Expected: b64uDecode(meta.sha256, length: 32),
           key: key,
         );
+        // 정말 메타 크기(최대 4,000)의 JPEG 인지(다른 형식·큰 그림을 숨겨 보내 화면이 풀다 꺼지지 않게).
+        final ok = isJpegOfSize(plain, meta.width, meta.height);
         wipe(plain);
+        if (!ok) throw const CryptoFailure('photo_format');
       } on CryptoFailure {
         await _markUnavailable(m);
         await _deleteBlob(auth, meta.blob);

@@ -95,6 +95,15 @@ class FakeContactServer extends http.BaseClient {
   /// 다음 blob 받기 요청들이 차례로 받을 (상태, 오류 코드).
   final List<(int, String)> blobGetFailures = [];
 
+  /// 다음 blob 지우기 요청들이 차례로 받을 (상태, 오류 코드)(S7 고침).
+  final List<(int, String)> blobDeleteFailures = [];
+
+  /// blob 받기 응답 전에 기다릴 것(느린 내려받기 흉내, S7 고침).
+  Future<void> Function()? beforeBlobGet;
+
+  /// 다음 blob 받기 요청들이 차례로 받을 날 응답 (상태, Content-Type, 본문) — 종속 포털·프록시 흉내(S7 고침).
+  final List<(int, String, List<int>)> blobGetRaw = [];
+
   /// blob 받기 응답 바이트를 바꾼다(변조 시험).
   Uint8List Function(Uint8List bytes)? mapBlobDownload;
 
@@ -159,8 +168,11 @@ class FakeContactServer extends http.BaseClient {
       body,
     );
     final raw = json is Uint8List;
+    final odd = json is _RawResponse;
     final bytes = json == null
         ? <int>[]
+        : odd
+        ? json.body
         : raw
         ? json
         : utf8.encode(jsonEncode(json));
@@ -171,7 +183,9 @@ class FakeContactServer extends http.BaseClient {
       request: request,
       headers: {
         'x-contact-now': _nowMs().toString(),
-        if (json != null)
+        if (odd)
+          'content-type': json.contentType
+        else if (json != null)
           'content-type': raw ? 'application/octet-stream' : 'application/json',
       },
     );
@@ -414,8 +428,18 @@ class FakeContactServer extends http.BaseClient {
       final b = blobs[id];
       final mine = b != null && b.$1 == dev && b.$3 > now;
       if (method == 'DELETE') {
+        if (blobDeleteFailures.isNotEmpty) {
+          final f = blobDeleteFailures.removeAt(0);
+          return _err(f.$1, f.$2);
+        }
         if (mine) blobs.remove(id);
         return (204, null);
+      }
+      final gate = beforeBlobGet;
+      if (gate != null) await gate();
+      if (blobGetRaw.isNotEmpty) {
+        final r = blobGetRaw.removeAt(0);
+        return (r.$1, _RawResponse(r.$2, r.$3));
       }
       if (blobGetFailures.isNotEmpty) {
         final f = blobGetFailures.removeAt(0);
@@ -433,6 +457,13 @@ class FakeContactServer extends http.BaseClient {
     }
     return _err(404, 'not_found');
   }
+}
+
+// 시험이 정한 날 응답(Content-Type 과 본문 그대로).
+class _RawResponse {
+  const _RawResponse(this.contentType, this.body);
+  final String contentType;
+  final List<int> body;
 }
 
 /// 화면 테스트용 아주 작은 [ApiClient].

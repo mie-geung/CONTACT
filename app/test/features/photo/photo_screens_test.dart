@@ -8,6 +8,7 @@ import 'package:contact/src/features/photo/photo_picker.dart';
 import 'package:contact/src/features/photo/photo_prepare.dart';
 import 'package:contact/src/features/photo/photo_send_screen.dart';
 import 'package:contact/src/features/photo/photo_service.dart';
+import 'package:contact/src/features/photo/photo_view_screen.dart';
 import 'package:contact/src/features/room/chat_service.dart';
 import 'package:contact/src/features/room/photo_bubble.dart';
 import 'package:contact/src/features/room/room_screen.dart';
@@ -22,12 +23,15 @@ Finder _k(String key) => find.byKey(ValueKey(key));
 /// 가짜 사진 고르기: 정한 바이트(또는 취소)를 돌려준다.
 class FakePhotoPicker implements PhotoPicker {
   Uint8List? next;
+  Object? error;
   int picks = 0;
   int cleans = 0;
 
   @override
   Future<Uint8List?> pick() async {
     picks++;
+    final e = error;
+    if (e != null) throw e;
     final n = next;
     return n == null ? null : Uint8List.fromList(n);
   }
@@ -255,6 +259,17 @@ void main() {
       }
       expect(find.text('이 사진은 보낼 수 없어요'), findsOneWidget);
     });
+
+    testWidgets('고르기에서 예상 못 한 오류가 나도 같은 한 줄 (S7 고침 7)', (tester) async {
+      withPhotos();
+      h.chat.addRoom(summary('r', 'Mia'));
+      picker.error = StateError('plugin');
+      await openRoom(tester);
+      await tester.tap(_k('room.photo'));
+      await tester.pumpAndSettle();
+      expect(find.text("This photo can't be sent."), findsOneWidget);
+      expect(photos.sent, isEmpty);
+    });
   });
 
   group('사진 말풍선·화면 7', () {
@@ -323,6 +338,8 @@ void main() {
       await tester.tap(find.byType(PhotoBubble));
       await tester.pumpAndSettle();
       expect(find.text('저장하거나 공유할 수 없어요'), findsOneWidget);
+      // 내 사진에는 상대 이름을 쓰지 않는다(상대가 보낸 것처럼 읽히지 않게, 제안).
+      expect(tester.widget<Text>(_k('photoView.name')).data, '');
       // 상대의 delete 등으로 방에서 빠짐.
       h.chat.roomMessages['r']!.clear();
       h.chat.emit('r');
@@ -353,6 +370,41 @@ void main() {
       await settleImages(tester);
       expect(find.byType(PhotoBubble), findsNothing);
       expect(cache.statusForKey(key).untracked, isTrue);
+    });
+
+    testWidgets('보기 화면은 줄여서 푼다(디코드 크기 ≤ 4000, S7 고침 3)', (tester) async {
+      withPhotos();
+      photos.files['p1'] = testJpeg(30, 40);
+      h.chat.addRoom(summary('r', 'Mia'), [photoMsg()]);
+      await openRoom(tester);
+      await settleImages(tester);
+      await tester.tap(find.byType(PhotoBubble));
+      await tester.pumpAndSettle();
+      await settleImages(tester);
+      final image = tester.widget<Image>(_k('photoView.image'));
+      final p = image.image;
+      expect(p, isA<ResizeImage>());
+      final r = p as ResizeImage;
+      expect(r.width, isNotNull);
+      expect(r.height, isNotNull);
+      expect(r.width! <= photoViewMaxDecodeSide, isTrue);
+      expect(r.policy, ResizeImagePolicy.fit);
+      expect(r.allowUpscaling, isFalse);
+    });
+
+    test('photoViewDecodeSide: 화면 긴 변 × dpr × 2, 최대 4000', () {
+      expect(
+        photoViewDecodeSide(
+          const MediaQueryData(size: Size(400, 800), devicePixelRatio: 2),
+        ),
+        3200,
+      );
+      expect(
+        photoViewDecodeSide(
+          const MediaQueryData(size: Size(500, 1000), devicePixelRatio: 3),
+        ),
+        photoViewMaxDecodeSide,
+      );
     });
 
     testWidgets('보기 화면을 닫으면 이미지 캐시가 빔', (tester) async {

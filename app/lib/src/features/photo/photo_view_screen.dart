@@ -1,10 +1,12 @@
 // 화면 7: 사진 보기(디자인 `contact-v2-2-대화-사진` 셋째).
 //
-// 검정 바탕, 왼쪽 위 흰 X, 가운데 위 보낸 사람 이름(내 사진이면 상대 이름 — 방 이름)과 시각("3:14 PM"), 오른쪽 위 이 사진이
+// 검정 바탕, 왼쪽 위 흰 X, 가운데 위 보낸 사람 이름(받은 사진이면 상대 이름 — 방 이름, 내 사진이면 비움 (제안))과
+// 시각("3:14 PM"), 오른쪽 위 이 사진이
 // 사라질 때까지 남은 링(흰 선), 가운데 사진(두 손가락으로 확대, 제안), 아래 작은 회색 한 줄 "Can't be saved or shared".
 // 저장·공유·길게 누르기 메뉴 없음. 캡처 막기는 앱 전체(S9a).
 // 열려 있는 중 이 사진이 만료되면(만료 시각 타이머) 또는 지워지면(방 상태에서 빠짐) 바로 닫힌다. 닫힐 때 이미지 캐시를
 // 모두 비우고(evict + clear + clearLiveImages) 푼 바이트를 0으로 덮는다.
+// 디코드 크기는 화면의 긴 변(실제 화소) × 2(확대 여유)까지, 최대 4,000 으로 묶는다(큰 그림을 통째로 풀지 않게).
 
 import 'dart:async';
 import 'dart:typed_data';
@@ -43,8 +45,9 @@ class PhotoViewScreen extends StatefulWidget {
 class _PhotoViewScreenState extends State<PhotoViewScreen> {
   late final DeadlineTimer _timer = DeadlineTimer(widget.room.clock);
   Uint8List? _bytes;
-  MemoryImage? _image;
+  ImageProvider? _image;
   bool _closed = false;
+  int _decodeSide = photoViewMaxDecodeSide;
 
   ChatMessage? get _message {
     for (final m in widget.room.messages) {
@@ -66,6 +69,12 @@ class _PhotoViewScreenState extends State<PhotoViewScreen> {
     unawaited(_load());
   }
 
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _decodeSide = photoViewDecodeSide(MediaQuery.of(context));
+  }
+
   Future<void> _load() async {
     final b = await widget.photos.open(widget.messageId);
     if (b == null) {
@@ -78,7 +87,12 @@ class _PhotoViewScreenState extends State<PhotoViewScreen> {
     }
     setState(() {
       _bytes = b;
-      _image = MemoryImage(b);
+      _image = ResizeImage(
+        MemoryImage(b),
+        width: _decodeSide,
+        height: _decodeSide,
+        policy: ResizeImagePolicy.fit,
+      );
     });
   }
 
@@ -154,7 +168,10 @@ class _PhotoViewScreenState extends State<PhotoViewScreen> {
                     child: Column(
                       children: [
                         Text(
-                          widget.room.room?.name ?? '',
+                          // 내 사진에 상대 이름이 보이면 상대가 보낸 것처럼 읽혀 비운다 (제안).
+                          (m?.fromMe ?? false)
+                              ? ''
+                              : widget.room.room?.name ?? '',
                           key: const Key('photoView.name'),
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
@@ -226,4 +243,15 @@ class _PhotoViewScreenState extends State<PhotoViewScreen> {
       ),
     );
   }
+}
+
+/// 보기 화면 디코드 크기의 최대(px). 받은 사진은 긴 변 4,000 이하만 받아들인다.
+const int photoViewMaxDecodeSide = 4000;
+
+/// 보기 화면에서 사진을 풀 크기(긴 변, px): 화면 긴 변(실제 화소) × 2(확대 여유), 최대 [photoViewMaxDecodeSide].
+int photoViewDecodeSide(MediaQueryData mq) {
+  final longest = mq.size.longestSide * mq.devicePixelRatio * 2;
+  final v = longest.round();
+  if (v < 1) return photoViewMaxDecodeSide;
+  return v > photoViewMaxDecodeSide ? photoViewMaxDecodeSide : v;
 }
