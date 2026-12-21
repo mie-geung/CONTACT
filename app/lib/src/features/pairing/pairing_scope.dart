@@ -7,6 +7,7 @@ import 'package:provider/provider.dart';
 
 import '../../l10n/app_localizations.dart';
 import '../../ui/widgets/back_button_plain.dart';
+import '../room/chat_service.dart';
 import '../room/room_screen.dart';
 import 'connect_confirm_screen.dart';
 import 'link_router.dart';
@@ -18,6 +19,9 @@ class PairingScope {
 
   final PairingBackend backend;
   final PairingPlugins plugins;
+
+  /// 대화 주고받기(S6a, 대화 화면 S6b 가 씀). 가짜 백엔드면 null 일 수 있다.
+  ChatService? get chat => backend.chat;
 
   static PairingScope of(BuildContext context) =>
       Provider.of<PairingScope>(context, listen: false);

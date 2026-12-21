@@ -1,13 +1,18 @@
-// outbox 보내기(PROTOCOL 11장 보내기 2~3, S5). S6 이 글·사진 보내기로 넓힌다.
+// outbox 보내기(PROTOCOL 11장 보내기 2~4·6, S5·S6a).
 //
 // - outbox 에 **저장된 바이트를 그대로** `POST /v1/envelopes` 로 보낸다(다시 암호화하지 않음 — 같은 mk 로
 //   다른 내용을 암호화하지 않게, PROTOCOL 6.3). 배달 토큰·받는 기기 ID 는 방 → 친구에서 찾는다.
-// - 성공: outbox 에서 지운다.
-// - 다시 해도 소용없는 실패(404 `unknown_recipient`, 507 `mailbox_full`·`server_full`, 400): outbox 에서
-//   빼고 끝(화면 표시는 S6).
-// - 그 밖(연결 실패·5xx·429 등): 같은 바이트로 다시. 1·2·4 … 최대 60초 간격, 봉투 만료 전까지.
-//   다시 보내기는 앱이 앞에 있을 때만 돈다(뒤로 가면 [stop]).
-// - 같은 방 안에서는 넣은 순서대로만 보낸다: 앞의 것이 아직 안 나갔으면(다시 보내기 기다림·실패) 그 방의 뒤의
+// - 성공: 한 트랜잭션에서 outbox 행을 지우고, 그 메시지(같은 방·같은 msg_id·내가 보낸 것)를 `sent` 로 바꾸고
+//   만료를 min(지금 만료, server_ts − offset + ttl)로 줄인다(칸 번호는 그대로, PROTOCOL 9·13장).
+//   server_ts 가 상식 범위 밖이면 줄이지 않는다.
+// - 404 `unknown_recipient`(상대 기기가 서버에 없음): 그 방의 outbox 를 모두 빼고(보내도 같은 404), 그 방의
+//   `sending` 메시지를 모두 `gone`, 방 `peer_gone = 1`.
+// - 507 `mailbox_full`·`server_full`, 400: outbox 에서 빼고 메시지 `failed`(다시 보내지 않음 — 사용자가 다시
+//   보내기를 누르면 새로 암호화). hello 처럼 메시지 행이 없는 항목은 빼기만.
+// - 그 밖(연결 실패·5xx·429 등): 같은 바이트로 다시. 1·2·4 … 최대 60초 간격, 봉투 만료 전까지. 메시지는
+//   `sending` 그대로. 다시 보내기는 앱이 앞에 있을 때만 돈다(뒤로 가면 [stop]).
+// - 상태가 바뀌면 [EnvelopeSender.onChange] 로 그 방을 알린다(화면 다시 그리기).
+// - 같은 방 안에서는 넣은 순서(outbox `seq`)대로만 보낸다: 앞의 것이 아직 안 나갔으면(다시 보내기 기다림·실패) 그 방의 뒤의
 //   것은 이번 차례에 보내지 않는다. hello 보다 뒷 메시지가 먼저 서버에 닿으면 받는 쪽은 잠깐만(10분) 기다려
 //   주기 때문이다(PROTOCOL 7장 2, S5 넓은 검정 2번).
 // - 예상하지 못한 오류(저장소 오류 등)가 나도 그 항목만 다음으로 미루고 나머지를 계속 보내며, 다시 보내기
@@ -22,6 +27,9 @@ import '../crypto/b64u.dart';
 import '../data/repos/outbox_repo.dart';
 import '../data/storage.dart';
 import 'api_client.dart';
+import 'envelope_receiver.dart' show RoomChange;
+import 'server_time.dart' show isPlausibleServerNow;
+import 'sync_service.dart' show OutboxFlusher;
 
 /// 다시 보내기 간격: 1초부터 두 배씩, 최대 60초.
 Duration retryDelay(int attempts) {
@@ -29,16 +37,27 @@ Duration retryDelay(int attempts) {
   return Duration(seconds: s > 60 ? 60 : s);
 }
 
-class EnvelopeSender {
-  EnvelopeSender({required Storage storage, required ApiClient api})
-    : _s = storage,
-      _api = api;
+class EnvelopeSender implements OutboxFlusher {
+  EnvelopeSender({
+    required Storage storage,
+    required ApiClient api,
+    int Function()? offsetMs,
+    this.onChange,
+  }) : _s = storage,
+       _api = api,
+       _offsetMs = offsetMs ?? _zero;
 
   final Storage _s;
   final ApiClient _api;
+  final int Function() _offsetMs;
+
+  /// 메시지 상태가 바뀐 방(보냄·실패·더 보낼 수 없음).
+  final void Function(RoomChange change)? onChange;
+
+  static int _zero() => 0;
 
   Timer? _timer;
-  bool _running = false;
+  Future<void>? _running;
   bool _again = false;
   bool _active = false;
 
@@ -47,32 +66,42 @@ class EnvelopeSender {
   bool get retryScheduled => _timer != null;
 
   /// 앱이 앞에 있음: 지금 보내고, 다음 다시 보내기를 예약한다.
+  @override
   void start() {
     _active = true;
     unawaited(_safeFlush());
   }
 
   /// 앱이 뒤로 감: 예약을 멈춘다(지금 보내는 중인 것은 끝까지).
+  @override
   void stop() {
     _active = false;
     _timer?.cancel();
     _timer = null;
   }
 
-  /// 보낼 차례인 outbox 를 모두 한 번씩 보낸다. 동시에 부르면 하나가 끝난 뒤 한 번 더 돈다.
-  Future<void> flush() async {
-    if (_running) {
+  /// 보낼 차례인 outbox 를 모두 한 번씩 보낸다. 이미 도는 중이면 끝난 뒤 한 번 더 돌고, 돌려주는 Future 는
+  /// 그 "한 번 더"까지 끝나면 끝난다(기다리는 쪽이 방금 넣은 것이 처리됐음을 믿을 수 있게).
+  @override
+  Future<void> flush() {
+    final running = _running;
+    if (running != null) {
       _again = true;
-      return;
+      return running;
     }
-    _running = true;
+    final f = _loop();
+    _running = f;
+    return f;
+  }
+
+  Future<void> _loop() async {
     try {
       do {
         _again = false;
         await _flushOnce();
       } while (_again);
     } finally {
-      _running = false;
+      _running = null;
       // 예외로 빠져나가도 다시 보내기 예약은 건다(예약 자체의 저장소 오류는 다음 시작에 다시).
       try {
         await _schedule();
@@ -118,21 +147,26 @@ class EnvelopeSender {
     final contact = room == null ? null : await _s.contacts.get(room.contactId);
     final token = contact?.deliveryToken;
     if (contact == null || token == null || token.length != 32) {
-      await _s.outbox.delete(item.id);
+      if (token != null) token.fillRange(0, token.length, 0);
+      await _onFailed(item);
       return true;
     }
     try {
-      await _api.sendEnvelope(
+      final info = await _api.sendEnvelope(
         token: token,
         to: b64uEncode(contact.deviceId),
         ttl: item.ttl,
         body: body,
       );
-      await _s.outbox.delete(item.id);
+      await _onSent(item, info);
       return true;
     } on ApiException catch (e) {
+      if (e.kind == ApiErrorKind.unknownRecipient) {
+        await _onRecipientGone(item);
+        return true;
+      }
       if (_isFinal(e)) {
-        await _s.outbox.delete(item.id);
+        await _onFailed(item);
         return true;
       }
       final next = _s.nowMs() + retryDelay(item.attempts).inMilliseconds;
@@ -141,6 +175,60 @@ class EnvelopeSender {
     } finally {
       token.fillRange(0, token.length, 0);
     }
+  }
+
+  // 성공: outbox 지우기 + 메시지 sent + 서버 시각으로 만료 줄이기(한 트랜잭션).
+  Future<void> _onSent(OutboxItem item, SentEnvelopeInfo info) async {
+    var changed = false;
+    await _s.db.transaction((txn) async {
+      await _s.outbox.delete(item.id, ex: txn);
+      final m = await _s.messages.sentByMsgId(item.roomId, item.msgId, ex: txn);
+      if (m == null) return;
+      if (m.status == 'sending') {
+        await _s.messages.setStatus(m.id, 'sent', ex: txn);
+        changed = true;
+      }
+      if (isPlausibleServerNow(info.serverTs)) {
+        final exp = info.serverTs - _offsetMs() + item.ttl * 1000;
+        if (exp < m.expiresAt) {
+          await _s.messages.shortenExpiry(m.id, exp, ex: txn);
+          changed = true;
+        }
+      }
+    });
+    if (changed) _notify(item.roomId);
+  }
+
+  // 404: 그 방은 더 보낼 수 없다(outbox 모두 빼기, sending → gone, peer_gone).
+  Future<void> _onRecipientGone(OutboxItem item) async {
+    await _s.db.transaction((txn) async {
+      await _s.outbox.deleteByRoom(item.roomId, ex: txn);
+      await _s.messages.setRoomSendingTo(item.roomId, 'gone', ex: txn);
+      await _s.rooms.setPeerGone(item.roomId, true, ex: txn);
+    });
+    _notify(item.roomId);
+  }
+
+  // 507·400: 이 항목만 빼고 메시지는 failed(다시 보내지 않음).
+  Future<void> _onFailed(OutboxItem item) async {
+    var changed = false;
+    await _s.db.transaction((txn) async {
+      await _s.outbox.delete(item.id, ex: txn);
+      final m = await _s.messages.sentByMsgId(item.roomId, item.msgId, ex: txn);
+      if (m != null && m.status == 'sending') {
+        await _s.messages.setStatus(m.id, 'failed', ex: txn);
+        changed = true;
+      }
+    });
+    if (changed) _notify(item.roomId);
+  }
+
+  void _notify(String roomId) {
+    final f = onChange;
+    if (f == null) return;
+    try {
+      f(RoomChange(roomId: roomId));
+    } catch (_) {}
   }
 
   // 예약·시작에서 부를 때: 저장소 오류 등은 다음 차례에 다시(내용은 남기지 않음).

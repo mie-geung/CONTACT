@@ -6,12 +6,14 @@
 //   `secure_delete=ON`(지운 칸을 0으로 덮음), `foreign_keys=ON`. 열린 뒤 세 값을 다시 읽어
 //   맞지 않으면 열기 실패로 본다(지우는 약속을 지킬 수 없는 DB 는 쓰지 않는다).
 // - † 표시 열은 `db_key` 로, ‡ 표시 열은 만료 칸 열쇠로 암호화된 바이트(field_cipher.dart).
-// - 판 이전: 판 번호마다 함수 하나([_migrations]). 지금은 1판뿐.
+// - 판 이전: 판 번호마다 함수 하나([_migrations]). 새로 만들 때도 1판부터 차례로 올린다.
+//   2판(S6a): outbox.seq(넣은 순서 번호), messages.ttl·sort_at(링·화면 순서), rooms.peer_gone.
 
+import 'package:meta/meta.dart';
 import 'package:sqflite/sqflite.dart';
 
 /// 지금 DB 판.
-const int dbVersion = 1;
+const int dbVersion = 2;
 
 /// DB 를 열지 못했다(설정을 확인하지 못함 등). 내용은 담지 않는다.
 class DbOpenException implements Exception {
@@ -137,10 +139,54 @@ const List<String> _schemaV1 = [
   'CREATE TABLE settings(key TEXT PRIMARY KEY, value TEXT NOT NULL)',
 ];
 
+// 2판(S6a, PROTOCOL 13장). 있는 행은 아래 규칙으로 채운다.
+// - outbox.seq: 넣은 순서 번호. 같은 ms 에 들어간 hello 와 글의 순서가 뒤바뀌지 않게(S5 최종 검정 F1).
+//   SQLite 숨은 rowid 는 VACUUM 이 다시 매길 수 있어 쓰지 않는다. 있는 행은 (created, id) 순으로 1, 2, 3 ….
+// - messages.ttl: 그 메시지의 사라지는 시간(초, 링 비율·흐림). 있는 행은 그 방의 지금 ttl.
+// - messages.sort_at: 화면 순서·시각(내 시계 ms). 있는 행은 created.
+// - messages.seq: 넣은 순서 번호(같은 ms 에 들어온 메시지의 순서를 지키는 마지막 기준). 있는 행은 (created, id) 순.
+// - rooms.peer_gone: 상대 기기가 서버에서 사라짐(보내기 404). 1이면 더 보낼 수 없음.
+const List<String> _schemaV2 = [
+  'ALTER TABLE outbox ADD COLUMN seq INTEGER NOT NULL DEFAULT 0',
+  '''
+  UPDATE outbox SET seq = (
+    SELECT COUNT(*) FROM outbox o2
+    WHERE o2.created < outbox.created
+       OR (o2.created = outbox.created AND o2.id <= outbox.id)
+  )''',
+  'CREATE INDEX outbox_seq ON outbox(seq)',
+  '''
+  ALTER TABLE messages ADD COLUMN ttl INTEGER
+    CHECK (ttl IS NULL OR ttl IN (3600, 86400, 604800))''',
+  '''
+  UPDATE messages SET ttl = (
+    SELECT rooms.ttl FROM rooms WHERE rooms.id = messages.room_id
+  )''',
+  'ALTER TABLE messages ADD COLUMN sort_at INTEGER NOT NULL DEFAULT 0',
+  'UPDATE messages SET sort_at = created',
+  'CREATE INDEX messages_room_sort ON messages(room_id, sort_at)',
+  'ALTER TABLE messages ADD COLUMN seq INTEGER NOT NULL DEFAULT 0',
+  '''
+  UPDATE messages SET seq = (
+    SELECT COUNT(*) FROM messages m2
+    WHERE m2.created < messages.created
+       OR (m2.created = messages.created AND m2.id <= messages.id)
+  )''',
+  'CREATE INDEX messages_seq ON messages(seq)',
+  '''
+  ALTER TABLE rooms ADD COLUMN peer_gone INTEGER NOT NULL DEFAULT 0
+    CHECK (peer_gone IN (0, 1))''',
+];
+
 // 판 번호 → 그 판으로 올리는 함수. 새 판을 만들면 여기에 하나 더한다.
 final Map<int, Future<void> Function(Transaction)> _migrations = {
   1: (txn) async {
     for (final sql in _schemaV1) {
+      await txn.execute(sql);
+    }
+  },
+  2: (txn) async {
+    for (final sql in _schemaV2) {
       await txn.execute(sql);
     }
   },
@@ -180,12 +226,27 @@ Future<({String journalMode, int secureDelete, int foreignKeys})> readPragmas(
 
 /// [path] 의 DB 를 연다(없으면 만든다). [factory] 는 테스트에서 ffi 를 넣는다.
 /// 설정이 맞지 않으면 닫고 [DbOpenException].
-Future<Database> openContactDb(String path, {DatabaseFactory? factory}) async {
+Future<Database> openContactDb(String path, {DatabaseFactory? factory}) =>
+    _open(path, factory, dbVersion);
+
+/// 시험 전용: 옛 판([version])으로 DB 를 만든다(판 이전 시험 — 1판 DB 를 만들어 2판 앱으로 열기).
+@visibleForTesting
+Future<Database> openContactDbAtVersion(
+  String path,
+  int version, {
+  DatabaseFactory? factory,
+}) => _open(path, factory, version);
+
+Future<Database> _open(
+  String path,
+  DatabaseFactory? factory,
+  int version,
+) async {
   final f = factory ?? databaseFactory;
   final db = await f.openDatabase(
     path,
     options: OpenDatabaseOptions(
-      version: dbVersion,
+      version: version,
       onConfigure: _configure,
       onCreate: (db, version) => _upgrade(db, 0, version),
       onUpgrade: _upgrade,

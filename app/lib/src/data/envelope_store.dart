@@ -31,6 +31,7 @@ class SendRequest {
     required this.ttl,
     required this.expiresAt,
     this.message,
+    this.extra,
   });
 
   final String roomId;
@@ -40,6 +41,10 @@ class SendRequest {
 
   /// 방에 보일 내 메시지 행(없으면 화면에 안 보이는 제어 메시지).
   final MessageDraft? message;
+
+  /// 같은 트랜잭션에서 함께 할 일(S6a: 다시 보내기의 상태 바꾸기, 모두에게서 지우기의 로컬 삭제).
+  /// 실패하면 세션 상태·outbox 도 함께 되돌려진다.
+  final Future<void> Function(Transaction txn)? extra;
 }
 
 /// 커밋된 보내기. [body] 를 서버로 보낸다.
@@ -164,6 +169,8 @@ class EnvelopeStore {
       outboxId = await _s.outbox.insert(_outboxDraft(request, sent), ex: txn);
       final m = request.message;
       if (m != null) messageId = await _s.messages.insert(m, ex: txn);
+      final extra = request.extra;
+      if (extra != null) await extra(txn);
     });
     return SentEnvelope(
       body: Uint8List.fromList(sent.body),

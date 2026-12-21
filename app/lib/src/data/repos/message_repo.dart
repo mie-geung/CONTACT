@@ -6,6 +6,11 @@
 // - 이미 만료된 행은 저장하지 않는다(만료 칸 열쇠가 지워진 칸에 새 열쇠를 만들지 않게).
 // - 보낸 메시지의 만료가 서버 응답으로 줄어도 다시 암호화하지 않고 exp_bucket 은 그대로 둔다
 //   (만료는 줄기만 하므로 열쇠가 행보다 먼저 지워지지 않는다).
+// - 2판(S6a): `ttl`(그 메시지의 사라지는 시간, 링·흐림)은 새 행에 꼭 넣는다. `sort_at`(내 시계 ms)은 화면
+//   순서·시각에 쓴다: 보낸 것 = 보낸 때, 받은 것 = min(server_ts − offset, 처리한 때). 보낸 기기 시계(`at`)는
+//   쓰지 않는다(보낸 쪽이 시계를 바꾸면 순서가 엉터리가 되므로). 방 안 정렬은 `sort_at, created, seq, id` —
+//   `seq` 는 넣은 순서 번호(같은 ms 에 들어온 둘의 순서를 지킴, outbox 와 같은 방식으로 INSERT 안에서 정함).
+// - 상태(`status`, S6a): 보낸 것 sending → sent | failed | gone, 받은 것 received.
 
 import 'dart:typed_data';
 
@@ -26,10 +31,12 @@ class MessageDraft {
     required this.kind,
     required this.expiresAt,
     required this.status,
+    required this.ttl,
     this.body,
     this.photoKey,
     this.photoName,
     this.serverTs,
+    this.sortAt,
   });
 
   final String roomId;
@@ -54,6 +61,12 @@ class MessageDraft {
   /// 사진 파일 이름(`Storage.newMediaName`).
   final String? photoName;
   final int? serverTs;
+
+  /// 이 메시지의 사라지는 시간(초, 3600·86400·604800 중 하나 — 아니면 저장 거부).
+  final int ttl;
+
+  /// 화면 순서·시각(내 시계 ms). 없으면 넣는 때(created).
+  final int? sortAt;
 }
 
 /// 읽은 메시지 행(내용을 푼 것).
@@ -72,6 +85,8 @@ class Message {
     required this.expBucket,
     required this.status,
     required this.created,
+    required this.ttl,
+    required this.sortAt,
   });
 
   final String id;
@@ -87,6 +102,12 @@ class Message {
   final int expBucket;
   final String status;
   final int created;
+
+  /// 사라지는 시간(초). 1판에서 옮긴 행 중 방이 없던 것은 null 일 수 있다.
+  final int? ttl;
+
+  /// 화면 순서·시각(내 시계 ms).
+  final int sortAt;
 
   @override
   String toString() => 'Message($id, $kind, …)';
@@ -110,6 +131,9 @@ Future<void> moveMessagePhotosToTrash(
   );
 }
 
+/// 메시지 ttl 로 쓸 수 있는 값(초, PROTOCOL 14장).
+const List<int> allowedMessageTtls = [3600, 86400, 604800];
+
 class MessageRepo {
   MessageRepo(this._s);
 
@@ -124,41 +148,56 @@ class MessageRepo {
     if (photo != null && !Storage.isMediaName(photo)) {
       throw const StorageException('bad_photo_name');
     }
+    if (!allowedMessageTtls.contains(d.ttl)) {
+      throw const StorageException('bad_ttl');
+    }
     final id = newRowId();
     final bucket = expiryBucketOf(d.expiresAt);
-    await (ex ?? _s.db).insert('messages', {
-      'id': id,
-      'room_id': d.roomId,
-      'msg_id': d.msgId,
-      'from_me': d.fromMe ? 1 : 0,
-      'kind': d.kind,
-      'body': d.body == null
-          ? null
-          : await _s.sealExpiring(
-              bucket,
-              'messages',
-              'body',
-              id,
-              d.body!,
-              ex: ex,
-            ),
-      'photo_key': d.photoKey == null
-          ? null
-          : await _s.sealExpiring(
-              bucket,
-              'messages',
-              'photo_key',
-              id,
-              d.photoKey!,
-              ex: ex,
-            ),
-      'photo_path': d.photoName,
-      'server_ts': d.serverTs,
-      'expires_at': d.expiresAt,
-      'exp_bucket': bucket,
-      'status': d.status,
-      'created': _s.nowMs(),
-    });
+    final now = _s.nowMs();
+    final sealedBody = d.body == null
+        ? null
+        : await _s.sealExpiring(
+            bucket,
+            'messages',
+            'body',
+            id,
+            d.body!,
+            ex: ex,
+          );
+    final sealedKey = d.photoKey == null
+        ? null
+        : await _s.sealExpiring(
+            bucket,
+            'messages',
+            'photo_key',
+            id,
+            d.photoKey!,
+            ex: ex,
+          );
+    // seq(넣은 순서)는 같은 문장 안에서 정한다(읽고 따로 쓰지 않음).
+    await (ex ?? _s.db).rawInsert(
+      'INSERT INTO messages(id, room_id, msg_id, from_me, kind, body, photo_key, '
+      'photo_path, server_ts, expires_at, exp_bucket, status, created, ttl, '
+      'sort_at, seq) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '
+      '(SELECT COALESCE(MAX(seq), 0) + 1 FROM messages))',
+      [
+        id,
+        d.roomId,
+        d.msgId,
+        d.fromMe ? 1 : 0,
+        d.kind,
+        sealedBody,
+        sealedKey,
+        d.photoName,
+        d.serverTs,
+        d.expiresAt,
+        bucket,
+        d.status,
+        now,
+        d.ttl,
+        d.sortAt ?? now,
+      ],
+    );
     return id;
   }
 
@@ -204,17 +243,19 @@ class MessageRepo {
       expBucket: bucket,
       status: r['status'] as String,
       created: r['created'] as int,
+      ttl: r['ttl'] as int?,
+      sortAt: r['sort_at'] as int,
     );
   }
 
-  /// 방의 살아 있는 메시지(오래된 것 먼저). `expires_at > now` 를 SQL·Dart 양쪽에서 건다.
+  /// 방의 살아 있는 메시지(화면 순서: `sort_at, created, seq, id`). `expires_at > now` 를 SQL·Dart 양쪽에서 건다.
   Future<List<Message>> listByRoom(String roomId) async {
     final now = _s.nowMs();
     final rows = await _s.db.query(
       'messages',
       where: 'room_id = ? AND expires_at > ?',
       whereArgs: [roomId, now],
-      orderBy: 'created, id',
+      orderBy: 'sort_at, created, seq, id',
     );
     final out = <Message>[];
     for (final r in rows) {
@@ -237,6 +278,74 @@ class MessageRepo {
     return (m != null && m.expiresAt > now) ? m : null;
   }
 
+  /// 방에서 화면 순서로 마지막인 살아 있는 메시지(대화 목록 미리보기). 없으면 null.
+  /// 내용을 풀지 못한 행(곧 지워질 행)은 건너뛰고 그 앞의 것을 본다.
+  Future<Message?> lastAlive(String roomId) async {
+    final now = _s.nowMs();
+    final rows = await _s.db.query(
+      'messages',
+      where: 'room_id = ? AND expires_at > ?',
+      whereArgs: [roomId, now],
+      orderBy: 'sort_at DESC, created DESC, seq DESC, id DESC',
+      limit: 20,
+    );
+    for (final r in rows) {
+      final m = await _row(r);
+      if (m != null && m.expiresAt > now) return m;
+    }
+    return null;
+  }
+
+  /// 방에서 가장 먼저 사라질 살아 있는 메시지의 만료 시각과 그 메시지의 ttl(링). 없으면 null.
+  Future<({int expiresAt, int? ttl})?> earliestAlive(String roomId) async {
+    final now = _s.nowMs();
+    final rows = await _s.db.query(
+      'messages',
+      columns: ['expires_at', 'ttl'],
+      where: 'room_id = ? AND expires_at > ?',
+      whereArgs: [roomId, now],
+      orderBy: 'expires_at, id',
+      limit: 1,
+    );
+    if (rows.isEmpty) return null;
+    final e = rows.first['expires_at'] as int;
+    if (e <= now) return null;
+    return (expiresAt: e, ttl: rows.first['ttl'] as int?);
+  }
+
+  /// 내가 보낸 메시지([msgId])의 행 하나(상태와 만료만 — 내용은 풀지 않음). 없으면 null.
+  Future<({String id, String status, int expiresAt})?> sentByMsgId(
+    String roomId,
+    String msgId, {
+    DatabaseExecutor? ex,
+  }) async {
+    final rows = await (ex ?? _s.db).query(
+      'messages',
+      columns: ['id', 'status', 'expires_at'],
+      where: 'room_id = ? AND msg_id = ? AND from_me = 1',
+      whereArgs: [roomId, msgId],
+    );
+    if (rows.isEmpty) return null;
+    final r = rows.first;
+    return (
+      id: r['id'] as String,
+      status: r['status'] as String,
+      expiresAt: r['expires_at'] as int,
+    );
+  }
+
+  /// 방에서 아직 `sending` 인 내 메시지를 모두 [status] 로(상대가 서버에서 사라짐 → gone). 바꾼 수.
+  Future<int> setRoomSendingTo(
+    String roomId,
+    String status, {
+    DatabaseExecutor? ex,
+  }) => (ex ?? _s.db).update(
+    'messages',
+    {'status': status},
+    where: "room_id = ? AND from_me = 1 AND status = 'sending'",
+    whereArgs: [roomId],
+  );
+
   /// 방에서 가장 먼저 사라질 메시지의 만료 시각(방 링, PROTOCOL 9장). 없으면 null.
   Future<int?> earliestExpiry(String roomId) async {
     final r = await _s.db.rawQuery(
@@ -257,6 +366,25 @@ class MessageRepo {
     await (ex ?? _s.db).rawUpdate(
       'UPDATE messages SET expires_at = MIN(expires_at, ?) WHERE id = ?',
       [expiresAt, id],
+    );
+  }
+
+  /// 실패한 메시지를 새로 암호화해 다시 보낼 때(`failed` → `sending`). 내 쪽 만료는 늘리지 않는다:
+  /// 만료 = min(지금 만료, [resendExpiresAt]). 만료가 실제로 줄면 ttl 도 새 값([ttl])으로 바꾼다(링 비율).
+  Future<void> markResending(
+    String id, {
+    required int resendExpiresAt,
+    required int ttl,
+    DatabaseExecutor? ex,
+  }) async {
+    if (!allowedMessageTtls.contains(ttl)) {
+      throw const StorageException('bad_ttl');
+    }
+    await (ex ?? _s.db).rawUpdate(
+      "UPDATE messages SET status = 'sending', "
+      'ttl = CASE WHEN ? < expires_at THEN ? ELSE ttl END, '
+      'expires_at = MIN(expires_at, ?) WHERE id = ?',
+      [resendExpiresAt, ttl, resendExpiresAt, id],
     );
   }
 
