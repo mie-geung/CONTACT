@@ -32,7 +32,9 @@ type Limits struct {
 	Invite            ratelimit.Rule // POST /v1/invites, 기기당 (S1b)
 	Claim             ratelimit.Rule // POST /v1/invites/claim, IP당 (S1b)
 	Signed            ratelimit.Rule // 그 밖의 서명 요청, 기기당
-	ConcurrentPerIP   int            // 동시에 처리 중인 요청(+ 실시간 연결) 수, IP당
+	ConcurrentPerIP   int            // 동시에 처리 중인 요청 수, IP당(열린 실시간 연결은 업그레이드 뒤 빠짐)
+	// WSPerIP 는 IP당 열린 실시간 연결 수다(S1b 넓은 검정 1번, 제안). 요청 동시 처리 수와 따로 센다.
+	WSPerIP int
 
 	// S1a 넓은 검정 2·3번에서 보탬(제안, PROTOCOL 3.6).
 	RegisterIP48      ratelimit.Rule // POST /v1/devices, IPv6 /48 묶음당
@@ -57,6 +59,7 @@ func DefaultLimits() Limits {
 		Claim:             ratelimit.Rule{Count: 20, Window: time.Hour},
 		Signed:            ratelimit.Rule{Count: 300, Window: time.Minute},
 		ConcurrentPerIP:   20,
+		WSPerIP:           50,
 		RegisterIP48:      ratelimit.Rule{Count: 30, Window: time.Hour},
 		RegisterGlobal:    ratelimit.Rule{Count: 1_000, Window: time.Hour},
 		EnvelopeBytesIP:   ratelimit.Rule{Count: 32 << 20, Window: time.Hour},
@@ -165,6 +168,8 @@ type Server struct {
 	limInvite      *ratelimit.Limiter
 	limClaim       *ratelimit.Limiter
 	conc           *ratelimit.Concurrent
+	// wsPerIP 는 IP별 열린 실시간 연결 수다(conc 와 따로 — 열린 연결이 요청 자리를 막지 않게).
+	wsPerIP *ratelimit.Concurrent
 	// fetchSlots 는 서버 전체 동시 가져오기 자리다(가득 차면 기다림 → 429).
 	fetchSlots chan struct{}
 
@@ -175,6 +180,8 @@ type Server struct {
 	disp *ws.Dispatcher
 	// getDevice 는 기기 찾기다(시험이 DB 조회 수를 세려고 바꿀 수 있음).
 	getDevice func(ctx context.Context, id []byte) (*store.Device, error)
+	// beforeWSServe 는 실시간 연결을 업그레이드한 뒤 Hub 목록에 넣기 직전에 불린다(시험용 갈고리 — 경쟁 재현).
+	beforeWSServe func()
 }
 
 // New 는 서버를 만들고 모든 경로를 등록한다.
@@ -209,6 +216,9 @@ func New(cfg Config) *Server {
 	}
 	if l.ConcurrentPerIP <= 0 {
 		l.ConcurrentPerIP = def.ConcurrentPerIP
+	}
+	if l.WSPerIP <= 0 {
+		l.WSPerIP = def.WSPerIP
 	}
 	if cfg.MaxPendingBytes <= 0 {
 		cfg.MaxPendingBytes = MaxPendingBytesDef
@@ -246,6 +256,7 @@ func New(cfg Config) *Server {
 		limEnvTo:       ratelimit.NewLimiter(l.EnvelopeRecipient, cfg.LimiterMaxKeys),
 		limSigned:      ratelimit.NewLimiter(l.Signed, cfg.LimiterMaxKeys),
 		conc:           ratelimit.NewConcurrent(l.ConcurrentPerIP),
+		wsPerIP:        ratelimit.NewConcurrent(l.WSPerIP),
 		limAuthFail:    ratelimit.NewLimiter(l.AuthFailures, cfg.LimiterMaxKeys),
 		limBlob:        ratelimit.NewLimiter(l.Blob, cfg.LimiterMaxKeys),
 		limBlobBytes:   ratelimit.NewLimiter(l.BlobBytesIP, cfg.LimiterMaxKeys),
@@ -368,6 +379,26 @@ func (s *Server) allowIPTiers(r *http.Request, now time.Time, n int64, lim48, li
 	return true, 0
 }
 
+// concSlotKey 는 요청 맥락에 동시 처리 자리(concSlot)를 넣어 두는 열쇠다.
+type concSlotKey struct{}
+
+// concSlot 은 요청 하나가 차지한 IP별 동시 처리 자리다. 여러 번 돌려줘도 한 번만 돌려준다.
+type concSlot struct {
+	once    sync.Once
+	release func()
+}
+
+func (c *concSlot) Release() { c.once.Do(c.release) }
+
+// releaseConcSlot 은 이 요청의 동시 처리 자리를 지금 돌려준다(실시간 연결이 업그레이드된 뒤 부름).
+// 열린 실시간 연결은 닫힐 때까지 이 함수가 돌아오지 않으므로, 돌려주지 않으면 같은 IP의
+// 다른 요청(가져오기 등)이 모두 429 가 된다(S1b 넓은 검정 1번). 실시간 연결은 wsPerIP 로 따로 센다.
+func releaseConcSlot(r *http.Request) {
+	if slot, ok := r.Context().Value(concSlotKey{}).(*concSlot); ok {
+		slot.Release()
+	}
+}
+
 // limitConcurrent 는 IP별 동시 처리 수를 센다(넘으면 429).
 // cloudflared 는 연결 하나에 여러 사람의 요청을 섞어 보내므로 TCP 연결이 아니라 IP별로 센다.
 func (s *Server) limitConcurrent(next http.Handler) http.Handler {
@@ -377,8 +408,9 @@ func (s *Server) limitConcurrent(next http.Handler) http.Handler {
 			writeRateLimited(w, 1)
 			return
 		}
-		defer s.conc.Release(key)
-		next.ServeHTTP(w, r)
+		slot := &concSlot{release: func() { s.conc.Release(key) }}
+		defer slot.Release()
+		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), concSlotKey{}, slot)))
 	})
 }
 

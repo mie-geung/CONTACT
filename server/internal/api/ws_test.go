@@ -91,25 +91,6 @@ func readMsg(t *testing.T, c *websocket.Conn, wait time.Duration) map[string]any
 	return m
 }
 
-// expectClosed 는 wait 안에 연결이 닫히는지 본다. 닫힌 코드를 돌려준다.
-// 코드가 -1 일 수 있다: 클라이언트 라이브러리는 닫기 프레임을 받고 연결을 닫은 뒤, Read 가 돌아오기 전에
-// 연결이 이미 닫혔으면 오류를 net.ErrClosed 로 바꾼다(coder/websocket finishRead). 그래서 코드는 "있으면 맞는지"만 본다.
-func expectClosed(t *testing.T, c *websocket.Conn, wait time.Duration) websocket.StatusCode {
-	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), wait)
-	defer cancel()
-	for {
-		_, _, err := c.Read(ctx)
-		if err == nil {
-			continue
-		}
-		if ctx.Err() != nil {
-			t.Fatal("닫히지 않음")
-		}
-		return websocket.CloseStatus(err)
-	}
-}
-
 // expectNoMsg 는 wait 동안 메시지가 오지 않는지 본다.
 func expectNoMsg(t *testing.T, c *websocket.Conn, wait time.Duration) {
 	t.Helper()
@@ -237,19 +218,34 @@ func TestWSClientMessageCloses(t *testing.T) {
 	bob := newDevice(t)
 	e.register(bob)
 	ts := e.startHTTP(t, nil)
-	c := e.openWS(t, ts, bob)
-	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-	defer cancel()
-	c.Write(ctx, websocket.MessageText, []byte("hello"))
-	if code := expectClosed(t, c, 5*time.Second); code != websocket.StatusPolicyViolation && code != -1 {
-		t.Fatalf("닫힌 코드 = %v", code)
-	}
+	// 앱이 데이터를 보냄 → 1008(닫기 프레임으로 정확히).
+	c := dialRawWS(t, ts, e.wsHeaders(bob))
+	c.writeFrame(opText, []byte("hello"))
+	c.expectCloseCode(1008, 5*time.Second)
 	waitFor(t, "연결 목록에서 빠짐", func() bool { return e.srv.Hub().Count() == 0 })
 
-	// 1KiB 를 넘는 프레임도 닫는다.
-	c = e.openWS(t, ts, bob)
-	c.Write(ctx, websocket.MessageBinary, make([]byte, 2048))
-	expectClosed(t, c, 5*time.Second)
+	// 정확히 1KiB 프레임은 한도 안이라 "데이터를 보냄" 1008.
+	c = dialRawWS(t, ts, e.wsHeaders(bob))
+	c.writeFrame(opBinary, make([]byte, ws.ReadLimit))
+	c.expectCloseCode(1008, 5*time.Second)
+
+	// 1KiB 를 넘는 프레임 → 1009.
+	c = dialRawWS(t, ts, e.wsHeaders(bob))
+	c.writeFrame(opBinary, make([]byte, ws.ReadLimit+1))
+	c.expectCloseCode(1009, 5*time.Second)
+	waitFor(t, "연결 목록에서 빠짐", func() bool { return e.srv.Hub().Count() == 0 })
+}
+
+// TestWSClientCloseEchoed: 앱이 먼저 1000 으로 닫으면 서버도 1000 으로 답한다.
+func TestWSClientCloseEchoed(t *testing.T) {
+	e := newEnv(t, nil)
+	bob := newDevice(t)
+	e.register(bob)
+	ts := e.startHTTP(t, nil)
+	c := dialRawWS(t, ts, e.wsHeaders(bob))
+	c.writeFrame(opClose, closePayload(1000))
+	c.expectCloseCode(1000, 5*time.Second)
+	waitFor(t, "연결 목록에서 빠짐", func() bool { return e.srv.Hub().Count() == 0 })
 }
 
 func TestWSMaxTwoConnections(t *testing.T) {
@@ -257,11 +253,11 @@ func TestWSMaxTwoConnections(t *testing.T) {
 	bob := newDevice(t)
 	e.register(bob)
 	ts := e.startHTTP(t, nil)
-	c1 := e.openWS(t, ts, bob)
+	c1 := dialRawWS(t, ts, e.wsHeaders(bob))
 	c2 := e.openWS(t, ts, bob)
 	c3 := e.openWS(t, ts, bob)
-	// 가장 오래된 것(c1)이 닫힌다.
-	expectClosed(t, c1, 5*time.Second)
+	// 가장 오래된 것(c1)이 4000 으로 닫힌다.
+	c1.expectCloseCode(4000, 5*time.Second)
 	waitFor(t, "기기 연결 2개", func() bool { return e.srv.Hub().DeviceCount(bob.id) == 2 })
 	e.send(bob, 3600, []byte("x"))
 	for _, c := range []*websocket.Conn{c2, c3} {
@@ -299,11 +295,35 @@ func TestWSClosedOnDeviceDelete(t *testing.T) {
 	bob := newDevice(t)
 	e.register(bob)
 	ts := e.startHTTP(t, nil)
-	c := e.openWS(t, ts, bob)
+	c1 := dialRawWS(t, ts, e.wsHeaders(bob))
+	c2 := dialRawWS(t, ts, e.wsHeaders(bob))
 	if res := e.do(e.signedRequest(bob, "DELETE", "/v1/devices/me", nil)); res.StatusCode != 204 {
 		t.Fatal(res.StatusCode)
 	}
-	expectClosed(t, c, 5*time.Second)
+	// 두 연결 모두 4001.
+	c1.expectCloseCode(4001, 5*time.Second)
+	c2.expectCloseCode(4001, 5*time.Second)
+	waitFor(t, "연결 목록에서 빠짐", func() bool { return e.srv.Hub().Count() == 0 })
+}
+
+// TestWSDeleteRaceClosesConn: 서명 확인 뒤 ~ Hub 목록에 넣기 전 사이에 기기가 지워져도
+// (그때 CloseDevice 는 이 연결을 못 찾음) 연결이 4001 로 닫힌다(S1b 넓은 검정 2번).
+func TestWSDeleteRaceClosesConn(t *testing.T) {
+	e := newEnv(t, nil)
+	bob := newDevice(t)
+	e.register(bob)
+	ts := e.startHTTP(t, nil)
+	e.srv.beforeWSServe = func() {
+		// 기기 삭제(DELETE /v1/devices/me 와 같은 순서: DB 커밋 → DeviceDeleted).
+		_, blobIDs, err := e.st.DeleteDevice(context.Background(), bob.id)
+		if err != nil {
+			t.Error(err)
+		}
+		e.srv.DeviceDeleted(bob.id, blobIDs)
+	}
+	nc := rawUpgrade(t, ts, e.wsHeaders(bob))
+	// ready 없이 바로 닫기 프레임 4001.
+	nc.expectCloseCode(4001, 5*time.Second)
 	waitFor(t, "연결 목록에서 빠짐", func() bool { return e.srv.Hub().Count() == 0 })
 }
 
@@ -312,11 +332,9 @@ func TestWSClosedOnShutdownAPI(t *testing.T) {
 	bob := newDevice(t)
 	e.register(bob)
 	ts := e.startHTTP(t, nil)
-	c := e.openWS(t, ts, bob)
+	c := dialRawWS(t, ts, e.wsHeaders(bob))
 	e.srv.CloseRealtime()
-	if code := expectClosed(t, c, 5*time.Second); code != websocket.StatusGoingAway && code != -1 {
-		t.Fatalf("닫힌 코드 = %v", code)
-	}
+	c.expectCloseCode(1001, 5*time.Second)
 	// 닫는 중에는 새 연결을 받지 않는다(429).
 	_, res, err := dialWS(t, ts, e.wsHeaders(bob))
 	if err == nil || res.StatusCode != 429 {
@@ -419,29 +437,76 @@ func TestNotifierCalledWhenNoWS(t *testing.T) {
 	}
 }
 
-func TestWSCountsTowardConcurrentPerIP(t *testing.T) {
-	e := newEnv(t, func(c *Config) { c.Limits.ConcurrentPerIP = 2 })
-	a, b := newDevice(t), newDevice(t)
-	e.register(a)
-	e.register(b)
-	ts := e.startHTTP(t, nil)
-	e.openWS(t, ts, a)
-	cb := e.openWS(t, ts, b)
-	// 같은 IP(127.0.0.1)에서 연결 2개가 열려 있으므로 다른 요청은 429.
-	req, _ := http.NewRequest("GET", ts.URL+"/healthz", nil)
+// realSigned 는 서명한 요청을 실제 TCP 서버(ts)로 보낸다(같은 IP 127.0.0.1 에서).
+func (e *env) realSigned(t *testing.T, ts *httptest.Server, d *device, method, uri string) *http.Response {
+	t.Helper()
+	r := e.signedRequest(d, method, uri, nil)
+	req, err := http.NewRequest(method, ts.URL+uri, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header = r.Header.Clone()
 	res, err := ts.Client().Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}
+	return res
+}
+
+// TestWSNotCountedInConcurrentPerIP: 열린 실시간 연결은 업그레이드 뒤 IP별 동시 처리 수에서 빠진다.
+// 같은 IP 에서 연결이 동시 처리 한도보다 많이 열려 있어도, 그 기기의 가져오기·/healthz 는 된다(S1b 넓은 검정 1번).
+func TestWSNotCountedInConcurrentPerIP(t *testing.T) {
+	e := newEnv(t, func(c *Config) { c.Limits.ConcurrentPerIP = 2 })
+	devs := []*device{newDevice(t), newDevice(t), newDevice(t)}
+	for _, d := range devs {
+		e.register(d)
+	}
+	ts := e.startHTTP(t, nil)
+	for _, d := range devs {
+		e.openWS(t, ts, d) // 한도 2 보다 많은 3개
+	}
+	res, err := ts.Client().Get(ts.URL + "/healthz")
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	if res.StatusCode != 200 {
+		t.Fatalf("/healthz = %d", res.StatusCode)
+	}
+	// ws 를 가진 기기 자신의 가져오기.
+	res = e.realSigned(t, ts, devs[0], "GET", "/v1/envelopes")
+	res.Body.Close()
+	if res.StatusCode != 200 {
+		t.Fatalf("가져오기 = %d", res.StatusCode)
+	}
+}
+
+// TestWSPerIPLimit: IP별 열린 실시간 연결 수(max_ws_per_ip)를 넘으면 업그레이드 전에 429, 닫으면 자리가 돌아온다.
+func TestWSPerIPLimit(t *testing.T) {
+	e := newEnv(t, func(c *Config) { c.Limits.WSPerIP = 2 })
+	a, b, c := newDevice(t), newDevice(t), newDevice(t)
+	e.register(a)
+	e.register(b)
+	e.register(c)
+	ts := e.startHTTP(t, nil)
+	e.openWS(t, ts, a)
+	cb := e.openWS(t, ts, b)
+	_, res, err := dialWS(t, ts, e.wsHeaders(c))
+	if err == nil {
+		t.Fatal("IP 한도를 넘어 연결됨")
+	}
+	if res.Header.Get("Retry-After") != "1" {
+		t.Fatalf("Retry-After = %q", res.Header.Get("Retry-After"))
+	}
 	expectError(t, res, 429, "rate_limited")
+	if e.srv.Hub().Count() != 2 {
+		t.Fatalf("거절된 연결이 서버 전체 자리를 씀: %d", e.srv.Hub().Count())
+	}
 	cb.Close(websocket.StatusNormalClosure, "")
-	waitFor(t, "동시 수 줄어듦", func() bool {
-		res, err := ts.Client().Get(ts.URL + "/healthz")
-		if err != nil {
-			return false
-		}
-		res.Body.Close()
-		return res.StatusCode == 200
+	// IP 자리는 연결 처리가 완전히 끝난 뒤 돌아오므로 될 때까지 다시 해 본다.
+	waitFor(t, "IP 자리 생김", func() bool {
+		_, _, err := dialWS(t, ts, e.wsHeaders(c))
+		return err == nil
 	})
 }
 
@@ -454,6 +519,7 @@ func TestWSMemoryPerConn(t *testing.T) {
 	const n = 200
 	e := newEnv(t, func(c *Config) {
 		c.Limits.ConcurrentPerIP = n + 10
+		c.Limits.WSPerIP = n + 10
 		c.Limits.Signed = ratelimit.Rule{Count: 10_000, Window: time.Minute}
 	})
 	devs := make([]*device, n/2)

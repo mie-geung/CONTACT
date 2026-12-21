@@ -284,7 +284,7 @@ func (l *Limiter) retryAfterN(tokens, want float64) int {
 // ---------------------------------------------------------------------------
 // 동시 처리 수
 
-// Concurrent 는 열쇠(IP)마다 지금 처리 중인 요청(+ 실시간 연결) 수를 센다.
+// Concurrent 는 열쇠(IP)마다 지금 처리 중인 것의 수를 센다(요청 동시 처리 수, 열린 실시간 연결 수에 따로 씀).
 type Concurrent struct {
 	mu    sync.Mutex
 	max   int

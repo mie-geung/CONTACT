@@ -74,8 +74,24 @@ func TestDeployServiceHardening(t *testing.T) {
 		"PrivateDevices":          "yes",
 		"NoNewPrivileges":         "yes",
 		"CapabilityBoundingSet":   "",
-		"RestrictAddressFamilies": "AF_INET AF_INET6 AF_UNIX",
-		"SystemCallFilter":        "@system-service",
+		"RestrictAddressFamilies": "AF_INET AF_INET6",
+		"IPAddressAllow":          "localhost",
+		"IPAddressDeny":           "any",
+		"SystemCallArchitectures": "native",
+		"SystemCallErrorNumber":   "EPERM",
+		"ProtectClock":            "yes",
+		"ProtectKernelLogs":       "yes",
+		"ProtectHostname":         "yes",
+		"ProtectProc":             "invisible",
+		"ProcSubset":              "pid",
+		"MemoryDenyWriteExecute":  "yes",
+		"ProtectKernelTunables":   "yes",
+		"ProtectKernelModules":    "yes",
+		"ProtectControlGroups":    "yes",
+		"RestrictNamespaces":      "yes",
+		"LockPersonality":         "yes",
+		"RestrictRealtime":        "yes",
+		"RestrictSUIDSGID":        "yes",
 		"MemoryMax":               "512M",
 		"Environment":             "GOMEMLIMIT=384MiB",
 		"TimeoutStopSec":          "30",
@@ -88,5 +104,9 @@ func TestDeployServiceHardening(t *testing.T) {
 		if len(vals) != 1 || vals[0] != v {
 			t.Errorf("%s = %q, want %q", k, vals, v)
 		}
+	}
+	// 시스템 호출 허용 목록은 두 줄(허용 묶음 → 그중 뺄 것) 순서 그대로(S1b 넓은 검정 4번).
+	if f := got["SystemCallFilter"]; len(f) != 2 || f[0] != "@system-service" || f[1] != "~@privileged @resources" {
+		t.Errorf("SystemCallFilter = %q", f)
 	}
 }

@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/base64"
 	"net/http"
 	"strings"
@@ -42,8 +43,10 @@ func validUpgrade(r *http.Request) bool {
 }
 
 // handleWS 는 GET /v1/ws (업그레이드 요청 자체를 서명, PROTOCOL 3.4).
-// 순서: (서명 401 — signed) → Origin 헤더 있음 400 → 업그레이드 헤더 400 → 서버 전체 한도 429 → 업그레이드.
-// 연결이 닫힐 때까지 이 함수가 돌아오지 않으므로, 열린 연결은 IP별 동시 처리 수(limitConcurrent)에 계속 들어간다.
+// 순서: (서명 401 — signed) → Origin 헤더 있음 400 → 업그레이드 헤더 400 → IP별 실시간 연결 수 429
+// → 서버 전체 한도 429 → 업그레이드.
+// 업그레이드가 끝나면 IP별 동시 처리 자리(limitConcurrent)는 돌려주고, 연결이 닫힐 때까지
+// IP별 실시간 연결 수(wsPerIP)만 차지한다(S1b 넓은 검정 1번: 열린 연결이 같은 IP의 가져오기를 막지 않게).
 func (s *Server) handleWS(w http.ResponseWriter, r *http.Request, req signedReq) {
 	// 브라우저에서의 연결을 받지 않는다(앱은 Origin 을 보내지 않음).
 	if len(r.Header.Values("Origin")) > 0 {
@@ -54,6 +57,12 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request, req signedReq)
 		WriteError(w, http.StatusBadRequest, "bad_request")
 		return
 	}
+	ipKey := s.ipKey(r)
+	if !s.wsPerIP.Acquire(ipKey) {
+		writeRateLimited(w, 1)
+		return
+	}
+	defer s.wsPerIP.Release(ipKey) // 연결이 닫히면(Serve 가 돌아오면) 돌려준다.
 	if !s.hub.Reserve() {
 		writeRateLimited(w, 1)
 		return
@@ -71,5 +80,18 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request, req signedReq)
 		s.hub.Unreserve()
 		return // Accept 가 이미 답했다(가로채기 실패 등 — 위 검사 뒤라 드묾).
 	}
-	s.hub.Serve(c, req.dev.ID)
+	releaseConcSlot(r)
+	if s.beforeWSServe != nil {
+		s.beforeWSServe()
+	}
+	id := req.dev.ID
+	// stillExists: 서명 확인 뒤 ~ 목록에 넣기 전 사이에 기기가 지워졌으면(DELETE·90일 청소가 그 틈에
+	// CloseDevice 를 불러 이 연결을 못 닫음) 목록에 넣은 직후 다시 확인해 4001 로 닫는다(S1b 넓은 검정 2번).
+	// 지우기는 DB 커밋 뒤에 CloseDevice 를 부르므로, 목록에 넣은 뒤 DB 에 기기가 있으면 이후 삭제가 이 연결을 닫는다.
+	// DB 오류면 닫지 않는다(오류 때문에 정상 연결을 끊지 않게).
+	stillExists := func() bool {
+		d, err := s.getDevice(context.Background(), id)
+		return err != nil || d != nil
+	}
+	s.hub.Serve(c, id, stillExists)
 }

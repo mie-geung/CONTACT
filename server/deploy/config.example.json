@@ -21,5 +21,6 @@
   "rate_claims_per_hour": 20,
   "rate_signed_per_minute": 300,
   "rate_auth_failures_per_minute": 60,
-  "max_concurrent_per_ip": 20
+  "max_concurrent_per_ip": 20,
+  "max_ws_per_ip": 50
 }

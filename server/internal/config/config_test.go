@@ -27,7 +27,7 @@ func TestConfigFileAndFlags(t *testing.T) {
 	if cfg != Default() || cfg.Addr != "127.0.0.1:8080" || cfg.TrustCFHeader || cfg.DiskLimitBytes != 8<<30 || cfg.MaxDevices != 100000 || cfg.MaxWSTotal != 2000 {
 		t.Fatalf("기본값 = %+v", cfg)
 	}
-	if cfg.RateEnvelopesPerMinute != 120 || cfg.RateEnvelopesRecipientPerHr != 600 || cfg.RateDevicesPerHour != 10 || cfg.RateSignedPerMinute != 300 || cfg.MaxConcurrentPerIP != 20 {
+	if cfg.RateEnvelopesPerMinute != 120 || cfg.RateEnvelopesRecipientPerHr != 600 || cfg.RateDevicesPerHour != 10 || cfg.RateSignedPerMinute != 300 || cfg.MaxConcurrentPerIP != 20 || cfg.MaxWSPerIP != 50 {
 		t.Fatalf("제한 기본값 = %+v", cfg)
 	}
 

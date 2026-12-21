@@ -315,6 +315,7 @@ func limitsFrom(c config.Config) api.Limits {
 		Claim:             ratelimit.Rule{Count: c.RateClaimsPerHour, Window: time.Hour},
 		Signed:            ratelimit.Rule{Count: c.RateSignedPerMinute, Window: time.Minute},
 		ConcurrentPerIP:   c.MaxConcurrentPerIP,
+		WSPerIP:           c.MaxWSPerIP,
 		RegisterIP48:      ratelimit.Rule{Count: c.RateDevicesPerHour48, Window: time.Hour},
 		RegisterGlobal:    ratelimit.Rule{Count: c.RateDevicesTotalPerHour, Window: time.Hour},
 		EnvelopeBytesIP:   ratelimit.Rule{Count: c.RateEnvelopeBytesPerHour, Window: time.Hour},

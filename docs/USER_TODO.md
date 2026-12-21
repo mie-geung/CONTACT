@@ -27,6 +27,7 @@
 
 ## 2. 서버 (라즈베리파이)
 - ☐ 라즈베리파이 64비트 OS 준비, `server/deploy/README.md` 순서대로 설치.
+- ☐ 설치 뒤 `server/deploy/README.md` 4절의 보호 설정 확인: `systemd-analyze security contact-server`가 OK, `journalctl -u contact-server`에 SIGSYS·권한 오류 없음, `/var/lib/contact`가 0700 (S1b 넓은 검정 4번 — 작업 환경에 systemd가 없어 실제로 띄워 보지 못함).
 - ☐ 도메인 하나와 Cloudflare 계정, Cloudflare Tunnel 연결(서버 주소 예: `https://contact.<도메인>`).
 - ☐ 앱 릴리스 빌드에 서버 주소 넣기(`--dart-define=CONTACT_SERVER=…`).
 

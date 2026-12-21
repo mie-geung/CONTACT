@@ -54,6 +54,8 @@ type Config struct {
 	RateAuthFailuresPerMinute int `json:"rate_auth_failures_per_minute"` // 서명 실패, IP(/64)당
 	RateBlobBytesPerHour      int `json:"rate_blob_bytes_per_hour"`      // blob 바이트, IP(/64)당
 	RateBlobBytesPerHour48    int `json:"rate_blob_bytes_per_hour_48"`   // blob 바이트, IPv6 /48 묶음당
+	// S1b 넓은 검정 1번에서 보탬(제안): 열린 실시간 연결 수, IP(/64)당. 요청 동시 처리 수와 따로 센다.
+	MaxWSPerIP int `json:"max_ws_per_ip"`
 
 	// [S10 자리] 알림 발송 자격 증명. 지금은 읽기만 한다(빈 값 허용).
 	APNSKeyPath        string `json:"apns_key_path"`
@@ -89,6 +91,7 @@ func Default() Config {
 		RateAuthFailuresPerMinute:   60,
 		RateBlobBytesPerHour:        256 << 20, // 256MiB
 		RateBlobBytesPerHour48:      1 << 30,   // 1GiB
+		MaxWSPerIP:                  50,
 	}
 }
 
@@ -194,6 +197,7 @@ func (c Config) Validate() error {
 		"rate_auth_failures_per_minute":     int64(c.RateAuthFailuresPerMinute),
 		"rate_blob_bytes_per_hour":          int64(c.RateBlobBytesPerHour),
 		"rate_blob_bytes_per_hour_48":       int64(c.RateBlobBytesPerHour48),
+		"max_ws_per_ip":                     int64(c.MaxWSPerIP),
 	}
 	for name, v := range positive {
 		if v <= 0 {

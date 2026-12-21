@@ -34,8 +34,25 @@ PrivateTmp=yes
 PrivateDevices=yes
 NoNewPrivileges=yes
 CapabilityBoundingSet=
-RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+# 인터넷 주소(IPv4·IPv6)만. 서버는 유닉스 소켓을 쓰지 않는다.
+RestrictAddressFamilies=AF_INET AF_INET6
+# 같은 기계(cloudflared)와만 주고받는다. S10(알림 발송)에서 APNs·FCM 로 나가는 연결이 생기면 이 두 줄을 푼다.
+IPAddressAllow=localhost
+IPAddressDeny=any
+# 시스템 호출: 보통 서비스용 묶음에서 특권·자원 조정 호출을 뺀다. 이 기계의 기본 방식(ABI)만.
+SystemCallArchitectures=native
 SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+# 막힌 호출은 서버를 죽이지(SIGSYS) 않고 "권한 없음" 오류로 돌려준다(systemd·Go 판 차이에 안전하게).
+SystemCallErrorNumber=EPERM
+ProtectClock=yes
+ProtectKernelLogs=yes
+ProtectHostname=yes
+# 다른 프로그램의 /proc 정보를 보지 않는다.
+ProtectProc=invisible
+ProcSubset=pid
+# 쓰기와 실행이 동시에 되는 메모리를 막는다(Go 는 실행 중에 코드를 만들지 않음).
+MemoryDenyWriteExecute=yes
 ProtectKernelTunables=yes
 ProtectKernelModules=yes
 ProtectControlGroups=yes

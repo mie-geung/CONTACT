@@ -2,7 +2,7 @@
 //
 // 서버 → 앱으로만 짧은 알림을 보낸다: 연결 직후 {"t":"ready","now":ms}, 새 봉투가 오면 {"t":"new"}
 // (1초에 최대 한 번으로 묶음). 내용·보낸 사람 정보는 보내지 않는다. 앱이 무엇이든 보내면 닫는다.
-// 30초마다 ping 을 보내고 60초 안에 응답(pong)이 없으면 닫는다. 기기당 연결은 최대 2개
+// 30초마다 ping 을 보내고 그 ping 에 60초 안에 응답(pong)이 없으면 닫는다(조용한 연결은 최대 90초 뒤 닫힘, 코드 1000). 기기당 연결은 최대 2개
 // (새 연결이 오면 가장 오래된 것을 닫음), 서버 전체는 MaxTotal 개.
 package ws
 
@@ -154,7 +154,9 @@ func key(b []byte) [16]byte {
 
 // Serve 는 Reserve 로 자리를 잡고 업그레이드한 연결 c 를 닫힐 때까지 돌본다(막힘).
 // 끝나면 자리를 돌려준다.
-func (h *Hub) Serve(c *websocket.Conn, dev []byte) {
+// stillExists 가 nil 이 아니면 목록에 넣은 직후 한 번 불러, false 면(그 사이 기기가 지워짐) 바로 4001 로 닫는다.
+// CloseDevice 가 목록에 넣기 전에 불렸으면 이 연결을 못 찾으므로, 이 확인으로 빈틈을 메운다.
+func (h *Hub) Serve(c *websocket.Conn, dev []byte, stillExists func() bool) {
 	defer h.Unreserve()
 	c.SetReadLimit(ReadLimit)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -179,8 +181,10 @@ func (h *Hub) Serve(c *websocket.Conn, dev []byte) {
 	for _, old := range evict {
 		old.stop(closeReplaced)
 	}
-
 	defer h.remove(k, cn)
+	if stillExists != nil && !stillExists() {
+		cn.stop(closeDeleted)
+	}
 	h.run(ctx, cn)
 }
 
@@ -239,6 +243,10 @@ func (h *Hub) run(ctx context.Context, cn *conn) {
 		<-readDone
 	}()
 
+	// 이미 닫으라는 알림을 받았으면(예: 등록 직후 기기 삭제 확인) ready 없이 닫는다.
+	if ctx.Err() != nil {
+		return
+	}
 	ready, _ := json.Marshal(readyMsg{T: "ready", Now: h.clk.Now().UnixMilli()})
 	if !h.write(ctx, c, ready) {
 		return

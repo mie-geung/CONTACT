@@ -185,7 +185,7 @@ func TestDeleteDeviceRemovesEverything(t *testing.T) {
 	friendBlob := e.upload(friend, []byte("photo to friend"))
 	// 실시간 연결도 열어 둔다.
 	ts := e.startHTTP(t, nil)
-	conn := e.openWS(t, ts, me)
+	conn := dialRawWS(t, ts, e.wsHeaders(me))
 
 	if res := e.do(e.signedRequest(me, "DELETE", "/v1/devices/me", nil)); res.StatusCode != 204 {
 		t.Fatalf("삭제 = %d %s", res.StatusCode, bodyOf(t, res))
@@ -201,7 +201,7 @@ func TestDeleteDeviceRemovesEverything(t *testing.T) {
 	if files := e.blobFiles(); len(files) != 1 || files[0] != friendBlob.ID {
 		t.Fatalf("blob 파일 = %v", files)
 	}
-	expectClosed(t, conn, 5*time.Second)
+	conn.expectCloseCode(4001, 5*time.Second)
 	e.mu.Lock()
 	called := len(e.deleted) == 1 && bytes.Equal(e.deleted[0], me.id)
 	e.mu.Unlock()

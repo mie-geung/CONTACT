@@ -56,6 +56,15 @@ curl -s http://127.0.0.1:8080/healthz      # ok
 
 - `DynamicUser=yes`: 고정 계정 없이 매번 임시 사용자로 돈다. 데이터는 `/var/lib/contact`(`StateDirectory=contact`, `StateDirectoryMode=0700`)에만 쓴다.
 - 로그: `journalctl -u contact-server`. 시작·종료, 청소 건수, 오류 종류만 남는다(IP·경로·ID·내용 없음).
+- 보호 설정: 서비스 파일은 시스템 호출을 허용 목록(`@system-service`에서 특권·자원 조정 호출을 뺌)으로 묶고, 같은 기계(`localhost`)와만 통신하게 한다. 막힌 호출은 서버를 죽이지 않고 "권한 없음"으로 돌려준다(`SystemCallErrorNumber=EPERM`). 설치 뒤 한 번 확인한다:
+
+  ```sh
+  systemd-analyze security contact-server            # 맨 아래 "Overall exposure level" 이 OK(낮은 숫자)인지
+  journalctl -u contact-server -b | grep -iE 'SIGSYS|seccomp|denied|permission'   # 아무것도 없어야 함
+  sudo ls -ld /var/lib/contact                       # drwx------ (0700)
+  ```
+
+  무엇이 나오면 서비스를 멈추고 그 줄을 이슈로 남긴다. S10(알림 발송)에서 APNs·FCM로 나가는 연결이 생기면 `IPAddressAllow`·`IPAddressDeny` 두 줄을 풀어야 한다.
 
 ### 메모리 한도
 
@@ -89,6 +98,7 @@ sudo cloudflared service install
 ## 6. 운영 안내
 
 - **IPv6 이동통신망**: 통신사가 한 IPv6 /48 묶음을 많은 가입자에게 나눠 주는 일이 있다. 기기 등록에 429(`rate_limited`)가 잦으면 `rate_devices_per_hour_48`(기본 30)을 올린다. 사진이 자주 막히면 `rate_blob_bytes_per_hour_48`(기본 1GiB)도 본다.
+- **실시간 연결 IP 한도**(`max_ws_per_ip`, IP(/64)당 기본 50): 앱이 열려 있는 동안 기기마다 실시간 연결을 1~2개 연다. 열린 연결은 요청 동시 처리 수(`max_concurrent_per_ip`)와 따로 세므로, 많은 사람이 공인 IP 하나를 나눠 쓰는 곳(이동통신 CGNAT·회사·학교)에서도 가져오기·보내기는 막히지 않는다. 그런 곳에서 실시간 연결 429가 잦으면 이 값을 올린다(연결이 없어도 앱은 앞에 있는 동안 60초마다 가져오고 알림도 받는다).
 - **서명 실패 한도**(`rate_auth_failures_per_minute`, IP(/64)당 기본 60회/분): 틀린 서명·없는 기기·재전송(401)만 센다. 다 쓰면 그 IP 의 서명 요청은 DB 를 보기 전에 429 를 받는다. 정상 앱은 거의 실패하지 않으므로, 한 회선 뒤에 앱이 아주 많은 곳(회사 NAT 등)에서 429 가 잦을 때만 올린다. 시계가 틀린 앱(`clock_skew`)은 세지 않는다.
 - **로그 "nonce 캐시 넘침 버린수=N"**: 재전송 방지용 기억(최대 100만 개)이 넘쳐 11분이 되기 전에 지운 기록이 있다는 뜻이다(10분에 한 번까지 찍힘). 정상 부하에서는 나오지 않는다. 계속 나오면 아주 많은 기기가 한도까지 요청하고 있다는 뜻이니 원인을 살핀다(받아들인 한계, PROTOCOL 4.2).
 - **로그 "배달 대기열이 꽉 차 버린 알림"**: 새 봉투 즉시 알림 일부를 버렸다. 앱은 열 때·실시간 연결 때 가져오므로 메시지는 잃지 않는다.
