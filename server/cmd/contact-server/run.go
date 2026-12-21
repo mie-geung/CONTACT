@@ -22,6 +22,7 @@ import (
 	"github.com/mie-geung/contact/server/internal/push"
 	"github.com/mie-geung/contact/server/internal/ratelimit"
 	"github.com/mie-geung/contact/server/internal/store"
+	"github.com/mie-geung/contact/server/internal/web"
 	"github.com/mie-geung/contact/server/internal/ws"
 )
 
@@ -219,6 +220,17 @@ func runWith(ctx context.Context, args []string, stdout, stderr io.Writer, opts 
 		return fmt.Errorf("-addr %s 에서 받을 수 없습니다: %w", cfg.Addr, err)
 	}
 
+	// -web-dir(호스팅 B, S5): 켰으면 폴더를 os.Root 로 연다. 설정 확인 뒤 사라졌으면 잘못된 사용(2).
+	var webHandler http.Handler
+	if cfg.WebDir != "" {
+		wh, err := web.Open(cfg.WebDir)
+		if err != nil {
+			return fmt.Errorf("%w: -web-dir: %v", errUsage, err)
+		}
+		defer wh.Close()
+		webHandler = wh
+	}
+
 	handler := api.New(api.Config{
 		Clock:           clk,
 		Store:           st,
@@ -231,6 +243,7 @@ func runWith(ctx context.Context, args []string, stdout, stderr io.Writer, opts 
 		Blobs:           blobs,
 		Notifier:        opts.notifier,
 		WS:              ws.Options{MaxTotal: cfg.MaxWSTotal},
+		Web:             webHandler,
 	})
 	// 배달 고루틴은 api.New 가 시작했다. 어떤 길로 끝나든 DB 를 닫기 전에 멈춘다(여러 번 불러도 됨).
 	defer handler.StopDispatcher()

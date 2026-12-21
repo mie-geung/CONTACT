@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -308,5 +309,20 @@ func TestLimitsFromWSPerIP(t *testing.T) {
 	c.MaxWSPerIP = 7
 	if got := limitsFrom(c); got.WSPerIP != 7 {
 		t.Fatalf("WSPerIP = %d", got.WSPerIP)
+	}
+}
+
+// -web-dir 을 켰는데 폴더가 없거나 파일이면 시작하지 않고 종료 코드 2(S5).
+func TestWebDirMissingDirExit2(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "file")
+	if err := os.WriteFile(file, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, dir := range []string{filepath.Join(t.TempDir(), "없음"), file} {
+		var stdout, stderr syncBuffer
+		err := run(context.Background(), withData(t, "-addr", "127.0.0.1:0", "-web-dir", dir), &stdout, &stderr)
+		if err == nil || !errors.Is(err, errUsage) || exitCode(err) != 2 {
+			t.Fatalf("종료 코드 = %d, want 2 (err=%v)", exitCode(err), err)
+		}
 	}
 }
