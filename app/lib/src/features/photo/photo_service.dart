@@ -282,6 +282,15 @@ class StoragePhotoService implements PhotoService {
     _downloading = _downloadLoop().whenComplete(() => _downloading = null);
   }
 
+  /// 받기 전에 상대가 지운 사진의 서버 blob 들을 지우도록 부탁한다(S7 넓은 검정 9번, 기다리지 않음).
+  /// 내려받기 차례의 "지난번에 지우지 못한 blob" 목록에 넣어, 같은 차례에서 서명 열쇠로 지운다. 앱이 그 전에 꺼지면
+  /// 서버 만료(올린 때 + ttl)로 사라진다(받는 사람만 받을 수 있는 암호문).
+  void dropBlobs(List<String> blobIds) {
+    if (_closed || blobIds.isEmpty) return;
+    _undeleted.addAll(blobIds);
+    requestDownloads();
+  }
+
   /// 지금 도는 내려받기가 끝날 때까지(시험·닫기용). 돌고 있지 않으면 바로.
   Future<void> downloadsIdle() => _downloading ?? Future<void>.value();
 

@@ -270,6 +270,75 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String get timerSheetTitle => 'Change disappearing time';
+
+  @override
+  String timerSheetBody(String name) {
+    return 'If $name accepts, it applies to messages sent after that.';
+  }
+
+  @override
+  String timerOption(String ttl) {
+    String _temp0 = intl.Intl.selectLogic(ttl, {
+      'hour': '1 hour',
+      'week': '7 days',
+      'other': '24 hours',
+    });
+    return '$_temp0';
+  }
+
+  @override
+  String get timerCurrent => 'Current';
+
+  @override
+  String get timerSendRequest => 'Send request';
+
+  @override
+  String get timerBusy => 'A change is already waiting for an answer.';
+
+  @override
+  String get timerFailed => 'Couldn\'t send. Try again.';
+
+  @override
+  String timerReceived(String name, String ttl) {
+    String _temp0 = intl.Intl.selectLogic(ttl, {
+      'hour': '1 hour',
+      'week': '7 days',
+      'other': '24 hours',
+    });
+    return '$name wants to change it to $_temp0';
+  }
+
+  @override
+  String timerSent(String ttl) {
+    String _temp0 = intl.Intl.selectLogic(ttl, {
+      'hour': '1 hour',
+      'week': '7 days',
+      'other': '24 hours',
+    });
+    return 'You asked to change it to $_temp0';
+  }
+
+  @override
+  String get timerAccept => 'Accept';
+
+  @override
+  String get timerDecline => 'Decline';
+
+  @override
+  String get timerCancel => 'Cancel';
+
+  @override
+  String get defaultTimerTitle => 'Default time for new chats';
+
+  @override
+  String get defaultTimerNote =>
+      'Applies to new chats started from your QR or invite link.';
+
+  @override
+  String get defaultTimerSaveFailed => 'Couldn\'t save. Try again.';
+
+  @override
   String photoSendNotice(String ttl) {
     String _temp0 = intl.Intl.selectLogic(ttl, {
       'hour': '1 hour',

@@ -18,7 +18,9 @@
 //   6. 그 밖의 실패는 버리고 ack. 저장 실패(DB 오류)는 ack 하지 않는다(다음에 다시).
 // 종류별 저장(S6a): `text` 는 메시지 행(ttl·sort_at 포함), `photo`(S7)는 메타·열쇠·파일 이름을 가진 메시지 행(blob 은
 // 가져오기가 끝난 뒤 PhotoService 가 내려받음), `delete` 는 보낸 사람 자신의 메시지만 같은 트랜잭션에서
-// 지움(남의 것·없는 ID 는 무시, 흔적 없음). 차단한 상대는 세션 상태·처리한 ID 만. 그 밖 종류는 상태·처리한 ID 만.
+// 지움(남의 것·없는 ID 는 무시, 흔적 없음). `timer_*`(S8)는 같은 트랜잭션에서 방 시간 상태 기계를 한 걸음
+// 진행(요청 줄 만료 = 메시지와 같은 규칙). 동시 요청에서 내 요청이 지면 [RoomChange.lostTimerReq] 로 알려, 받기
+// 저장이 끝난 뒤(상대 잠금 밖에서) 대화 엔진이 취소 신호를 보내게 한다. 차단한 상대는 세션 상태·처리한 ID 만. 그 밖 종류는 상태·처리한 ID 만.
 // 저장은 상대 잠금 안에서 한 트랜잭션(EnvelopeStore.saveReceivedEnvelope). 오류 내용·봉투는 로그에 남기지 않는다.
 
 import 'dart:async';
@@ -40,11 +42,18 @@ import '../data/repos/message_repo.dart';
 import '../data/repos/session_repo.dart';
 import '../data/storage.dart';
 import '../features/photo/photo_meta.dart';
+import '../features/timer/timer_state.dart';
+import '../features/timer/timer_store.dart';
 import 'api_client.dart';
 
 /// 방이 바뀌었다는 알림(대화 목록 다시 그리기, 화면 4 의 QR 이 쓰였을 때 그 방으로 가기).
 class RoomChange {
-  const RoomChange({required this.roomId, this.opkId, this.connected = false});
+  const RoomChange({
+    required this.roomId,
+    this.opkId,
+    this.connected = false,
+    this.lostTimerReq,
+  });
 
   final String roomId;
 
@@ -53,6 +62,9 @@ class RoomChange {
 
   /// 새 연결(새 친구·재연결·동시 연결)인지.
   final bool connected;
+
+  /// 동시 요청에서 진 내 시간 바꾸기 요청 ID(S8). 있으면 받는 쪽 대화 엔진이 이 요청에 취소 신호를 보낸다.
+  final String? lostTimerReq;
 
   @override
   String toString() => 'RoomChange(…)';
@@ -144,16 +156,22 @@ class EnvelopeReceiver {
     required int Function() offsetMs,
     required void Function(RoomChange) onChange,
     int Function()? serverNowMs,
+    void Function(List<String> blobIds)? onPhotoBlobsDropped,
   }) : _s = storage,
        _store = store,
        _offsetMs = offsetMs,
        _onChange = onChange,
+       _onPhotoBlobsDropped = onPhotoBlobsDropped,
        _serverNowMs = serverNowMs ?? (() => storage.nowMs() + offsetMs());
 
   final Storage _s;
   final EnvelopeStore _store;
   final int Function() _offsetMs;
   final void Function(RoomChange) _onChange;
+
+  /// 상대의 `delete` 로 **아직 내려받지 않은** 받은 사진을 지웠을 때, 그 사진들의 서버 blob ID(S7 넓은 검정 9번).
+  /// 사진 쪽이 서버에서 지운다(받는 사람만 지울 수 있음). 없으면(시험) 서버 만료를 기다린다.
+  final void Function(List<String> blobIds)? _onPhotoBlobsDropped;
 
   /// 서버 기준 지금(`ServerTime.serverNowMs`). `too_early` 창을 잴 때 쓴다(앱 시계와 offset 을 섞지 않음).
   final int Function() _serverNowMs;
@@ -258,7 +276,9 @@ class EnvelopeReceiver {
     try {
       return await _store.withPeerLock(
         lockKey,
-        () => inner.prekey != null ? _prekey(e, inner, me) : _normal(e, inner),
+        () => inner.prekey != null
+            ? _prekey(e, inner, me)
+            : _normal(e, inner, me),
       );
     } on CryptoFailure catch (f) {
       if (!f.retryLater) return const _Result(_Outcome.ack);
@@ -313,7 +333,14 @@ class EnvelopeReceiver {
       );
       if (r.payload.ttl != _envTtl(e)) return const _Result(_Outcome.ack);
       if (!r.isNewSession) {
-        return await _saveInSession(e, existing!, r.session, r.payload);
+        return await _saveInSession(
+          e,
+          existing!,
+          r.session,
+          r.payload,
+          inner.senderId,
+          me.deviceId,
+        );
       }
       return await _newSession(e, inner, r, me);
     } finally {
@@ -443,7 +470,11 @@ class EnvelopeReceiver {
 
   // ------------------------------------------------------------ type 0x01
 
-  Future<_Result> _normal(FetchedEnvelope e, Inner inner) async {
+  Future<_Result> _normal(
+    FetchedEnvelope e,
+    Inner inner,
+    IdentityKeys me,
+  ) async {
     final contact = await _s.contacts.byDeviceId(inner.senderId);
     if (contact == null) return const _Result(_Outcome.ack);
     final sessions = await _s.sessions.listForContact(contact.id);
@@ -463,7 +494,14 @@ class EnvelopeReceiver {
           r.session.ratchet.destroy();
           return const _Result(_Outcome.ack);
         }
-        return await _saveInSession(e, st, r.session, r.payload);
+        return await _saveInSession(
+          e,
+          st,
+          r.session,
+          r.payload,
+          inner.senderId,
+          me.deviceId,
+        );
       }
       return const _Result(_Outcome.ack);
     } finally {
@@ -481,13 +519,49 @@ class EnvelopeReceiver {
     StoredSession read,
     Session newState,
     Payload payload,
+    List<int> senderId,
+    List<int> myDeviceId,
   ) async {
     try {
       MessageDraft Function(String roomId)? message;
       ReceiveExtra? deleteTargets;
       var deleted = false;
       var revived = false;
+      var timerChanged = false;
+      String? lostReq;
+      final photoBlobs =
+          <String, String>{}; // 행 ID → 서버 blob ID(아직 내려받지 않은 받은 사진)
+      final deletedIds = <String>[];
       final now = _s.nowMs();
+      // 시간 바꾸기 신호(S8, PROTOCOL 10장): 같은 트랜잭션에서 방을 읽어 상태 기계 한 걸음.
+      TimerStep Function(TimerRoom r)? timerStep;
+      if (payload is TimerRequestPayload) {
+        // 요청 줄 만료 = 메시지와 같음: min(server_ts − offset + ttl, 처리한 때 + ttl).
+        final ttlMs = payload.ttl * 1000;
+        var exp = _localMs(e) + ttlMs;
+        if (exp > now + ttlMs) exp = now + ttlMs;
+        final peerWins = compareBytes(senderId, myDeviceId) < 0;
+        timerStep = (r) => receiveRequest(
+          r,
+          req: payload.req,
+          to: payload.to,
+          expiresAt: exp,
+          peerWins: peerWins,
+          nowMs: now,
+        );
+      } else if (payload is TimerAcceptPayload) {
+        timerStep = (r) => receiveAccept(
+          r,
+          req: payload.req,
+          to: payload.to,
+          ep: payload.ep,
+          nowMs: now,
+        );
+      } else if (payload is TimerDeclinePayload) {
+        timerStep = (r) => receiveDecline(r, req: payload.req, nowMs: now);
+      } else if (payload is TimerCancelPayload) {
+        timerStep = (r) => receiveCancel(r, req: payload.req, nowMs: now);
+      }
       if (payload is TextPayload || payload is PhotoPayload) {
         final ttlMs = payload.ttl * 1000;
         // 만료 = min(server_ts − offset + ttl, 처리한 때 + ttl). 보낸 쪽 시계(`at`)는 쓰지 않는다.
@@ -532,6 +606,17 @@ class EnvelopeReceiver {
                 );
         }
       } else if (payload is DeletePayload) {
+        // 아직 내려받지 않은 받은 사진이면 서버 blob ID 를 미리 읽어 둔다(트랜잭션 밖 — 내용 열쇠를 푸는 읽기).
+        // 실제로 지운 행의 것만 커밋 뒤 사진 쪽에 넘긴다(S7 넓은 검정 9번).
+        final room = await _s.rooms.byContact(read.contactId);
+        if (room != null && _onPhotoBlobsDropped != null) {
+          for (final t in payload.targets.toSet()) {
+            final id = await _s.messages.idByMsgId(room.id, t, fromMe: false);
+            if (id == null) continue;
+            final blob = await _undownloadedBlob(id);
+            if (blob != null) photoBlobs[id] = blob;
+          }
+        }
         // 보낸 사람 자신의 메시지(그 방에서 from_me = 0)만. 남의 메시지·없는 ID 는 무시(묘비 없음).
         deleteTargets = (txn, ctx) async {
           final rid = ctx.roomId;
@@ -548,6 +633,7 @@ class EnvelopeReceiver {
           }
           if (ids.isEmpty) return;
           await _s.messages.deleteByIds(ids, ex: txn);
+          deletedIds.addAll(ids);
           deleted = true;
         };
       }
@@ -561,6 +647,22 @@ class EnvelopeReceiver {
         }
         final d = deleteTargets;
         if (d != null) await d(txn, ctx);
+        final ts = timerStep;
+        if (ts != null && rid != null) {
+          final room = await _s.rooms.get(rid, ex: txn);
+          if (room != null) {
+            final before = timerRoomOf(room);
+            final st = ts(before);
+            if (st.room != before) {
+              await writeTimerRoom(_s, txn, rid, before, st.room);
+            }
+            timerChanged = st.changed;
+            final out = st.out;
+            if (out != null && out.signal == TimerSignal.cancel) {
+              lostReq = out.req;
+            }
+          }
+        }
       }
 
       final saved = await _store.saveReceivedEnvelope(
@@ -576,15 +678,38 @@ class EnvelopeReceiver {
         try {
           await _s.fileTrash.retry();
         } catch (_) {}
+        final blobs = [for (final id in deletedIds) ?photoBlobs[id]];
+        if (blobs.isNotEmpty) _onPhotoBlobsDropped?.call(blobs);
       }
       final rid = saved.roomId;
-      final changed = saved.messageId != null || deleted || revived;
+      final changed =
+          saved.messageId != null || deleted || revived || timerChanged;
       return _Result(
         _Outcome.saved,
-        rid == null || !changed ? null : RoomChange(roomId: rid),
+        rid == null || !changed
+            ? null
+            : RoomChange(roomId: rid, lostTimerReq: lostReq),
       );
     } finally {
       newState.ratchet.destroy();
+    }
+  }
+
+  // 받은 사진 행 [id] 가 아직 내려받지 않은 것이면(상태 received·파일 없음) 그 서버 blob ID. 아니면 null.
+  Future<String?> _undownloadedBlob(String id) async {
+    final m = await _s.messages.get(id);
+    if (m == null) return null;
+    try {
+      if (m.kind != 'photo' || m.fromMe || m.status != 'received') return null;
+      final name = m.photoName;
+      final f = name == null ? null : _s.mediaFile(name);
+      if (f != null && await f.exists()) return null; // 이미 받음(받을 때 서버에서 지웠음).
+      return PhotoMeta.decode(m.body)?.blob;
+    } finally {
+      final b = m.body;
+      if (b != null) wipe(b);
+      final k = m.photoKey;
+      if (k != null) wipe(k);
     }
   }
 }

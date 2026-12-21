@@ -5,7 +5,8 @@
 //   (동시에 두 번 읽지 않음, [SerialReload]). 화면이 사라진 뒤 도착한 결과는 버린다.
 // - 다시 계산 타이머: ① 1분 뒤(링·흐림) ② 다음 만료(그 순간 말풍선을 뺌) ③ 보내는 중인 글의 시작 + 30초(실패
 //   한 줄) ④ 흐림 구간에 들어가는 시각 — 가운데 가장 이른 때 화면 상태를 다시 만든다. 타이머는 만료 엔진의
-//   [DeadlineTimer] 를 다시 쓰고, 시계는 엔진과 같은 [ChatService.clock] 이다.
+//   [DeadlineTimer] 를 다시 쓰고, 시계는 엔진과 같은 [ChatService.clock] 이다. ⑤ 시간 바꾸기 요청 줄이 사라지는
+//   때(S8)도 넣어, 다른 사건 없이 그 순간 줄이 사라진다.
 // - 만료된 메시지(`expiresAt <= 지금`)는 그리기 전에 거르고, 글을 이 객체에 남기지 않는다(목록에서 빼고 참조를 버림).
 // - 글은 로그·toString 에 넣지 않는다.
 
@@ -150,6 +151,41 @@ class RoomController extends ChangeNotifier {
   /// 더 보낼 수 없는 방인지.
   bool get peerGone => _room?.peerGone ?? false;
 
+  /// 보이는 시간 바꾸기 요청(S8): 바꾸려는 시간(초). 없거나 이미 사라졌으면 null.
+  int? get pendingTo {
+    final r = _room;
+    final exp = r?.pendingExpiresAt;
+    if (r == null || exp == null || exp <= clock.now().millisecondsSinceEpoch) {
+      return null;
+    }
+    return r.pendingTo;
+  }
+
+  /// 그 요청이 내가 보낸 것인지.
+  bool get pendingFromMe => _room?.pendingFromMe ?? false;
+
+  /// 시간 바꾸기(S8): 요청·수락·거절·취소. 끝나면 방을 다시 읽는다.
+  Future<TimerResult> requestTimer(int to) =>
+      _timerAction(() => chat.requestTimer(roomId, to));
+  Future<TimerResult> acceptTimer() =>
+      _timerAction(() => chat.acceptTimer(roomId));
+  Future<TimerResult> declineTimer() =>
+      _timerAction(() => chat.declineTimer(roomId));
+  Future<TimerResult> cancelTimer() =>
+      _timerAction(() => chat.cancelTimer(roomId));
+
+  Future<TimerResult> _timerAction(Future<TimerResult> Function() f) async {
+    if (_disposed) return TimerResult.unavailable;
+    TimerResult r;
+    try {
+      r = await f();
+    } catch (_) {
+      r = TimerResult.unavailable;
+    }
+    await reload();
+    return r;
+  }
+
   /// 보내기를 기다리는 중인지(두 번 보내지 않게).
   bool get sending => _sending;
 
@@ -224,6 +260,8 @@ class RoomController extends ChangeNotifier {
         if (m.expiresAt > now) m,
     ];
     var next = now + redrawEveryMs;
+    final pExp = _room?.pendingExpiresAt;
+    if (pExp != null && pExp > now && pExp < next) next = pExp;
     for (final m in _alive) {
       if (m.expiresAt < next) next = m.expiresAt;
       final fadeAt =

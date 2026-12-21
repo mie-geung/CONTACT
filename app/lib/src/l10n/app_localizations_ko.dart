@@ -263,6 +263,74 @@ class AppLocalizationsKo extends AppLocalizations {
   }
 
   @override
+  String get timerSheetTitle => '사라지는 시간 바꾸기';
+
+  @override
+  String timerSheetBody(String name) {
+    return '$name님이 수락하면, 그 뒤에 보내는 메시지부터 바뀌어요.';
+  }
+
+  @override
+  String timerOption(String ttl) {
+    String _temp0 = intl.Intl.selectLogic(ttl, {
+      'hour': '1시간',
+      'week': '7일',
+      'other': '24시간',
+    });
+    return '$_temp0';
+  }
+
+  @override
+  String get timerCurrent => '지금';
+
+  @override
+  String get timerSendRequest => '변경 요청 보내기';
+
+  @override
+  String get timerBusy => '이미 답을 기다리는 변경 요청이 있어요.';
+
+  @override
+  String get timerFailed => '보내지 못했어요. 다시 시도해 주세요.';
+
+  @override
+  String timerReceived(String name, String ttl) {
+    String _temp0 = intl.Intl.selectLogic(ttl, {
+      'hour': '1시간으로',
+      'week': '7일로',
+      'other': '24시간으로',
+    });
+    return '$name님이 $_temp0 바꾸자고 해요';
+  }
+
+  @override
+  String timerSent(String ttl) {
+    String _temp0 = intl.Intl.selectLogic(ttl, {
+      'hour': '1시간으로',
+      'week': '7일로',
+      'other': '24시간으로',
+    });
+    return '$_temp0 바꾸자고 요청했어요';
+  }
+
+  @override
+  String get timerAccept => '수락';
+
+  @override
+  String get timerDecline => '거절';
+
+  @override
+  String get timerCancel => '취소';
+
+  @override
+  String get defaultTimerTitle => '새 대화 기본 시간';
+
+  @override
+  String get defaultTimerNote => '내 QR·초대 링크로 새로 연결하는 대화에 적용돼요.';
+
+  @override
+  String get defaultTimerSaveFailed => '저장하지 못했어요. 다시 시도해 주세요.';
+
+  @override
   String photoSendNotice(String ttl) {
     String _temp0 = intl.Intl.selectLogic(ttl, {
       'hour': '1시간',

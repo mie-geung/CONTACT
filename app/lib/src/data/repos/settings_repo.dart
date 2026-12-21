@@ -26,6 +26,9 @@ abstract final class SettingKeys {
 
   /// 알림 권한을 OS 창으로 물었는지("1", S10b).
   static const String pushAsked = 'push_asked';
+
+  /// 새 대화 기본 시간(초, 3600·86400·604800 — S8). 내 카드·초대 링크의 ttl.
+  static const String defaultTtl = 'default_ttl';
 }
 
 class SettingsRepo {

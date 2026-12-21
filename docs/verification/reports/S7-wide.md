@@ -71,7 +71,7 @@
 
 ## 처리 결과 (②' 고침, 커밋 5fbd791)
 
-고침 12 · 보류 2. 검정의 공격 시험(`picker_attack_test`·`download_attack_test`·`prepare_attack_test`)을 고친 코드에 다시 돌려 P1(남은 것 없음)·D1/D1b(`received` 유지)·D4(`unavailable`)·T5(16비트 39MP 거부, RSS +16MiB) 모두 확인했고, 중요한 것은 정식 시험으로 옮겼다.
+고침 12 · 보류 2(→ ④ 최종 검정에서 S8 머지 뒤 둘 다 고침, 아래 표). 검정의 공격 시험(`picker_attack_test`·`download_attack_test`·`prepare_attack_test`)을 고친 코드에 다시 돌려 P1(남은 것 없음)·D1/D1b(`received` 유지)·D4(`unavailable`)·T5(16비트 39MP 거부, RSS +16MiB) 모두 확인했고, 중요한 것은 정식 시험으로 옮겼다.
 
 | 번호 | 심각도 | 처리 | 내용·시험 |
 |---|---|---|---|
@@ -82,8 +82,8 @@
 | 5 | 중간 | 고침 5fbd791 | `fetchOnce` 는 `requestDownloads()` 로 부탁만 하고 기다리지 않음. 내려받기는 차례마다 자기 서명 열쇠를 불러 쓰고 지움(`_downloadAuth`), 닫을 때 끝나기를 기다림. 시험 `photo_download_does_not_block_fetch`(blob GET 을 막아 둔 채 다음 가져오기가 글을 받음) |
 | 6 | 낮음 | 고침 5fbd791 | 풀었을 때 메모리 예산 160MB(8비트 40MP, 16비트 PNG 20MP) + `img.Decoder.defaultMaxPixels = 40MP`. 시험 `16비트 PNG 는 메모리 예산으로…` |
 | 7 | 낮음 | 고침 5fbd791 | `preparePhotoSync` 본체의 예상 못 한 오류 → `PhotoPrepareException('format')`, `_pickPhoto` 는 고르기·준비 단계의 모든 오류(isolate `RemoteError` 포함)를 "보낼 수 없어요" 한 줄로. 시험 `고르기에서 예상 못 한 오류가 나도 같은 한 줄` |
-| 8 | 낮음 | 보류 | 다시 보내기 ttl 과 blob 서버 만료 맞추기는 방 시간 바꾸기(S8, PR #13 이 지금 고치는 중)와 함께 정해야 하고 payload·PROTOCOL 11장을 바꾼다. 지금은 방 시간이 바뀌지 않으므로(S8 전) 실제로 일어나지 않음. S8 머지 뒤 S8 쪽에서 처리하도록 넘김 |
-| 9 | 낮음 | 보류 | 받기 전 `delete` 때 받는 쪽이 blob 을 지우는 것은 `envelope_receiver` 의 delete 처리(S8 이 같은 자리를 고치는 중)를 건드려 충돌 위험이 큼. 암호문은 받는 사람만 받을 수 있고 서버 만료로 사라지며, PROTOCOL 11장·USER_TODO 에 "받아들인 한계"로 이미 적혀 있음 |
+| 8 | 낮음 | 고침(④ 최종 검정, S8 머지 뒤) | 실패한 사진 다시 보내기의 ttl = 처음 보낸 때의 ttl(메시지 행 `ttl` = blob 을 올린 ttl). 글은 지금 방 ttl 그대로. PROTOCOL 11장 보내기 5. 시험 `photo_retry_keeps_blob_ttl_after_room_ttl_change (줄임/늘림)` |
+| 9 | 낮음 | 고침(④ 최종 검정, S8 머지 뒤) | 받는 쪽이 `delete`로 아직 내려받지 않은 사진을 지우면 커밋 뒤 blob ID 를 `StoragePhotoService.dropBlobs` 로 넘겨 서버에서 지움(실패는 다음 차례). 시험 `photo_delete_before_download_deletes_blob`·`이미 받은 사진의 지우기 신호는…` |
 | 10 | 낮음 | 고침 5fbd791 | 남은 blob 지우기는 연결 실패(`network`)일 때만 그 차례를 멈추고, 429·5xx 등은 남겨 두고 받기를 계속. 시험 `지난번 서버 지우기 실패가 다음 사진 받기를 막지 않음` |
 | 11 | 낮음 | 일부(문서) 5fbd791 | 준비 중 표시·올리기 취소는 디자인에 없는 기능이라 넣지 않음. USER_TODO 에 "다듬는 몇 초 동안 표시 없음"을 더함("올리는 동안 닫을 수 없음"은 이미 있음) — 사용자 판단 |
 | 12 | 낮음 | 고침 5fbd791 (제안) | 내 사진이면 보기 화면 이름 칸을 비움(새 문구 없이). USER_TODO 확인 목록에 "나/You 로 쓸지" 추가. 시험: `화면 7 한국어 글자…` 에서 이름 칸이 빈 것 확인 |

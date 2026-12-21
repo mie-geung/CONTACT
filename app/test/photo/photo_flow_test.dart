@@ -391,4 +391,105 @@ void main() {
       expect(net.server.blobs, isEmpty);
     });
   });
+
+  // S7 넓은 검정 8번: 방 시간이 바뀐 뒤 실패한 사진을 다시 보내도 ttl 은 처음(= 서버 blob 을 올린 ttl) 그대로.
+  for (final (name, to) in [('줄임', 3600), ('늘림', 604800)]) {
+    test('photo_retry_keeps_blob_ttl_after_room_ttl_change ($name)', () async {
+      final p = await pair(net);
+      net.server.sendFailures.add((400, 'bad_request'));
+      final ph = photo();
+      final jpeg = Uint8List.fromList(ph.jpeg);
+      expect(
+        await p.b.backend.photos.sendPhoto(p.roomB, ph),
+        SendResult.queued,
+      );
+      await settle(p.b);
+      var m = await onlyMessage(p.b, p.roomB);
+      expect(m.status, MessageStatus.failed);
+      final blobExp = net.server.blobs.values.single.$3;
+      // 방 시간 바꾸기: b 가 요청, a 가 수락, b 가 받음.
+      expect(
+        await p.b.backend.chat.requestTimer(p.roomB, to),
+        TimerResult.queued,
+      );
+      await settle(p.b);
+      await p.a.fetch();
+      expect(await p.a.backend.chat.acceptTimer(p.roomA), TimerResult.queued);
+      await settle(p.a);
+      await p.b.fetch();
+      expect((await p.b.backend.chat.chat(p.roomB))!.roomTtl, to);
+      net.advance(const Duration(minutes: 5));
+      expect(await p.b.backend.chat.retry(m.id), SendResult.queued);
+      await settle(p.b);
+      m = await onlyMessage(p.b, p.roomB);
+      expect(m.status, MessageStatus.sent);
+      final env = net.server.inboxOf(p.a.id).last;
+      expect((env.expiresAt - env.serverTs) ~/ 1000, 86400, reason: '봉투 ttl');
+      await p.a.fetch();
+      final got = await onlyMessage(p.a, p.roomA);
+      expect(await p.a.backend.photos.open(got.id), jpeg);
+      final row = (await p.a.boot.storage.db.query(
+        'messages',
+        columns: ['ttl', 'expires_at'],
+      )).single;
+      expect(row['ttl'], 86400);
+      // 받는 쪽 만료는 서버 blob 만료에서 다시 보내기까지 걸린 시간(5분 남짓) 이상 벗어나지 않는다.
+      expect(
+        (row['expires_at'] as int) - blobExp,
+        lessThanOrEqualTo(const Duration(minutes: 6).inMilliseconds),
+      );
+      // 보낸 쪽 만료는 늘지 않는다.
+      final mine = (await p.b.boot.storage.db.query(
+        'messages',
+        columns: ['ttl', 'expires_at'],
+      )).single;
+      expect(mine['ttl'], 86400);
+      expect(mine['expires_at'] as int, lessThanOrEqualTo(blobExp + 1000));
+    });
+  }
+
+  // S7 넓은 검정 9번: 상대가 받기 전에 지운 사진의 서버 blob 은 받는 쪽이 지운다.
+  test('photo_delete_before_download_deletes_blob', () async {
+    final (p, _) = await sent();
+    // 첫 가져오기에서는 blob 받기가 일시 실패(메시지 행만 생기고 파일 없음).
+    net.server.blobGetFailures.add((503, 'internal'));
+    await p.a.fetch();
+    expect((await onlyMessage(p.a, p.roomA)).photo!.ready, isFalse);
+    expect(net.server.blobs, hasLength(1));
+    // 보낸 사람이 모두에게서 지움 → a 가 지우기 신호를 받으면 행과 서버 blob 이 모두 사라짐.
+    final mine = await onlyMessage(p.b, p.roomB);
+    expect(
+      await p.b.backend.chat.deleteForEveryone(mine.id),
+      DeleteResult.everyone,
+    );
+    await settle(p.b);
+    final before = net.server.requests.length;
+    await p.a.fetch();
+    expect(await p.a.backend.chat.messages(p.roomA), isEmpty);
+    expect(mediaFiles(p.a), isEmpty);
+    expect(net.server.blobs, isEmpty, reason: '받는 쪽이 서버 blob 을 지움');
+    final blobReqs = [
+      for (final r in net.server.requests.skip(before))
+        if (r.requestUri.startsWith('/v1/blobs/')) r.method,
+    ];
+    expect(blobReqs, ['DELETE'], reason: '지운 사진은 내려받지 않음');
+  });
+
+  test('이미 받은 사진의 지우기 신호는 서버에 다시 지우기를 보내지 않음', () async {
+    final (p, _) = await sent();
+    await p.a.fetch();
+    expect(net.server.blobs, isEmpty);
+    final mine = await onlyMessage(p.b, p.roomB);
+    await p.b.backend.chat.deleteForEveryone(mine.id);
+    await settle(p.b);
+    final before = net.server.requests.length;
+    await p.a.fetch();
+    expect(await p.a.backend.chat.messages(p.roomA), isEmpty);
+    expect(
+      net.server.requests
+          .skip(before)
+          .where((r) => r.requestUri.startsWith('/v1/blobs/')),
+      isEmpty,
+    );
+  });
 }

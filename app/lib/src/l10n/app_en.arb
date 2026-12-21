@@ -330,6 +330,89 @@
       }
     }
   },
+  "timerSheetTitle": "Change disappearing time",
+  "@timerSheetTitle": {
+    "description": "시간 바꾸기 시트 제목(화면 8). 방 머리 링을 화면 읽기로 읽을 때 '누르면 할 일'로도 씀."
+  },
+  "timerSheetBody": "If {name} accepts, it applies to messages sent after that.",
+  "@timerSheetBody": {
+    "description": "시트 제목 아래 회색 한 줄. 디자인 '민지가' 대신 '님이'(받침에 따른 이/가 오류를 피함, 제안).",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "timerOption": "{ttl, select, hour{1 hour} week{7 days} other{24 hours}}",
+  "@timerOption": {
+    "description": "시트의 시간 칸 글자. ttl = hour·day·week.",
+    "placeholders": {
+      "ttl": {
+        "type": "String"
+      }
+    }
+  },
+  "timerCurrent": "Current",
+  "@timerCurrent": {
+    "description": "시트에서 지금 방 시간 칸 아래 작은 회색 글자."
+  },
+  "timerSendRequest": "Send request",
+  "@timerSendRequest": {
+    "description": "시트의 강조 버튼."
+  },
+  "timerBusy": "A change is already waiting for an answer.",
+  "@timerBusy": {
+    "description": "요청이 답을 기다리는 동안 시트 버튼 위 회색 한 줄(제안)."
+  },
+  "timerFailed": "Couldn't send. Try again.",
+  "@timerFailed": {
+    "description": "시간 바꾸기 신호를 저장·보내지 못했을 때 한 줄(제안)."
+  },
+  "timerReceived": "{name} wants to change it to {ttl, select, hour{1 hour} week{7 days} other{24 hours}}",
+  "@timerReceived": {
+    "description": "받은 요청 작은 한 줄(디자인 '시간 변경 요청(작게)').",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      },
+      "ttl": {
+        "type": "String"
+      }
+    }
+  },
+  "timerSent": "You asked to change it to {ttl, select, hour{1 hour} week{7 days} other{24 hours}}",
+  "@timerSent": {
+    "description": "보낸 요청 작은 한 줄.",
+    "placeholders": {
+      "ttl": {
+        "type": "String"
+      }
+    }
+  },
+  "timerAccept": "Accept",
+  "@timerAccept": {
+    "description": "받은 요청 줄의 진한 작은 버튼."
+  },
+  "timerDecline": "Decline",
+  "@timerDecline": {
+    "description": "받은 요청 줄의 흰 작은 버튼."
+  },
+  "timerCancel": "Cancel",
+  "@timerCancel": {
+    "description": "보낸 요청 줄의 흰 작은 버튼."
+  },
+  "defaultTimerTitle": "Default time for new chats",
+  "@defaultTimerTitle": {
+    "description": "새 대화 기본 시간 화면 제목(설정 행 이름과 같음, 화면은 제안)."
+  },
+  "defaultTimerNote": "Applies to new chats started from your QR or invite link.",
+  "@defaultTimerNote": {
+    "description": "새 대화 기본 시간 화면 아래 회색 한 줄(제안)."
+  },
+  "defaultTimerSaveFailed": "Couldn't save. Try again.",
+  "@defaultTimerSaveFailed": {
+    "description": "새 대화 기본 시간을 저장하지 못했을 때 한 줄(제안)."
+  },
   "photoSendNotice": "Disappears after {ttl, select, hour{1 hour} week{7 days} other{24 hours}}. It can't be saved.",
   "@photoSendNotice": {
     "description": "화면 6(사진 보내기) 사진 아래 작은 한 줄. ttl = 방 시간(hour·day·week). 디자인 문구(24시간).",
