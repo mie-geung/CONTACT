@@ -164,6 +164,17 @@ Future<Session> restoreSession(List<int> bytes) async {
   return s;
 }
 
+/// 7일 지난 건너뛴 열쇠를 뺀 새 세션(S3 만료 엔진, PROTOCOL 6.3). 뺄 것이 없으면 null.
+/// 입력 세션은 바꾸지 않는다. 저장은 부르는 쪽이 세션 쓰기 규칙(PROTOCOL 13장)대로 한다.
+Session? pruneSessionSkipped(Session session, int nowMs) {
+  final pruned = pruneSkipped(session.ratchet, nowMs);
+  if (pruned.skipped.length == session.ratchet.skipped.length) {
+    pruned.destroy();
+    return null;
+  }
+  return session._with(ratchet: pruned);
+}
+
 /// 보내기 결과: 새 세션과 서버에 보낼 봉인 바이트(`body`).
 final class SessionSendResult {
   const SessionSendResult(this.session, this.body);
