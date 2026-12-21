@@ -124,7 +124,7 @@ func validPushToken(t string) bool {
 	return true
 }
 
-// handlePutPush 는 PUT /v1/devices/me/push: 알림 토큰을 넣는다(실제 발송은 S10).
+// handlePutPush 는 PUT /v1/devices/me/push: 알림 토큰을 넣는다(같은 토큰을 가진 다른 기기 것은 지움, 발송은 push 패키지).
 func (s *Server) handlePutPush(w http.ResponseWriter, r *http.Request, req signedReq) {
 	var in struct {
 		Kind  string `json:"kind"`

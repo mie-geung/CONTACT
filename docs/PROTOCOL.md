@@ -90,7 +90,7 @@
 |---|---|---|---|
 | `POST /v1/devices` | 서명(등록용, 4.3) | `{"sign_pub":b64u32,"delivery_hash":b64u32}` | 새로: 201 `{"device_id":id}` / 이미 있음(같은 열쇠): 200 같은 본문, `delivery_hash`를 새 값으로 바꿈 |
 | `DELETE /v1/devices/me` | 서명 | 본문 없음 | 204. 기기·받을 봉투·받을 blob(파일 포함)·만든 초대·알림 토큰을 지우고 실시간 연결을 닫음 |
-| `PUT /v1/devices/me/push` | 서명 | `{"kind":"apns"\|"apns_sandbox"\|"fcm","token":문자열}` | 204 |
+| `PUT /v1/devices/me/push` | 서명 | `{"kind":"apns"\|"apns_sandbox"\|"fcm","token":문자열}` | 204. 같은 토큰을 가진 다른 기기의 토큰은 같은 트랜잭션에서 지운다(종류 상관없이 — 앱을 다시 깐 iPhone 은 토큰이 같을 수 있음, S10a) |
 | `DELETE /v1/devices/me/push` | 서명 | 없음 | 204 |
 | `POST /v1/envelopes` | 토큰 | `{"to":id,"ttl":3600\|86400\|604800,"body":b64u}` | 201 `{"id":b64u16,"server_ts":ms,"expires_at":ms}` |
 | `GET /v1/envelopes?after=<seq>&limit=<n>` | 서명 | `after` 기본 0, `limit` 1~100 기본 100 (body 합계 1MiB 상한 때문에 더 적게 올 수 있음 — 아래) | 200 `{"now":ms,"envelopes":[{"seq":int,"id":b64u16,"server_ts":ms,"expires_at":ms,"body":b64u}],"more":bool}` |
@@ -154,12 +154,18 @@
 - 업그레이드 요청에 `Origin` 헤더가 있으면 400(브라우저에서의 연결을 받지 않음, 앱은 `Origin`을 보내지 않는다). 서버 전체 연결 수 한도(기본 2,000)를 넘으면 429. 업그레이드 전 오류는 모두 3.1 JSON 형식.
 - 앱은 `ready`·`new`를 받으면 가져오기(GET /v1/envelopes)를 한다. 끊기면 1, 2, 4 … 최대 60초 간격으로 다시 연결.
 
-### 3.5 알림 발송 (S10)
+### 3.5 알림 발송 (S10a)
 
-봉투가 들어왔을 때 받는 기기에 실시간 연결이 없고 알림 토큰이 있으면, 기기당 30초에 한 번까지:
-- APNs: `alert` 에 `loc-key: "NEW_MESSAGE"`, `sound: default`, `apns-collapse-id: new`, `apns-expiration: <봉투 expires_at 초>`, `apns-push-type: alert`, `apns-priority: 10`. 다른 데이터 없음.
-- FCM HTTP v1: 데이터 메시지 `{"k":"n"}` 만, `android.ttl` = 봉투 남은 시간, `android.priority: high`, `collapse_key: new`. 앱의 네이티브 서비스가 고정 문구 알림을 띄움.
-- 토큰이 무효라는 응답(APNs 410 / FCM UNREGISTERED)이면 토큰을 지운다.
+봉투가 들어왔을 때 받는 기기에 실시간 연결이 없고 알림 토큰이 있으면, 기기당 30초에 한 번까지(30초 안의 뒤 것은 버림 — 알림은 collapse 로 하나). 서버 설정에 그 종류(APNs/FCM)가 꺼져 있으면 보내지 않는다.
+- 보내기 직전 봉투 남은 시간 `left = expires_at − 지금`(ms)이 0 이하면 보내지 않는다. 토큰은 보내기 직전 DB 에서 읽는다(없으면 끝).
+- APNs: `POST https://api.push.apple.com/3/device/<token>`(kind `apns`) 또는 `https://api.sandbox.push.apple.com/…`(kind `apns_sandbox`), HTTP/2. 헤더 `authorization: bearer <ES256 JWT>`(머리 `{"alg":"ES256","kid":KeyID}`, 내용 `{"iss":TeamID,"iat":초}`, 50분마다 새로), `apns-topic: <번들 ID>`, `apns-push-type: alert`, `apns-priority: 10`, `apns-collapse-id: new`, `apns-expiration: <봉투 expires_at(ms) ÷ 1000, 내림>`. `apns-id` 는 보내지 않는다. 본문은 정확히 이 바이트:
+  `{"aps":{"alert":{"loc-key":"NEW_MESSAGE"},"sound":"default"}}`
+  토큰이 16진 문자열이 아니면 보내지 않고 지운다.
+- FCM HTTP v1: `POST https://fcm.googleapis.com/v1/projects/<project>/messages:send`, `authorization: Bearer <OAuth 접근 토큰>`(서비스 계정 RS256 JWT → `https://oauth2.googleapis.com/token`, scope `https://www.googleapis.com/auth/firebase.messaging`, 만료 5분 전 갱신). 본문 `{"message":{"token":T,"data":{"k":"n"},"android":{"priority":"high","ttl":"<left 초, 올림>s","collapse_key":"new"}}}` — `notification` 필드 없음(데이터 메시지). 앱의 네이티브 서비스가 고정 문구 알림을 띄움.
+- 알림 어디에도(본문·헤더·주소) 기기 ID·봉투 ID·보낸 사람·배달 토큰은 없다.
+- 토큰을 지우는 응답: APNs 410(`Unregistered`·`ExpiredToken`), 400 `BadDeviceToken`·`DeviceTokenNotForTopic`. FCM `UNREGISTERED`(404), `SENDER_ID_MISMATCH`(403). FCM 400 `INVALID_ARGUMENT`·429·5xx·연결 실패는 지우지 않는다. 지울 때는 **보낸 그 토큰일 때만** 지운다(그 사이 앱이 새 토큰을 넣었으면 새 토큰은 남김).
+- 다시 보내기는 없다(앱은 열 때 가져오므로 잃는 것은 알림 하나). 예외: 인증 토큰 만료 — APNs 403 `ExpiredProviderToken`·`InvalidProviderToken` 이면 JWT 를 새로 만들어, FCM 401 이면 접근 토큰을 새로 받아 **한 번만** 다시.
+- 요청 하나 10초 제한, 리다이렉트는 따라가지 않음, 응답 본문은 64KiB 까지만 읽음. 로그에는 오류 종류·상태 코드·이유 낱말(40자까지)만 남긴다.
 
 ### 3.6 요청 제한 (IP 기준, 메모리)
 

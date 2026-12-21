@@ -112,10 +112,36 @@ func (s *Store) LastSeenDay(ctx context.Context, id []byte) (int64, error) {
 	return d, err
 }
 
-// SetPush 는 알림 토큰을 넣는다(S10 이 씀).
+// SetPush 는 알림 토큰을 넣는다(PUT /v1/devices/me/push).
+//
+// 같은 트랜잭션에서 같은 토큰을 가진 다른 기기의 토큰은 지운다(종류 상관없이, S10a).
+// 까닭: iPhone 은 앱을 지우고 다시 깔아도 APNs 토큰이 같을 수 있다. 그러면 90일 동안 남는 옛 기기 ID 로
+// 오는 봉투 때문에 새로 깐 앱에 읽을 수 없는 "새 메시지" 알림이 뜬다. 기기 수가 작아(max_devices) 색인은 두지 않는다.
 func (s *Store) SetPush(ctx context.Context, id []byte, kind, token string) error {
-	_, err := s.w.ExecContext(ctx, `UPDATE devices SET push_kind = ?, push_token = ? WHERE id = ?`, kind, token, id)
-	return err
+	tx, err := s.w.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, `UPDATE devices SET push_kind = NULL, push_token = NULL WHERE push_token = ? AND id <> ?`, token, id); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE devices SET push_kind = ?, push_token = ? WHERE id = ?`, kind, token, id); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// ClearPushIf 는 기기의 알림 토큰이 지금도 (kind, token) 그대로일 때만 지운다(S10a).
+// 알림 서비스가 "이 토큰은 무효"라고 답하는 사이 앱이 새 토큰을 넣었으면 새 토큰은 남긴다.
+// 지웠으면 true.
+func (s *Store) ClearPushIf(ctx context.Context, id []byte, kind, token string) (bool, error) {
+	res, err := s.w.ExecContext(ctx, `UPDATE devices SET push_kind = NULL, push_token = NULL WHERE id = ? AND push_kind = ? AND push_token = ?`, id, kind, token)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n > 0, err
 }
 
 // ClearPush 는 알림 토큰을 지운다.

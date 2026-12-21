@@ -30,7 +30,7 @@ ssh pi 'sudo install -m 0644 -o root -g root /tmp/config.json /etc/contact/confi
 ```
 
 - `/etc/contact/config.json`에는 비밀이 없다. root 소유 0644 이고, 서비스는 `ProtectSystem=strict`라 읽기만 한다.
-- 알림(APNs/FCM) 비밀 파일은 S10에서 `LoadCredential=`로 넣는다(이 파일에 두지 않는다).
+- 알림(APNs/FCM) 비밀 파일은 이 파일에 두지 않는다. 경로만 적고 파일은 systemd `LoadCredential=`로 넣는다(아래 "알림 켜기" 절).
 
 ## 3. 시계 동기화 확인
 
@@ -56,7 +56,7 @@ curl -s http://127.0.0.1:8080/healthz      # ok
 
 - `DynamicUser=yes`: 고정 계정 없이 매번 임시 사용자로 돈다. 데이터는 `/var/lib/contact`(`StateDirectory=contact`, `StateDirectoryMode=0700`)에만 쓴다.
 - 로그: `journalctl -u contact-server`. 시작·종료, 청소 건수, 오류 종류만 남는다(IP·경로·ID·내용 없음).
-- 보호 설정: 서비스 파일은 시스템 호출을 허용 목록(`@system-service`에서 특권·자원 조정 호출을 뺌)으로 묶고, 같은 기계(`localhost`)와만 통신하게 한다. 막힌 호출은 서버를 죽이지 않고 "권한 없음"으로 돌려준다(`SystemCallErrorNumber=EPERM`). 설치 뒤 한 번 확인한다:
+- 보호 설정: 서비스 파일은 시스템 호출을 허용 목록(`@system-service`에서 특권·자원 조정 호출을 뺌)으로 묶고, 인터넷 주소(IPv4·IPv6)만 쓰게 한다. 나가는 IP 는 막지 않는다(알림이 Apple·Google 로 나가야 함 — 아래 "알림 켜기"). 막힌 호출은 서버를 죽이지 않고 "권한 없음"으로 돌려준다(`SystemCallErrorNumber=EPERM`). 설치 뒤 한 번 확인한다:
 
   ```sh
   systemd-analyze security contact-server            # 맨 아래 "Overall exposure level" 이 OK(낮은 숫자)인지
@@ -64,7 +64,7 @@ curl -s http://127.0.0.1:8080/healthz      # ok
   sudo ls -ld /var/lib/contact                       # drwx------ (0700)
   ```
 
-  무엇이 나오면 서비스를 멈추고 그 줄을 이슈로 남긴다. S10(알림 발송)에서 APNs·FCM로 나가는 연결이 생기면 `IPAddressAllow`·`IPAddressDeny` 두 줄을 풀어야 한다.
+  무엇이 나오면 서비스를 멈추고 그 줄을 이슈로 남긴다.
 
 ### 메모리 한도
 
@@ -107,6 +107,63 @@ curl -s  http://127.0.0.1:8080/.well-known/assetlinks.json
 - GET·HEAD만, 폴더 목록·리디렉트 없음, 숨김 파일(`.well-known` 제외)·퍼센트 인코딩 경로·마지막 항목이 심볼릭 링크인 경로는 404, 폴더 밖으로는 나갈 수 없음(`os.Root`, 폴더 안을 가리키는 중간 폴더 링크는 따라가므로 웹 폴더에 링크를 두지 않는다), HTML에는 CSP 헤더. 접속 로그는 남기지 않는다.
 - 서비스는 `ProtectSystem=strict`라 이 폴더를 읽기만 한다(쓰기 필요 없음).
 - 앱 빌드는 `CONTACT_WEB_BASE`를 비워 둔다(= `<서버 주소>/contact`). iOS는 `app/ios/Flutter/ContactLinks.xcconfig`의 `CONTACT_LINK_HOST`를 서버 호스트로(`docs/USER_TODO.md` 3).
+
+### 알림 켜기 (APNs·FCM, S10a — 선택)
+
+알림 설정이 하나도 없으면 알림은 꺼져 있다(앱은 열 때·실시간 연결로 메시지를 받는다). 켜려면 Apple Push 키(.p8)와 Firebase 서비스 계정 JSON 이 필요하다(`docs/USER_TODO.md` 4·5절). 두 파일은 **비밀번호와 같다**: 저장소·메신저에 올리지 않는다.
+
+1. 비밀 파일을 root 만 읽을 수 있게 둔다.
+
+   ```sh
+   sudo install -d -m 0700 /etc/contact/secrets
+   sudo install -m 0600 -o root -g root AuthKey_XXXXXXXXXX.p8 /etc/contact/secrets/apns.p8
+   sudo install -m 0600 -o root -g root service-account.json /etc/contact/secrets/fcm.json
+   ```
+
+2. 서비스에 넣는다(drop-in). `sudo systemctl edit contact-server` 로 열리는 편집기에 아래를 적고 저장한다.
+
+   ```ini
+   [Service]
+   LoadCredential=apns.p8:/etc/contact/secrets/apns.p8
+   LoadCredential=fcm.json:/etc/contact/secrets/fcm.json
+   ```
+
+   서비스는 `DynamicUser=yes`(매번 임시 사용자)라 root 소유 0600 파일을 직접 읽지 못한다. `LoadCredential`은 systemd 가 파일을 그 서비스만 읽을 수 있는 폴더(`$CREDENTIALS_DIRECTORY`)에 복사해 준다. 쓰지 않는 쪽(예: Android 만)은 그 줄을 빼고 config 에서도 그 값을 비운다. 서비스 파일 본문에는 이 줄을 넣지 않는다(없는 파일을 적으면 서비스가 아예 시작하지 않음).
+
+3. `/etc/contact/config.json` 에 값을 넣는다(경로는 꼭 `${CREDENTIALS_DIRECTORY}` 로 시작 — 서버가 이 글자만 그 폴더로 바꾼다).
+
+   ```json
+     "apns_key_path": "${CREDENTIALS_DIRECTORY}/apns.p8",
+     "apns_key_id": "XXXXXXXXXX",
+     "apns_team_id": "YYYYYYYYYY",
+     "apns_topic": "app.mie.contact",
+     "fcm_credentials_path": "${CREDENTIALS_DIRECTORY}/fcm.json",
+   ```
+
+   - APNs 네 값은 **모두 넣거나 모두 비운다**(일부만 있으면 시작하지 않음, 종료 코드 2 — 빠진 필드 이름을 알려 줌). Key ID·Team ID 는 영문 대문자·숫자 10자.
+   - FCM 은 `fcm_credentials_path` 하나면 된다. `fcm_project_id` 를 넣으면 JSON 의 `project_id` 와 같아야 한다.
+   - 비밀 파일은 일반 파일·64KiB 이하·다른 사용자 권한 없음이어야 한다(아니면 시작하지 않음). 서버는 시작할 때 한 번 읽는다: 파일을 바꾸면 `sudo systemctl restart contact-server`.
+   - 서비스 계정 JSON 의 `token_uri` 는 `https://oauth2.googleapis.com/token` 이어야 한다(서버는 그 값을 따라가지 않고 고정 주소를 쓴다).
+
+4. 다시 시작하고 확인한다.
+
+   ```sh
+   sudo systemctl daemon-reload
+   sudo systemctl restart contact-server
+   journalctl -u contact-server -b | grep '알림:'     # "알림: APNs 켬, FCM 켬"
+   ```
+
+- 서버가 나가는 곳은 코드에 박힌 `api.push.apple.com`(개발 빌드 앱은 `api.sandbox.push.apple.com`)·`fcm.googleapis.com`·`oauth2.googleapis.com` 뿐이다. 알림에는 내용·보낸 사람·ID 가 없다(PROTOCOL 3.5).
+- 로그 "알림 보내기 실패 종류=…": 종류 낱말(`apns_unregistered`·`fcm_rejected`·`oauth_failed`·`apns_timeout` 등)과 상태 코드·이유 낱말만 남는다(토큰·ID 없음, 같은 종류는 1분에 한 번). `oauth_failed`·`apns_rejected 상태=403` 이 계속 나오면 키·ID 값을 다시 확인한다.
+- **알림을 쓰지 않으면** 나가는 연결을 다시 막아도 된다: `sudo systemctl edit contact-server` 에
+
+  ```ini
+  [Service]
+  IPAddressAllow=localhost
+  IPAddressDeny=any
+  ```
+
+  (cloudflared 가 같은 기계에 있을 때. 알림을 켜면 이 두 줄을 지운다.)
 
 ## 5. Cloudflare Tunnel
 
