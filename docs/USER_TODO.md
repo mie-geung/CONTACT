@@ -27,7 +27,8 @@
 - ☐ 도메인 하나와 Cloudflare 계정, Cloudflare Tunnel 연결(서버 주소 예: `https://contact.<도메인>`).
 - ☐ 앱 릴리스 빌드에 서버 주소 넣기(`--dart-define=CONTACT_SERVER=…`).
 
-## 3. 웹 페이지 (GitHub Pages)
+## 3. 웹 페이지 (GitHub Pages 또는 서버 직접 제공)
+- ☐ 방법 고르기: A. GitHub Pages(아래 순서, 라즈베리파이가 꺼져도 안내가 보임) / B. 라즈베리파이 서버가 `-web-dir`로 `web/`을 직접 제공(공개 저장소 불필요, 웹 주소 = 서버 도메인). B면 앱 빌드의 `CONTACT_WEB_BASE`를 서버 주소로, AASA·assetlinks도 서버 도메인 기준. 아래는 A의 순서.
 - ☐ 공개 저장소 `mie-geung/mie-geung.github.io`(없으면 만들기)에 `web/contact/`를 `/contact/`로, `web/.well-known/`을 루트 `/.well-known/`으로 복사. (비공개 저장소 CONTACT는 무료 Pages를 못 씀. 공개 저장소 이름을 `contact`로 하면 비공개 `CONTACT`와 이름이 겹쳐 만들 수 없음.)
 - ☐ `.nojekyll` 파일을 저장소 루트에 둬야 `.well-known` 폴더가 올라감.
 - ☐ AASA에 Apple Team ID, assetlinks에 Play 앱 서명 인증서 SHA-256 넣기.

@@ -199,7 +199,7 @@ sig       64   Ed25519(R.sign_priv, "CONTACT-v1-card" || 위의 모든 바이트
 ### 5.2 주소 형식
 
 - 초대 링크·QR 모두: `https://mie-geung.github.io/contact/i/#` + b64u(card)
-  - `#` 뒤는 브라우저가 어떤 서버에도 보내지 않는다. 웹 페이지 주소는 설정값 `CONTACT_WEB_BASE`.
+  - `#` 뒤는 브라우저가 어떤 서버에도 보내지 않는다. 웹 페이지 주소는 설정값 `CONTACT_WEB_BASE`(기본 `https://mie-geung.github.io/contact`). 대안 B(서버가 `web/`을 직접 제공, PLAN 2.4)면 `https://<서버 도메인>/contact`. 앱은 이 값의 호스트·경로로 만든 주소만 초대 링크로 받아들인다.
 - 앱 직접 열기(웹 페이지의 "앱 열기" 버튼): `miecontact://i?c=` + b64u(card)
   - Android 웹 버튼은 `intent://i?c=<card>#Intent;scheme=miecontact;package=app.mie.contact;end` 로 우리 앱에만 전달(다른 앱이 같은 scheme을 가로채지 못하게).
 - 앱은 세 형식(https 링크, miecontact 링크, QR 글자)을 모두 같은 해석기로 읽는다. 그 밖의 주소는 무시.
