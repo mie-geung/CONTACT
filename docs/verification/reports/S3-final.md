@@ -32,3 +32,11 @@
 2. 검사(형식·분석·테스트)와 CI 초록 확인 뒤 다시 ④ 최종 검정.
 
 그 밖의 항목(a~f)은 위와 같이 통과했으므로 F1 만 고치면 된다.
+
+## F1 처리 결과 (②' 고침)
+
+- **고침**: `expiry_engine.dart` `reconcileKeys` 는 이제 "열쇠가 필요한 행"(SQL 조건 `messageNeedsKeySql` = `body IS NOT NULL OR photo_key IS NOT NULL`, `message_repo.dart`)만 보고 칸을 모으고, 열쇠가 없는 칸에서도 그런 행만 지운다(사진 파일 file_trash 옮기기도 같은 조건). outbox 는 늘 암호화하므로 그대로 칸 전체.
+- **같은 종류 빈틈 훑기**: 칸 열쇠 유무로 행을 지우는 곳은 `reconcileKeys` 하나뿐이다(`sweep` 은 `expires_at` 로만, `deleteByIds`·방/친구 지우기는 ID 로만, bootstrap 의 폴더 삭제는 `db_key` 를 잃었을 때의 설계된 초기화). 읽기(`MessageRepo._row`)는 내용 없는 행을 열쇠 없이도 돌려준다. 다만 열쇠 지우기 판단 `_bucketEmpty` 가 내용 없는 행까지 세어 쓸데없는 열쇠를 남기던 불일치가 있어 같은 조건으로 맞췄다(내용 없는 행만 남은 칸의 열쇠는 시작 때 지움, 행은 남김).
+- **테스트 추가** (`app/test/data/expiry_keys_test.dart`): `bodiless_row_kept_on_restart`(열쇠가 없는 칸의 내용 없는 행은 재시작 뒤에도 남고, 같은 칸의 내용 있는 행·outbox 는 열쇠가 없으면 지워지며, 만료 시각이 지나면 sweep 이 지움), `bodiless_only_bucket_orphan_key_removed`. 두 테스트 모두 고치기 전 코드에서는 실패함을 확인했다. 테스트 도우미 `draft(body: null)` 로 내용 없는 행을 만들 수 있게 했다.
+- **PROTOCOL 13장**: 시작 때 맞추기와 "칸 열쇠가 없는 행" 문장을 "암호화한 열이 있는 행"으로 고치고 내용 없는 표시 줄 규칙을 적었다((제안)).
+- 로컬 검사: 형식 0 변경, analyze 문제 없음, `flutter test` 175개 통과. 이어서 main(S1b 머지, `e2d65be`)을 합쳤다 — 결과는 이 PR 의 커밋·CI 참고.

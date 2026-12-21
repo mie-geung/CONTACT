@@ -92,6 +92,11 @@ class Message {
   String toString() => 'Message($id, $kind, …)';
 }
 
+/// 만료 칸 열쇠가 있어야 읽을 수 있는 메시지 행(암호화한 열이 하나라도 있는 행)을 고르는 SQL 조건.
+/// body·photo_key 가 둘 다 NULL 인 행(예: "연결됐어요"·스크린샷 같은 내용 없는 표시 줄)은
+/// 칸 열쇠를 만들지도 쓰지도 않으므로, 열쇠가 없다는 까닭으로 지우면 안 된다(S3 최종 검정 F1).
+const messageNeedsKeySql = '(body IS NOT NULL OR photo_key IS NOT NULL)';
+
 /// [where] 에 맞는 메시지의 사진 파일 이름을 file_trash 로 옮긴다(행 삭제와 같은 트랜잭션에서).
 Future<void> moveMessagePhotosToTrash(
   DatabaseExecutor txn,

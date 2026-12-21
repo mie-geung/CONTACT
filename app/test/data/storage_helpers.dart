@@ -114,7 +114,8 @@ bool containsBytes(List<int> hay, List<int> needle) {
 MessageDraft draft(
   String roomId, {
   required int expiresAt,
-  String body = 'hello',
+  // null 을 주면 내용 없는 표시 줄(body·photo_key 없음 — 칸 열쇠를 쓰지 않음).
+  String? body = 'hello',
   bool fromMe = false,
   String kind = 'text',
   String? photoName,
@@ -127,7 +128,7 @@ MessageDraft draft(
   kind: kind,
   expiresAt: expiresAt,
   status: fromMe ? 'sending' : 'received',
-  body: utf8.encode(body),
+  body: body == null ? null : utf8.encode(body),
   photoName: photoName,
   photoKey: photoKey,
 );

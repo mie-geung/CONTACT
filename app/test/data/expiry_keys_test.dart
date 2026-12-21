@@ -151,6 +151,86 @@ void main() {
     expect(r2.storage.mediaFile(photo)!.existsSync(), isFalse);
   });
 
+  test('bodiless_row_kept_on_restart', () async {
+    // S3 최종 검정 F1: 내용 없는 표시 줄(body·photo_key 가 둘 다 NULL)은 칸 열쇠를 쓰지 않으므로
+    // "칸 열쇠가 없다"는 까닭으로 지우면 안 된다. 사라지는 것은 만료 시각이 지났을 때뿐이다.
+    final env = await TestEnv.create();
+    addTearDown(env.dispose);
+    final r = await env.boot();
+    final f = await addFriend(r);
+    // 칸 b: 내용 있는 행 + 내용 없는 행 + outbox. 칸 c: 내용 없는 행만(열쇠가 만들어지지 않음).
+    final e = base + 3 * hourMs;
+    final b = expiryBucketOf(e);
+    final e2 = base + 6 * hourMs;
+    final c = expiryBucketOf(e2);
+    expect(c, isNot(b));
+    final withBody = await r.storage.messages.insert(
+      draft(f.roomId, expiresAt: e),
+    );
+    final markB = await r.storage.messages.insert(
+      draft(f.roomId, expiresAt: e, body: null, kind: 'connected'),
+    );
+    final markC = await r.storage.messages.insert(
+      draft(f.roomId, expiresAt: e2, body: null, kind: 'screenshot'),
+    );
+    await r.storage.outbox.insert(outboxDraft(f.roomId, expiresAt: e));
+    expect(env.secrets.peek('exp_$c'), isNull); // 내용 없는 행은 열쇠를 만들지 않는다
+    await env.shutdown(r);
+
+    // 1) 그냥 껐다 켜기: 아무것도 지워지지 않는다(칸 c 에 열쇠가 없어도).
+    var r2 = await env.boot();
+    var ids = (await r2.storage.messages.listByRoom(
+      f.roomId,
+    )).map((m) => m.id).toSet();
+    expect(ids, {withBody, markB, markC});
+    expect(await r2.storage.db.query('outbox'), hasLength(1));
+    // 열쇠가 필요한 행이 없는 칸은 목록 표에도 채우지 않는다.
+    final listed = await r2.storage.db.query('expiry_key_buckets');
+    expect(listed.map((x) => x['bucket']).toSet(), {b});
+    await env.shutdown(r2);
+
+    // 2) 칸 b 의 열쇠가 사라진 채 켜기: 그 칸의 암호화한 행(내용 있는 메시지·outbox)만 지우고
+    //    내용 없는 표시 줄은 남는다.
+    await env.secrets.delete('exp_$b');
+    r2 = await env.boot();
+    ids = (await r2.storage.messages.listByRoom(
+      f.roomId,
+    )).map((m) => m.id).toSet();
+    expect(ids, {markB, markC});
+    expect(await r2.storage.db.query('outbox'), isEmpty);
+    expect(await r2.storage.db.query('messages'), hasLength(2));
+
+    // 3) 시간 제한은 그대로: 만료 시각이 지나면 sweep 이 지운다.
+    env.advance(e2 - base);
+    await r2.engine.sweep();
+    expect(await r2.storage.db.query('messages'), isEmpty);
+  });
+
+  test('bodiless_only_bucket_orphan_key_removed', () async {
+    // 칸에 내용 없는 행만 남았고 열쇠가 있으면, 그 열쇠는 쓸 데가 없으므로 시작 때 지운다
+    // (행은 그대로 둔다). 지우는 판단과 "열쇠가 필요한 행" 기준이 같아야 한다.
+    final env = await TestEnv.create();
+    addTearDown(env.dispose);
+    final r = await env.boot();
+    final f = await addFriend(r);
+    final e = base + 3 * hourMs;
+    final b = expiryBucketOf(e);
+    final withBody = await r.storage.messages.insert(
+      draft(f.roomId, expiresAt: e),
+    );
+    final mark = await r.storage.messages.insert(
+      draft(f.roomId, expiresAt: e, body: null, kind: 'connected'),
+    );
+    await r.storage.messages.deleteByIds([withBody]);
+    await env.shutdown(r);
+    final r2 = await env.boot();
+    expect(env.secrets.peek('exp_$b'), isNull);
+    expect(await r2.storage.db.query('expiry_key_buckets'), isEmpty);
+    final list = await r2.storage.messages.listByRoom(f.roomId);
+    expect(list.map((m) => m.id), [mark]);
+    expect(list.single.body, isNull);
+  });
+
   test('key_read_error_rows_kept', () async {
     final env = await TestEnv.create();
     addTearDown(env.dispose);

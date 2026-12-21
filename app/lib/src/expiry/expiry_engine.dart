@@ -209,9 +209,11 @@ class ExpiryEngine {
     return r;
   }
 
+  // 칸 [bucket] 에 열쇠가 필요한 행(암호화한 열이 있는 행)이 하나도 없는가.
+  // 내용 없는 표시 줄(body·photo_key 가 둘 다 NULL)은 열쇠가 필요 없으므로 세지 않는다(S3 최종 검정 F1).
   Future<bool> _bucketEmpty(DatabaseExecutor? ex, int bucket) async {
     final rows = await (ex ?? _s.db).rawQuery(
-      'SELECT 1 FROM messages WHERE exp_bucket = ? '
+      'SELECT 1 FROM messages WHERE exp_bucket = ? AND $messageNeedsKeySql '
       'UNION ALL SELECT 1 FROM outbox WHERE exp_bucket = ? LIMIT 1',
       [bucket, bucket],
     );
@@ -247,14 +249,16 @@ class ExpiryEngine {
   /// 앱 시작 때 칸 열쇠와 DB 를 맞춘다(아직 아무것도 쓰기 전에 부른다).
   /// 1. 칸 목록 표에 있는데 짝 행이 없는 칸의 열쇠는 지운다(미래 칸도 — 시작 때는 아직 쓰는
   ///    일이 없으므로).
-  /// 2. 열쇠가 **없는** 칸의 행은 읽을 수 없으므로 지운다. 열쇠 읽기 오류인 칸은 그대로 둔다.
+  /// 2. 열쇠가 **없는** 칸의 행 중 암호화한 열이 있는 행(내용·사진 열쇠가 있는 메시지, 모든
+  ///    outbox 봉투)은 읽을 수 없으므로 지운다. 내용 없는 표시 줄은 열쇠가 필요 없어 남긴다
+  ///    (S3 최종 검정 F1). 열쇠 읽기 오류인 칸은 그대로 둔다.
   /// 3. 행과 열쇠가 다 있는데 목록 표에 빠진 칸은 표에 채운다.
   /// 보관함 전체 목록은 읽지 않는다(비밀 값이 모두 풀리므로, S3 넓은 검정 2번).
   Future<({int keys, int rows})> reconcileKeys() => _serial(() async {
     final known = await _s.expiryKeys.knownBuckets();
     final rowBuckets = {
       for (final r in await _s.db.rawQuery(
-        'SELECT exp_bucket AS b FROM messages '
+        'SELECT exp_bucket AS b FROM messages WHERE $messageNeedsKeySql '
         'UNION SELECT exp_bucket AS b FROM outbox',
       ))
         r['b'] as int,
@@ -280,12 +284,10 @@ class ExpiryEngine {
         continue; // 읽기 오류는 "없음"이 아니다: 지우지 않는다.
       }
       await _s.db.transaction((txn) async {
-        await moveMessagePhotosToTrash(txn, 'exp_bucket = ?', [b]);
-        rows += await txn.delete(
-          'messages',
-          where: 'exp_bucket = ?',
-          whereArgs: [b],
-        );
+        // 열쇠가 필요한 행만 지운다. 내용 없는 표시 줄은 열쇠 없이도 온전하므로 남긴다(F1).
+        const where = 'exp_bucket = ? AND $messageNeedsKeySql';
+        await moveMessagePhotosToTrash(txn, where, [b]);
+        rows += await txn.delete('messages', where: where, whereArgs: [b]);
         rows += await txn.delete(
           'outbox',
           where: 'exp_bucket = ?',
