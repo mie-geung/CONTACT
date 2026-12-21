@@ -81,6 +81,22 @@
 
 심각도별: 높음 0, **중간 1**(1번), 낮음 6(2~7번).
 
+## 처리 결과 (②' 고침, 커밋 65ef116)
+
+모두 고침(보류 0).
+
+| 번호 | 결과 | 무엇을 | 시험 |
+|---|---|---|---|
+| 1 | 고침 65ef116 | `_once`: 권한이 꺼져 있을 때만(전에 넣은 것이 있으면) DELETE. 허락된 채 토큰이 null 이면 아무것도 하지 않음(서버 토큰·저장 값 유지, 다음 앞으로 옴에 다시). PROTOCOL 3.5 앱 쪽·S10.md 문구 바꿈. | `push_registrar_keeps_server_token_on_transient_null`(새), `push_registrar_deletes_when_permission_off`(옛 `…deletes_when_token_gone` 대신), `push_registrar_failure_keeps_last`(DELETE 실패는 권한 끔으로), e2e `push_registrar_real_server`(잠깐 null → 요청 없음·값 유지, 권한 끔 → DELETE 204) |
+| 2 | 고침 65ef116 | `askIfNeeded`: 도는 중에 다시 불리면 `_askAgain` + 가장 새 판단 함수를 기억, 끝난 뒤(아직 안 물었으면) 한 번 더 판단. | `ask_rechecks_when_room_appears_during_check`(새) |
+| 3 | 고침 65ef116 (제안) | 토큰 받기를 `push_asked`(첫 친구 연결 뒤 묻기를 거침) 뒤로 묶음. 이미 허락된 기기는 첫 방이 생길 때 창 없이 "물음"으로 치고 바로 등록. 이미 방이 있는 사용자는 켤 때 묻기를 거치므로 그대로. 권한 끔 → DELETE 는 묻기와 무관하게 그대로. PROTOCOL 3.5·S10.md·매니페스트·`PushChannel.kt` 주석. | `push_registrar_waits_for_first_friend`(새), `no_token_before_first_friend_even_if_granted`(새, 앱 상태 기계), 기존 시험은 `push_asked` 를 미리 둔 상태로 |
+| 4 | 고침 65ef116 | `ci.yaml` 새 두 단계에도 `[ -z "$files" ]` → 실패. | `ci_manifest_checks_fail_when_no_manifest`(새, 세 곳 모두 확인) |
+| 5 | 고침 65ef116 | `PushService.kt`: `leftMs = minOf(ttlMs, sentTime + ttlMs − now)`(Long, Long), 주석·PROTOCOL 3.5. 네이티브는 컴파일 못 함 — 눈으로 형 확인(`ttl` Int × `1000L` → Long). | `android_push_service_rules` 글자 확인 고침 |
+| 6 | 고침 65ef116 | `syncIfReregistered()`: 마지막 PUT 뒤 등록 수가 늘었을 때만 `sync()`(아니면 네이티브·네트워크 호출 없음). `AppController` 가 앱이 뒤로 갈 때(`paused`/`hidden`) 부름. 가짜 API 에 `lastPushDevice`. | `push_registrar_resyncs_on_background_after_reregister`(새), `reregister_in_foreground_resyncs_on_background`(새) |
+| 7 | 고침 65ef116 | `_running` 을 `_loop` 의 `finally`(마지막 확인과 같은 동기 구간)에서 비움. `_asking` 도 같은 방식. 참고: Dart 는 async 함수 완료 시 `whenComplete` 듣개를 같은 흐름에서 부르므로 옛 코드에서도 시험으로 재현되지 않았다(이론상 틈) — 구조로 막고 시험은 회귀 방지용. | `push_registrar_sync_during_finish_is_not_lost`(새, 마이크로태스크 0~20단계 늦춘 호출 모두) |
+
+고친 뒤 로컬 검사(CI 결제 문제로 로컬에서): app gen-l10n 변경 없음·`dart format` 통과·`flutter analyze` 이상 없음·`flutter test` 458개 통과(19개 건너뜀), server `gofmt`·`go vet`·`go test -race` 통과, e2e(빈 포트 60115, `-web-dir web`) 19개 통과·서버 로그에 토큰 없음, web 7개 통과. Android/iOS 빌드는 여전히 미확인(USER_TODO 8절 "PR #12 Android/iOS 빌드 미확인").
+
 ## 참고(문제 아님)
 
 - `getToken` "권장 안 함" 설명(PROTOCOL·USER_TODO): FlutterFire 17.x 변경 기록에 "FID registration APIs" 가 있어 방향은 맞아 보이나, 판 번호(25.1)는 Maven 접속이 막혀 확인하지 못했다. `@Suppress` 는 경고가 없어도 무해.
