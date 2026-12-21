@@ -238,9 +238,9 @@ func TestNonceCacheBoundedAndExpires(t *testing.T) {
 	if add(4, now) {
 		t.Error("최근 값이 잊힘")
 	}
-	// 10분이 지나면 잊는다.
+	// NonceTTL(11분)이 지나면 잊는다.
 	if !add(4, now.Add(NonceTTL)) {
-		t.Error("10분 뒤에도 기억함")
+		t.Error("NonceTTL 뒤에도 기억함")
 	}
 	if c.Len() != 1 {
 		t.Errorf("만료 뒤 개수 = %d", c.Len())

@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"os/signal"
+	"sync"
 	"syscall"
 	"time"
 
@@ -23,6 +24,49 @@ import (
 
 // 종료 신호를 받은 뒤 처리 중인 요청을 기다려 주는 최대 시간.
 const shutdownTimeout = 10 * time.Second
+
+// 강제 종료 뒤 아직 도는 처리 함수가 끝나기를 DB 닫기 전에 기다리는 최대 시간.
+const inflightWait = 5 * time.Second
+
+// inflightCounter 는 지금 처리 중인 요청 수를 센다.
+type inflightCounter struct {
+	mu sync.Mutex
+	n  int
+}
+
+// wrap 은 h 를 감싸 처리 중인 동안 수를 하나 올린다(panic 이 나도 defer 로 내림).
+func (c *inflightCounter) wrap(h http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		c.mu.Lock()
+		c.n++
+		c.mu.Unlock()
+		defer func() {
+			c.mu.Lock()
+			c.n--
+			c.mu.Unlock()
+		}()
+		h.ServeHTTP(w, r)
+	})
+}
+
+// count 는 지금 처리 중인 요청 수다.
+func (c *inflightCounter) count() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.n
+}
+
+// wait 는 처리 중인 요청이 0 이 될 때까지 timeout 까지 기다린다(10ms 간격으로 확인). 0 이 되면 true.
+func (c *inflightCounter) wait(timeout time.Duration) bool {
+	deadline := time.Now().Add(timeout)
+	for c.count() > 0 {
+		if time.Now().After(deadline) {
+			return false
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	return true
+}
 
 // errUsage 는 플래그·주소·설정 파일이 잘못됐다는 뜻이다(종료 코드 2).
 var errUsage = config.ErrUsage
@@ -128,6 +172,10 @@ func runWith(ctx context.Context, args []string, stdout, stderr io.Writer, opts 
 		if err := config.EnsureDir(dir); err != nil {
 			return err
 		}
+		if config.LooseDir(dir) {
+			// 경로는 찍지 않는다(설정 값이라 비밀은 아니지만 로그에는 시작·종료 문구만 둔다).
+			logger.Warn("경고: DB 또는 blob 폴더를 다른 사용자가 읽을 수 있습니다. chmod 700 을 권합니다(systemd 는 StateDirectoryMode=0700).")
+		}
 	}
 
 	ctx, stop := signal.NotifyContext(ctx, syscall.SIGINT, syscall.SIGTERM)
@@ -160,15 +208,19 @@ func runWith(ctx context.Context, args []string, stdout, stderr io.Writer, opts 
 
 	cleaner := &store.Cleaner{Store: st, Clock: clk, Log: logger}
 	handler := api.New(api.Config{
-		Clock:          clk,
-		Store:          st,
-		Log:            logger,
-		TrustCFHeader:  cfg.TrustCFHeader,
-		Limits:         limitsFrom(cfg),
-		MaxDevices:     cfg.MaxDevices,
-		DiskLimitBytes: cfg.DiskLimitBytes,
+		Clock:           clk,
+		Store:           st,
+		Log:             logger,
+		TrustCFHeader:   cfg.TrustCFHeader,
+		Limits:          limitsFrom(cfg),
+		MaxDevices:      cfg.MaxDevices,
+		DiskLimitBytes:  cfg.DiskLimitBytes,
+		MaxPendingBytes: cfg.MaxPendingBytes,
 	})
-	srv := newServer(handler, fixedErrorLog(logger))
+	// 처리 중인 요청 수를 센다: 강제 종료(srv.Close)는 처리 함수가 끝나기를 기다리지 않으므로
+	// DB 를 닫기 전에 따로 기다린다(S1a 넓은 검정 10번).
+	inflight := &inflightCounter{}
+	srv := newServer(inflight.wrap(handler), fixedErrorLog(logger))
 
 	cleanCtx, stopCleaner := context.WithCancel(context.WithoutCancel(ctx))
 	cleanerDone := make(chan struct{})
@@ -204,6 +256,9 @@ func runWith(ctx context.Context, args []string, stdout, stderr io.Writer, opts 
 	if err := <-serveErr; err != nil && !errors.Is(err, http.ErrServerClosed) && shutdownErr == nil {
 		shutdownErr = fmt.Errorf("서버 오류: %w", err)
 	}
+	if !inflight.wait(inflightWait) {
+		logger.Warn("종료 단계: 끝나지 않은 요청이 남은 채로 DB 를 닫음")
+	}
 	stopCleaning()
 	logger.Info("종료 단계", "step", "청소 멈춤")
 	if err := closeStore(); err != nil {
@@ -229,6 +284,10 @@ func limitsFrom(c config.Config) api.Limits {
 		Claim:             ratelimit.Rule{Count: c.RateClaimsPerHour, Window: time.Hour},
 		Signed:            ratelimit.Rule{Count: c.RateSignedPerMinute, Window: time.Minute},
 		ConcurrentPerIP:   c.MaxConcurrentPerIP,
+		RegisterIP48:      ratelimit.Rule{Count: c.RateDevicesPerHour48, Window: time.Hour},
+		RegisterGlobal:    ratelimit.Rule{Count: c.RateDevicesTotalPerHour, Window: time.Hour},
+		EnvelopeBytesIP:   ratelimit.Rule{Count: c.RateEnvelopeBytesPerHour, Window: time.Hour},
+		EnvelopeBytesIP48: ratelimit.Rule{Count: c.RateEnvelopeBytesPerHour48, Window: time.Hour},
 	}
 }
 

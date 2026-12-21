@@ -70,6 +70,11 @@ func Open(ctx context.Context, path string) (*Store, error) {
 	if err := f.Close(); err != nil {
 		return nil, fmt.Errorf("DB 파일 닫기: %w", err)
 	}
+	// 이미 있던 파일(백업 복원·손으로 복사)이 0644 등이면 0600 으로 고친다.
+	// SQLite 는 -wal·-shm 을 DB 파일 권한대로 만들므로 DB 를 먼저 고치고, 이미 있는 -wal·-shm 도 고친다(S1a 넓은 검정 7번).
+	if err := tightenFileModes(path); err != nil {
+		return nil, err
+	}
 	w, err := sql.Open("sqlite", dsn(path, false))
 	if err != nil {
 		return nil, fmt.Errorf("DB 열기: %w", err)
@@ -95,6 +100,28 @@ func Open(ctx context.Context, path string) (*Store, error) {
 		return nil, fmt.Errorf("읽기 DB 확인: %w", err)
 	}
 	return s, nil
+}
+
+// tightenFileModes 는 DB·-wal·-shm 파일 중 있는 것의 권한에 그룹·기타 비트가 있으면 0600 으로 바꾼다.
+func tightenFileModes(path string) error {
+	for _, p := range []string{path, path + "-wal", path + "-shm"} {
+		fi, err := os.Stat(p)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return fmt.Errorf("DB 파일 권한 확인: %w", err)
+		}
+		if !fi.Mode().IsRegular() {
+			return fmt.Errorf("DB 파일 %s 가 보통 파일이 아닙니다", p)
+		}
+		if fi.Mode().Perm()&0o077 != 0 {
+			if err := os.Chmod(p, 0o600); err != nil {
+				return fmt.Errorf("DB 파일 권한을 0600 으로 바꿀 수 없습니다: %w", err)
+			}
+		}
+	}
+	return nil
 }
 
 // Path 는 DB 파일 경로다.

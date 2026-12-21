@@ -53,12 +53,14 @@ func (c *Cleaner) CleanupOnce(ctx context.Context, now time.Time) (CleanupResult
 
 	day := Day(now)
 	if !c.purgedOnce || day != c.lastPurgeDay {
-		ids, err := c.Store.InactiveDevices(ctx, day-InactiveDays)
+		before := day - InactiveDays
+		ids, err := c.Store.InactiveDevices(ctx, before)
 		if err != nil {
 			return res, err
 		}
 		for _, id := range ids {
-			deleted, blobIDs, err := c.Store.DeleteDevice(ctx, id)
+			// 고른 뒤 그 사이 활동한 기기는 지우지 않는다(트랜잭션 안에서 다시 확인).
+			deleted, blobIDs, err := c.Store.DeleteInactiveDevice(ctx, id, before)
 			if err != nil {
 				return res, err
 			}

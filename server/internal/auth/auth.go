@@ -1,7 +1,7 @@
 // Package auth 는 요청 서명(PROTOCOL 4장)과 배달 토큰(2·3.2장)을 확인한다.
 //
 // 서명 확인 순서(4.2): 헤더 형식 → 시각 차이 ≤ 5분 → 기기 찾기(등록 요청 제외) → 서명 검증
-// → (기기, nonce) 재사용 검사 후 기록. 서명을 확인하기 전에는 nonce 를 기록하지 않는다
+// → (기기, nonce) 재사용 검사 → (서버가 기기당 제한) → nonce 기록. 서명을 확인하기 전에는 nonce 를 기록하지 않는다
 // (아무나 쓰레기 nonce 로 캐시를 채우지 못하게).
 package auth
 
@@ -153,9 +153,17 @@ func (v *Verifier) Precheck(r *http.Request, now time.Time) (Headers, error) {
 	return h, nil
 }
 
-// Verify 는 서명을 pub 으로 검증하고, 맞으면 (기기, nonce)를 기록한다.
-// 같은 (기기, nonce)가 10분 안에 이미 쓰였으면 ErrReplay.
+// Verify 는 VerifySignature 와 RecordNonce 를 이어서 한다(사이에 할 일이 없는 등록 요청용).
 func (v *Verifier) Verify(h Headers, r *http.Request, body []byte, pub []byte, now time.Time) error {
+	if err := v.VerifySignature(h, r, body, pub, now); err != nil {
+		return err
+	}
+	return v.RecordNonce(h, now)
+}
+
+// VerifySignature 는 서명을 pub 으로 검증하고, (기기, nonce)가 이미 쓰였는지 본다(기록은 하지 않음).
+// 이미 쓰였으면 ErrReplay.
+func (v *Verifier) VerifySignature(h Headers, r *http.Request, body []byte, pub []byte, now time.Time) error {
 	if len(pub) != ed25519.PublicKeySize {
 		return ErrBadSignature
 	}
@@ -163,6 +171,17 @@ func (v *Verifier) Verify(h Headers, r *http.Request, body []byte, pub []byte, n
 	if !ed25519.Verify(ed25519.PublicKey(pub), msg, h.Sig) {
 		return ErrBadSignature
 	}
+	if v.Nonces.Seen(h.DeviceID, h.Nonce, now) {
+		return ErrReplay
+	}
+	return nil
+}
+
+// RecordNonce 는 (기기, nonce)를 기록한다. VerifySignature 가 통과한 뒤에만 부른다.
+// 그 사이 같은 nonce 가 먼저 기록됐으면(동시에 온 재전송) ErrReplay.
+// 서버는 기기당 요청 제한(429)을 VerifySignature 와 이것 사이에 둔다: 429 로 거절한 요청은
+// nonce 를 기록하지 않아 캐시가 부풀지 않는다(S1a 넓은 검정 5번).
+func (v *Verifier) RecordNonce(h Headers, now time.Time) error {
 	if !v.Nonces.Add(h.DeviceID, h.Nonce, now) {
 		return ErrReplay
 	}

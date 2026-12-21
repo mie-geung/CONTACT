@@ -58,10 +58,26 @@ const (
 	KindIP     byte = 'i'
 	KindDevice byte = 'd'
 	KindTo     byte = 't'
+	KindIP48   byte = 'w' // IPv6 /48 묶음
 )
+
+// GlobalKey 는 서버 전체를 한 열쇠로 셀 때 쓰는 열쇠다.
+const GlobalKey = "*"
 
 // IPKey 는 IP 를 HMAC 열쇠로 바꾼다.
 func (k *Keyer) IPKey(ip netip.Addr) string { return k.Key(KindIP, IPGroup(ip)) }
+
+// IPKey48 은 IPv6 의 앞 48비트(/48) 묶음 열쇠다. 한 사람(한 회선)이 /48 을 통째로 받는 일이 흔해서
+// /64 를 바꿔 가며 한도를 피하지 못하게 두 번째 한도에 쓴다(S1a 넓은 검정 2·3번).
+// IPv4(와 IPv4-mapped)는 /48 묶음이 없으므로 ok=false.
+func (k *Keyer) IPKey48(ip netip.Addr) (key string, ok bool) {
+	ip = ip.Unmap().WithZone("")
+	if !ip.Is6() {
+		return "", false
+	}
+	b := ip.As16()
+	return k.Key(KindIP48, append([]byte{6}, b[:6]...)), true
+}
 
 // IPGroup 은 한 사람으로 셀 IP 묶음이다: IPv4 는 4바이트 그대로, IPv6 는 앞 64비트(/64).
 // IPv4-mapped IPv6(::ffff:1.2.3.4)는 IPv4 로 본다.
@@ -139,7 +155,15 @@ func NewLimiter(rule Rule, maxKeys int) *Limiter {
 }
 
 // Allow 는 열쇠 key 로 한 번 쓸 수 있으면 true. 안 되면 false 와 다시 해 볼 때까지 기다릴 초(1 이상).
-func (l *Limiter) Allow(key string, now time.Time) (bool, int) {
+func (l *Limiter) Allow(key string, now time.Time) (bool, int) { return l.AllowN(key, 1, now) }
+
+// AllowN 은 토큰 n 개(예: 바이트 수)를 한꺼번에 쓴다. n 이 한도보다 크면 한도만큼으로 본다
+// (가득 찬 버킷이면 언제나 한 번은 통과).
+func (l *Limiter) AllowN(key string, n int64, now time.Time) (bool, int) {
+	need := float64(n)
+	if need < 1 {
+		need = 1
+	}
 	ns := now.UnixNano()
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -161,12 +185,24 @@ func (l *Limiter) Allow(key string, now time.Time) (bool, int) {
 		b = &bucket{tokens: l.capacity, last: ns}
 		l.buckets[key] = b
 	}
+	need = math.Min(need, l.capacity)
 	l.refill(b, ns)
-	if b.tokens >= 1 {
-		b.tokens--
+	if b.tokens >= need {
+		b.tokens -= need
 		return true, 0
 	}
-	return false, l.retryAfter(b.tokens)
+	return false, l.retryAfterN(b.tokens, need)
+}
+
+// Refund 는 AllowN 으로 쓴 토큰 n 개를 돌려준다(한도까지만). 여러 단계 한도 중 뒤 단계가 거절했을 때
+// 앞 단계에서 쓴 몫을 되돌리는 데 쓴다. 열쇠가 표에 없으면(그 사이 비워짐) 아무것도 하지 않는다.
+func (l *Limiter) Refund(key string, n int64) {
+	need := math.Min(math.Max(float64(n), 1), l.capacity)
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if b, ok := l.buckets[key]; ok {
+		b.tokens = math.Min(l.capacity, b.tokens+need)
+	}
 }
 
 // Len 은 지금 기억하는 열쇠 수다(테스트용).
@@ -195,8 +231,11 @@ func (l *Limiter) sweep(ns int64) {
 }
 
 // retryAfter 는 토큰 하나가 찰 때까지의 초(올림, 최소 1)다.
-func (l *Limiter) retryAfter(tokens float64) int {
-	need := 1 - tokens
+func (l *Limiter) retryAfter(tokens float64) int { return l.retryAfterN(tokens, 1) }
+
+// retryAfterN 은 토큰 want 개가 찰 때까지의 초(올림, 최소 1, 최대 하루)다.
+func (l *Limiter) retryAfterN(tokens, want float64) int {
+	need := want - tokens
 	if need < 0 {
 		need = 0
 	}

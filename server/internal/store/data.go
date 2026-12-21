@@ -116,11 +116,26 @@ func (s *Store) Push(ctx context.Context, id []byte) (kind, token string, err er
 // DeleteDevice 는 기기와 관련된 모든 행(받을 봉투·받을 blob 행·만든 초대·알림 토큰)을 한 트랜잭션으로 지운다.
 // blob 파일은 트랜잭션 밖에서 지워야 하므로(S1b) 지운 blob ID 를 돌려준다.
 func (s *Store) DeleteDevice(ctx context.Context, id []byte) (deleted bool, blobIDs [][]byte, err error) {
+	return s.deleteDevice(ctx, id, nil)
+}
+
+// deleteDevice 는 기기를 지운다. beforeDay 가 있으면 last_seen_day < *beforeDay 일 때만 지운다.
+func (s *Store) deleteDevice(ctx context.Context, id []byte, beforeDay *int64) (deleted bool, blobIDs [][]byte, err error) {
 	tx, err := s.w.BeginTx(ctx, nil)
 	if err != nil {
 		return false, nil, err
 	}
 	defer tx.Rollback()
+	if beforeDay != nil {
+		var one int
+		err := tx.QueryRowContext(ctx, `SELECT 1 FROM devices WHERE id = ? AND last_seen_day < ?`, id, *beforeDay).Scan(&one)
+		if errors.Is(err, sql.ErrNoRows) {
+			return false, nil, nil // 그 사이 활동했거나 이미 없음
+		}
+		if err != nil {
+			return false, nil, err
+		}
+	}
 	rows, err := tx.QueryContext(ctx, `SELECT id FROM blobs WHERE to_id = ?`, id)
 	if err != nil {
 		return false, nil, err
@@ -159,6 +174,13 @@ func (s *Store) DeleteDevice(ctx context.Context, id []byte) (deleted bool, blob
 	return n > 0, blobIDs, nil
 }
 
+// DeleteInactiveDevice 는 기기가 아직도 오래 안 쓴 상태(last_seen_day < beforeDay)일 때만 DeleteDevice 와 같이 지운다.
+// 청소가 InactiveDevices 로 고른 뒤 그 사이 기기가 요청을 해서 last_seen_day 가 바뀌었으면 지우지 않는다
+// (같은 트랜잭션 안에서 다시 확인 — S1a 넓은 검정 8번).
+func (s *Store) DeleteInactiveDevice(ctx context.Context, id []byte, beforeDay int64) (deleted bool, blobIDs [][]byte, err error) {
+	return s.deleteDevice(ctx, id, &beforeDay)
+}
+
 // InactiveDevices 는 last_seen_day 가 beforeDay 보다 이른 기기 ID 를 돌려준다.
 func (s *Store) InactiveDevices(ctx context.Context, beforeDay int64) ([][]byte, error) {
 	rows, err := s.r.QueryContext(ctx, `SELECT id FROM devices WHERE last_seen_day < ?`, beforeDay)
@@ -190,9 +212,11 @@ type Envelope struct {
 }
 
 // InsertEnvelope 는 봉투를 저장하고 seq 를 돌려준다.
-// 받는 기기가 없으면(그 사이 지워짐) ErrUnknownRecipient, 살아 있는 대기 봉투가 maxPending 개면 ErrMailboxFull,
+// 받는 기기가 없으면(그 사이 지워짐) ErrUnknownRecipient, 살아 있는 대기 봉투가 maxPending 개이거나
+// 대기 봉투 body 합계 + 이번 body 가 maxPendingBytes 를 넘으면 ErrMailboxFull,
 // 그다음 diskFull(부르는 쪽이 트랜잭션 밖에서 잰 디스크 한도 초과)이면 ErrServerFull — 이 순서(PROTOCOL 3.2).
-func (s *Store) InsertEnvelope(ctx context.Context, to, id, body []byte, serverTS, expiresAt int64, maxPending int, diskFull bool) (int64, error) {
+// maxPendingBytes ≤ 0 이면 바이트 한도를 보지 않는다.
+func (s *Store) InsertEnvelope(ctx context.Context, to, id, body []byte, serverTS, expiresAt int64, maxPending int, maxPendingBytes int64, diskFull bool) (int64, error) {
 	tx, err := s.w.BeginTx(ctx, nil)
 	if err != nil {
 		return 0, err
@@ -206,11 +230,16 @@ func (s *Store) InsertEnvelope(ctx context.Context, to, id, body []byte, serverT
 	if err != nil {
 		return 0, err
 	}
+	// 개수와 body 바이트 합계를 함께 센다(length() 는 BLOB 내용을 읽지 않고 크기만 본다).
 	var n int
-	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM envelopes WHERE to_id = ? AND expires_at > ?`, to, serverTS).Scan(&n); err != nil {
+	var pendingBytes int64
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*), COALESCE(SUM(length(body)), 0) FROM envelopes WHERE to_id = ? AND expires_at > ?`, to, serverTS).Scan(&n, &pendingBytes); err != nil {
 		return 0, err
 	}
 	if n >= maxPending {
+		return 0, ErrMailboxFull
+	}
+	if maxPendingBytes > 0 && pendingBytes+int64(len(body)) > maxPendingBytes {
 		return 0, ErrMailboxFull
 	}
 	if diskFull {
@@ -229,7 +258,9 @@ func (s *Store) InsertEnvelope(ctx context.Context, to, id, body []byte, serverT
 
 // FetchEnvelopes 는 받는 사람 to 의 살아 있는 봉투를 seq > after 부터 limit 개 돌려준다.
 // more 는 그 뒤에 더 있는지다.
-func (s *Store) FetchEnvelopes(ctx context.Context, to []byte, after int64, limit int, now int64) ([]Envelope, bool, error) {
+// maxBytes > 0 이면 body 합계가 maxBytes 를 넘지 않을 만큼만 담는다(첫 봉투 하나는 크기와 상관없이 담음).
+// 남은 것이 있으면 more=true — 한 번의 가져오기가 메모리를 크게 잡지 않게(S1a 넓은 검정 1번).
+func (s *Store) FetchEnvelopes(ctx context.Context, to []byte, after int64, limit int, now int64, maxBytes int64) ([]Envelope, bool, error) {
 	rows, err := s.r.QueryContext(ctx,
 		`SELECT seq, id, body, server_ts, expires_at FROM envelopes
 		 WHERE to_id = ? AND seq > ? AND expires_at > ?
@@ -238,8 +269,9 @@ func (s *Store) FetchEnvelopes(ctx context.Context, to []byte, after int64, limi
 		return nil, false, err
 	}
 	defer rows.Close()
-	out := make([]Envelope, 0, limit)
+	out := make([]Envelope, 0, min(limit, 16))
 	more := false
+	var total int64
 	for rows.Next() {
 		if len(out) == limit {
 			more = true
@@ -249,6 +281,11 @@ func (s *Store) FetchEnvelopes(ctx context.Context, to []byte, after int64, limi
 		if err := rows.Scan(&e.Seq, &e.ID, &e.Body, &e.ServerTS, &e.ExpiresAt); err != nil {
 			return nil, false, err
 		}
+		if maxBytes > 0 && len(out) > 0 && total+int64(len(e.Body)) > maxBytes {
+			more = true // 이번 봉투는 다음 페이지로
+			break
+		}
+		total += int64(len(e.Body))
 		out = append(out, e)
 	}
 	return out, more, rows.Err()

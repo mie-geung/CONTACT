@@ -124,7 +124,7 @@ func TestDBFilePermissions(t *testing.T) {
 	s := openTest(t)
 	ctx := context.Background()
 	to := addDevice(t, s, 1)
-	if _, err := s.InsertEnvelope(ctx, to, rnd(16), rnd(100), 1, 2, 10, false); err != nil {
+	if _, err := s.InsertEnvelope(ctx, to, rnd(16), rnd(100), 1, 2, 10, 0, false); err != nil {
 		t.Fatal(err)
 	}
 	for _, suf := range []string{"", "-wal", "-shm"} {
@@ -143,20 +143,20 @@ func TestSeqNeverReused(t *testing.T) {
 	ctx := context.Background()
 	to := addDevice(t, s, 1)
 	id1 := rnd(16)
-	seq1, err := s.InsertEnvelope(ctx, to, id1, []byte("a"), 1, 100, 10, false)
+	seq1, err := s.InsertEnvelope(ctx, to, id1, []byte("a"), 1, 100, 10, 0, false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	seq2, _ := s.InsertEnvelope(ctx, to, rnd(16), []byte("b"), 1, 100, 10, false)
+	seq2, _ := s.InsertEnvelope(ctx, to, rnd(16), []byte("b"), 1, 100, 10, 0, false)
 	// 가장 큰 번호를 지운 뒤에도 그 번호를 다시 쓰지 않는다(AUTOINCREMENT).
 	if _, err := s.AckEnvelopes(ctx, to, [][]byte{id1}); err != nil {
 		t.Fatal(err)
 	}
-	all, _, _ := s.FetchEnvelopes(ctx, to, 0, 10, 0)
+	all, _, _ := s.FetchEnvelopes(ctx, to, 0, 10, 0, 0)
 	if _, err := s.AckEnvelopes(ctx, to, [][]byte{all[0].ID}); err != nil {
 		t.Fatal(err)
 	}
-	seq3, _ := s.InsertEnvelope(ctx, to, rnd(16), []byte("c"), 1, 100, 10, false)
+	seq3, _ := s.InsertEnvelope(ctx, to, rnd(16), []byte("c"), 1, 100, 10, 0, false)
 	if !(seq1 < seq2 && seq2 < seq3) {
 		t.Fatalf("seq 재사용: %d %d %d", seq1, seq2, seq3)
 	}
@@ -167,18 +167,18 @@ func TestMailboxCountsOnlyLive(t *testing.T) {
 	ctx := context.Background()
 	to := addDevice(t, s, 1)
 	for i := 0; i < 3; i++ {
-		if _, err := s.InsertEnvelope(ctx, to, rnd(16), []byte("x"), 10, 20, 3, false); err != nil {
+		if _, err := s.InsertEnvelope(ctx, to, rnd(16), []byte("x"), 10, 20, 3, 0, false); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if _, err := s.InsertEnvelope(ctx, to, rnd(16), []byte("x"), 10, 20, 3, false); !errors.Is(err, ErrMailboxFull) {
+	if _, err := s.InsertEnvelope(ctx, to, rnd(16), []byte("x"), 10, 20, 3, 0, false); !errors.Is(err, ErrMailboxFull) {
 		t.Fatalf("err = %v", err)
 	}
 	// 만료된 것은 세지 않는다(청소 전이라도).
-	if _, err := s.InsertEnvelope(ctx, to, rnd(16), []byte("x"), 20, 30, 3, false); err != nil {
+	if _, err := s.InsertEnvelope(ctx, to, rnd(16), []byte("x"), 20, 30, 3, 0, false); err != nil {
 		t.Fatalf("만료 뒤에도 가득 참: %v", err)
 	}
-	if _, err := s.InsertEnvelope(ctx, rnd(16), rnd(16), []byte("x"), 1, 2, 3, false); !errors.Is(err, ErrUnknownRecipient) {
+	if _, err := s.InsertEnvelope(ctx, rnd(16), rnd(16), []byte("x"), 1, 2, 3, 0, false); !errors.Is(err, ErrUnknownRecipient) {
 		t.Fatalf("없는 기기 = %v", err)
 	}
 }
@@ -190,8 +190,8 @@ func TestCleanupDeletesExpiredEnvelopes(t *testing.T) {
 	c := &Cleaner{Store: s, Clock: fc}
 	to := addDevice(t, s, Day(t0))
 	now := t0.UnixMilli()
-	s.InsertEnvelope(ctx, to, rnd(16), []byte("a"), now, now+3_600_000, 10, false)
-	s.InsertEnvelope(ctx, to, rnd(16), []byte("b"), now, now+86_400_000, 10, false)
+	s.InsertEnvelope(ctx, to, rnd(16), []byte("a"), now, now+3_600_000, 10, 0, false)
+	s.InsertEnvelope(ctx, to, rnd(16), []byte("b"), now, now+86_400_000, 10, 0, false)
 	if res, err := c.CleanupOnce(ctx, fc.Now()); err != nil || res.Envelopes != 0 {
 		t.Fatalf("res=%+v err=%v", res, err)
 	}
@@ -238,7 +238,7 @@ func TestInactiveDevicePurgedAfter90Days(t *testing.T) {
 	old := addDevice(t, s, today-91)
 	edge := addDevice(t, s, today-90)
 	fresh := addDevice(t, s, today)
-	s.InsertEnvelope(ctx, old, rnd(16), []byte("x"), t0.UnixMilli(), t0.UnixMilli()+3_600_000, 10, false)
+	s.InsertEnvelope(ctx, old, rnd(16), []byte("x"), t0.UnixMilli(), t0.UnixMilli()+3_600_000, 10, 0, false)
 	res, err := c.CleanupOnce(ctx, fc.Now())
 	if err != nil || res.Devices != 1 {
 		t.Fatalf("res=%+v err=%v", res, err)
@@ -268,8 +268,8 @@ func TestDeleteDeviceRemovesEverything(t *testing.T) {
 	ctx := context.Background()
 	me := addDevice(t, s, 1)
 	other := addDevice(t, s, 1)
-	s.InsertEnvelope(ctx, me, rnd(16), []byte("x"), 1, 100, 10, false)
-	s.InsertEnvelope(ctx, other, rnd(16), []byte("y"), 1, 100, 10, false)
+	s.InsertEnvelope(ctx, me, rnd(16), []byte("x"), 1, 100, 10, 0, false)
+	s.InsertEnvelope(ctx, other, rnd(16), []byte("y"), 1, 100, 10, 0, false)
 	s.SetPush(ctx, me, "fcm", "tok")
 	blobID := rnd(16)
 	if err := s.insertBlobRow(ctx, blobID, me, 10, 100); err != nil {
@@ -308,10 +308,10 @@ func TestNoTraceAfterAck(t *testing.T) {
 	small := bytes.Repeat([]byte("SECRET-SMALL-"), 10)
 	big := bytes.Repeat([]byte("SECRET-BIG-PAYLOAD-"), 3500) // 약 66KB
 	idS, idB := rnd(16), rnd(16)
-	if _, err := s.InsertEnvelope(ctx, to, idS, small, 1, 100, 10, false); err != nil {
+	if _, err := s.InsertEnvelope(ctx, to, idS, small, 1, 100, 10, 0, false); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.InsertEnvelope(ctx, to, idB, big, 1, 100, 10, false); err != nil {
+	if _, err := s.InsertEnvelope(ctx, to, idB, big, 1, 100, 10, 0, false); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.Checkpoint(ctx); err != nil { // 내용이 DB 파일 본체에 들어가게

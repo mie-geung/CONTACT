@@ -44,6 +44,12 @@ type Config struct {
 	RateClaimsPerHour           int `json:"rate_claims_per_hour"`
 	RateSignedPerMinute         int `json:"rate_signed_per_minute"`
 	MaxConcurrentPerIP          int `json:"max_concurrent_per_ip"`
+	// S1a 넓은 검정 2·3번에서 보탬(제안).
+	RateDevicesPerHour48       int   `json:"rate_devices_per_hour_48"`        // IPv6 /48 묶음당
+	RateDevicesTotalPerHour    int   `json:"rate_devices_total_per_hour"`     // 서버 전체
+	RateEnvelopeBytesPerHour   int   `json:"rate_envelope_bytes_per_hour"`    // IP(/64)당 body 바이트
+	RateEnvelopeBytesPerHour48 int   `json:"rate_envelope_bytes_per_hour_48"` // IPv6 /48 묶음당 body 바이트
+	MaxPendingBytes            int64 `json:"max_pending_bytes"`               // 받는 사람별 대기 body 합계
 
 	// [S10 자리] 알림 발송 자격 증명. 지금은 읽기만 한다(빈 값 허용).
 	APNSKeyPath        string `json:"apns_key_path"`
@@ -71,6 +77,11 @@ func Default() Config {
 		RateClaimsPerHour:           20,
 		RateSignedPerMinute:         300,
 		MaxConcurrentPerIP:          20,
+		RateDevicesPerHour48:        30,
+		RateDevicesTotalPerHour:     1_000,
+		RateEnvelopeBytesPerHour:    32 << 20,  // 32MiB
+		RateEnvelopeBytesPerHour48:  128 << 20, // 128MiB
+		MaxPendingBytes:             64 << 20,  // 64MiB
 	}
 }
 
@@ -145,6 +156,12 @@ func (c Config) Validate() error {
 	if err := checkAddr(c.Addr); err != nil {
 		return err
 	}
+	// CF-Connecting-IP 를 믿는 것은 Cloudflare Tunnel(cloudflared)만 이 포트에 붙을 수 있을 때만 안전하다.
+	// 루프백이 아닌 주소에서 받으면 누구나 바로 붙어 헤더를 바꿔 IP 제한을 모두 피하므로 시작하지 않는다
+	// (S1a 넓은 검정 9번).
+	if c.TrustCFHeader && !IsLoopbackAddr(c.Addr) {
+		return fmt.Errorf("%w: trust_cf_header 는 -addr 가 루프백(127.0.0.1·::1·localhost)일 때만 켤 수 있습니다(지금 %q)", ErrUsage, c.Addr)
+	}
 	for name, p := range map[string]string{"db_path": c.DBPath, "blob_dir": c.BlobDir} {
 		if p == "" || strings.ContainsAny(p, "?#\x00") || strings.HasPrefix(p, "file:") {
 			return fmt.Errorf("%w: %s %q 는 쓸 수 없습니다", ErrUsage, name, p)
@@ -162,6 +179,11 @@ func (c Config) Validate() error {
 		"rate_claims_per_hour":              int64(c.RateClaimsPerHour),
 		"rate_signed_per_minute":            int64(c.RateSignedPerMinute),
 		"max_concurrent_per_ip":             int64(c.MaxConcurrentPerIP),
+		"rate_devices_per_hour_48":          int64(c.RateDevicesPerHour48),
+		"rate_devices_total_per_hour":       int64(c.RateDevicesTotalPerHour),
+		"rate_envelope_bytes_per_hour":      int64(c.RateEnvelopeBytesPerHour),
+		"rate_envelope_bytes_per_hour_48":   int64(c.RateEnvelopeBytesPerHour48),
+		"max_pending_bytes":                 c.MaxPendingBytes,
 	}
 	for name, v := range positive {
 		if v <= 0 {
@@ -184,6 +206,27 @@ func checkAddr(addr string) error {
 		return fmt.Errorf("%w: -addr %q: 호스트는 IP 주소나 localhost 여야 합니다", ErrUsage, addr)
 	}
 	return nil
+}
+
+// IsLoopbackAddr 는 호스트:포트의 호스트가 이 컴퓨터 안(127.0.0.0/8, ::1, localhost)인지 본다.
+// 빈 호스트·0.0.0.0·:: 는 모든 네트워크라 false.
+func IsLoopbackAddr(addr string) bool {
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		return false
+	}
+	if host == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
+// LooseDir 는 폴더를 그룹·다른 사용자가 읽거나 들어갈 수 있는지(권한 &0o077 ≠ 0) 본다.
+// 쓰기는 EnsureDir 이 이미 막으므로 여기서는 경고용이다(DB 파일 자체는 0600 이라 내용은 못 읽음).
+func LooseDir(dir string) bool {
+	fi, err := os.Stat(dir)
+	return err == nil && fi.IsDir() && fi.Mode().Perm()&0o077 != 0
 }
 
 // ErrUnsafeDir 은 폴더 권한이 안전하지 않다는 뜻이다(종료 코드 1).

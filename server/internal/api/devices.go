@@ -11,11 +11,11 @@ import (
 
 // handleRegister 는 POST /v1/devices (기기 등록, PROTOCOL 3.2·4.3).
 // 기기가 아직 없으므로 본문의 sign_pub 으로 서명을 검증한다.
-// 순서: IP 제한(429) → 415/413 → 헤더 형식·시각(401) → 본문·쿼리 해석(400)
+// 순서: IP 제한(429: IPv6 /48 묶음 → IP(/64) → 서버 전체) → 415/413 → 헤더 형식·시각(401) → 본문·쿼리 해석(400)
 // → X-Contact-Device == SHA-256(sign_pub)[0:16] (401) → 서명·nonce(401) → 저장(507/201/200).
 func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
 	now := s.clk.Now()
-	if ok, ra := s.limRegister.Allow(s.ipKey(r), now); !ok {
+	if ok, ra := s.allowIPTiers(r, now, 1, s.limRegister48, s.limRegister, s.limRegisterAll); !ok {
 		writeRateLimited(w, ra)
 		return
 	}

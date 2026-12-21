@@ -30,6 +30,12 @@ type Limits struct {
 	Claim             ratelimit.Rule // POST /v1/invites/claim, IP당 (S1b)
 	Signed            ratelimit.Rule // 그 밖의 서명 요청, 기기당
 	ConcurrentPerIP   int            // 동시에 처리 중인 요청(+ 실시간 연결) 수, IP당
+
+	// S1a 넓은 검정 2·3번에서 보탬(제안, PROTOCOL 3.6).
+	RegisterIP48      ratelimit.Rule // POST /v1/devices, IPv6 /48 묶음당
+	RegisterGlobal    ratelimit.Rule // POST /v1/devices, 서버 전체
+	EnvelopeBytesIP   ratelimit.Rule // POST /v1/envelopes body 바이트, IP(IPv6 /64)당
+	EnvelopeBytesIP48 ratelimit.Rule // POST /v1/envelopes body 바이트, IPv6 /48 묶음당
 }
 
 // DefaultLimits 는 PROTOCOL 3.6 의 기본값이다.
@@ -43,6 +49,10 @@ func DefaultLimits() Limits {
 		Claim:             ratelimit.Rule{Count: 20, Window: time.Hour},
 		Signed:            ratelimit.Rule{Count: 300, Window: time.Minute},
 		ConcurrentPerIP:   20,
+		RegisterIP48:      ratelimit.Rule{Count: 30, Window: time.Hour},
+		RegisterGlobal:    ratelimit.Rule{Count: 1_000, Window: time.Hour},
+		EnvelopeBytesIP:   ratelimit.Rule{Count: 32 << 20, Window: time.Hour},
+		EnvelopeBytesIP48: ratelimit.Rule{Count: 128 << 20, Window: time.Hour},
 	}
 }
 
@@ -57,9 +67,13 @@ const (
 	MaxEnvelopeBody    = 65_536   // 봉투 body(풀었을 때)
 	MaxEnvelopeRequest = 90 << 10 // 봉투 보내기 요청 본문 전체(90KiB)
 	MaxPendingDefault  = 2_000    // 받는 사람별 대기 봉투
+	MaxPendingBytesDef = 64 << 20 // 받는 사람별 대기 봉투 body 합계(64MiB)
 	MaxFetch           = 100      // 가져오기 한 번
-	MaxAck             = 100      // ack 한 번
-	MaxPushToken       = 4_096    // 알림 토큰
+	MaxFetchBytes      = 1 << 20  // 가져오기 한 번의 body 합계(1MiB, 첫 봉투 하나는 넘어도 담음)
+	MaxFetchInFlight   = 32       // 서버 전체에서 동시에 처리하는 가져오기 수
+	FetchWaitDefault   = 5 * time.Second
+	MaxAck             = 100   // ack 한 번
+	MaxPushToken       = 4_096 // 알림 토큰
 	maxRegisterRequest = 1 << 10
 	maxPushRequest     = 8 << 10
 	maxAckRequest      = 8 << 10
@@ -82,8 +96,14 @@ type Config struct {
 	MaxDevices     int   // 0 이면 100,000
 	DiskLimitBytes int64 // 0 이면 8GiB
 	MaxPending     int   // 0 이면 2,000
-	NonceMax       int   // 0 이면 1,000,000
-	LimiterMaxKeys int   // 0 이면 100,000
+	// MaxPendingBytes 는 받는 사람별 대기 봉투 body 합계 한도다. 0 이면 64MiB.
+	MaxPendingBytes int64
+	// MaxFetchInFlight 는 서버 전체에서 동시에 처리하는 가져오기 수다. 0 이면 32.
+	// 자리가 없으면 FetchWait(0 이면 5초)까지 기다리고, 그래도 없으면 429.
+	MaxFetchInFlight int
+	FetchWait        time.Duration
+	NonceMax         int // 0 이면 1,000,000
+	LimiterMaxKeys   int // 0 이면 100,000
 
 	// OnEnvelope 는 봉투를 저장한 뒤 불린다(S1b: 실시간 알림·푸시). 막히지 않게 빨리 돌아와야 한다.
 	OnEnvelope func(toID []byte, expiresAt int64)
@@ -100,11 +120,17 @@ type Server struct {
 	verifier *auth.Verifier
 	keyer    *ratelimit.Keyer
 
-	limRegister *ratelimit.Limiter
-	limEnvIP    *ratelimit.Limiter
-	limEnvTo    *ratelimit.Limiter
-	limSigned   *ratelimit.Limiter
-	conc        *ratelimit.Concurrent
+	limRegister    *ratelimit.Limiter
+	limRegister48  *ratelimit.Limiter
+	limRegisterAll *ratelimit.Limiter
+	limEnvBytes    *ratelimit.Limiter
+	limEnvBytes48  *ratelimit.Limiter
+	limEnvIP       *ratelimit.Limiter
+	limEnvTo       *ratelimit.Limiter
+	limSigned      *ratelimit.Limiter
+	conc           *ratelimit.Concurrent
+	// fetchSlots 는 서버 전체 동시 가져오기 자리다(가득 차면 기다림 → 429).
+	fetchSlots chan struct{}
 
 	seen    seenToday
 	handler http.Handler
@@ -127,8 +153,21 @@ func New(cfg Config) *Server {
 	fillRule(&l.Invite, def.Invite)
 	fillRule(&l.Claim, def.Claim)
 	fillRule(&l.Signed, def.Signed)
+	fillRule(&l.RegisterIP48, def.RegisterIP48)
+	fillRule(&l.RegisterGlobal, def.RegisterGlobal)
+	fillRule(&l.EnvelopeBytesIP, def.EnvelopeBytesIP)
+	fillRule(&l.EnvelopeBytesIP48, def.EnvelopeBytesIP48)
 	if l.ConcurrentPerIP <= 0 {
 		l.ConcurrentPerIP = def.ConcurrentPerIP
+	}
+	if cfg.MaxPendingBytes <= 0 {
+		cfg.MaxPendingBytes = MaxPendingBytesDef
+	}
+	if cfg.MaxFetchInFlight <= 0 {
+		cfg.MaxFetchInFlight = MaxFetchInFlight
+	}
+	if cfg.FetchWait <= 0 {
+		cfg.FetchWait = FetchWaitDefault
 	}
 	if cfg.MaxDevices <= 0 {
 		cfg.MaxDevices = 100_000
@@ -147,10 +186,16 @@ func New(cfg Config) *Server {
 		verifier:    &auth.Verifier{Nonces: auth.NewNonceCache(cfg.NonceMax)},
 		keyer:       ratelimit.NewKeyer(),
 		limRegister: ratelimit.NewLimiter(l.Register, cfg.LimiterMaxKeys),
-		limEnvIP:    ratelimit.NewLimiter(l.EnvelopeIP, cfg.LimiterMaxKeys),
-		limEnvTo:    ratelimit.NewLimiter(l.EnvelopeRecipient, cfg.LimiterMaxKeys),
-		limSigned:   ratelimit.NewLimiter(l.Signed, cfg.LimiterMaxKeys),
-		conc:        ratelimit.NewConcurrent(l.ConcurrentPerIP),
+		// 서버 전체 한도는 열쇠가 하나뿐이다.
+		limRegisterAll: ratelimit.NewLimiter(l.RegisterGlobal, 1),
+		limRegister48:  ratelimit.NewLimiter(l.RegisterIP48, cfg.LimiterMaxKeys),
+		limEnvBytes:    ratelimit.NewLimiter(l.EnvelopeBytesIP, cfg.LimiterMaxKeys),
+		limEnvBytes48:  ratelimit.NewLimiter(l.EnvelopeBytesIP48, cfg.LimiterMaxKeys),
+		fetchSlots:     make(chan struct{}, cfg.MaxFetchInFlight),
+		limEnvIP:       ratelimit.NewLimiter(l.EnvelopeIP, cfg.LimiterMaxKeys),
+		limEnvTo:       ratelimit.NewLimiter(l.EnvelopeRecipient, cfg.LimiterMaxKeys),
+		limSigned:      ratelimit.NewLimiter(l.Signed, cfg.LimiterMaxKeys),
+		conc:           ratelimit.NewConcurrent(l.ConcurrentPerIP),
 	}
 
 	mux := http.NewServeMux()
@@ -212,6 +257,37 @@ func (s *Server) ipKey(r *http.Request) string {
 	return s.keyer.IPKey(ratelimit.ClientIP(r, s.cfg.TrustCFHeader))
 }
 
+// allowIPTiers 는 IP 한도를 차례로 본다: IPv6 /48 묶음(lim48, IPv4 는 건너뜀) → IP(/64) → 서버 전체(limAll).
+// 뒤 단계가 거절하면 앞 단계에서 쓴 몫을 돌려준다(거절된 요청이 다른 한도를 깎지 않게 —
+// 특히 IP 한도에 걸린 요청이 서버 전체 몫이나 같은 /48 이웃의 몫을 쓰지 못하게).
+// lim48·limAll 은 nil 이면 건너뛴다. n 은 쓸 토큰 수(횟수면 1, 바이트면 바이트 수).
+func (s *Server) allowIPTiers(r *http.Request, now time.Time, n int64, lim48, limIP, limAll *ratelimit.Limiter) (bool, int) {
+	ip := ratelimit.ClientIP(r, s.cfg.TrustCFHeader)
+	type used struct {
+		lim *ratelimit.Limiter
+		key string
+	}
+	var tiers []used
+	if lim48 != nil {
+		if k, ok := s.keyer.IPKey48(ip); ok {
+			tiers = append(tiers, used{lim48, k})
+		}
+	}
+	tiers = append(tiers, used{limIP, s.keyer.IPKey(ip)})
+	if limAll != nil {
+		tiers = append(tiers, used{limAll, ratelimit.GlobalKey})
+	}
+	for i, t := range tiers {
+		if ok, ra := t.lim.AllowN(t.key, n, now); !ok {
+			for _, done := range tiers[:i] {
+				done.lim.Refund(done.key, n)
+			}
+			return false, ra
+		}
+	}
+	return true, 0
+}
+
 // limitConcurrent 는 IP별 동시 처리 수를 센다(넘으면 429).
 // cloudflared 는 연결 하나에 여러 사람의 요청을 섞어 보내므로 TCP 연결이 아니라 IP별로 센다.
 func (s *Server) limitConcurrent(next http.Handler) http.Handler {
@@ -254,6 +330,12 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	_, _ = w.Write(append(body, '\n'))
+}
+
+// writeJSONHeader 는 응답 머리(Content-Type)와 상태를 쓴다. 본문은 부르는 쪽이 조금씩 쓴다(가져오기).
+func writeJSONHeader(w http.ResponseWriter, status int) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
 }
 
 // writeRateLimited 는 429 rate_limited 와 Retry-After(정수 초, 1 이상)를 쓴다.
@@ -323,8 +405,8 @@ type signedReq struct {
 type signedHandler func(w http.ResponseWriter, r *http.Request, req signedReq)
 
 // signed 는 서명 요청 공통 처리다(PROTOCOL 4장).
-// 순서: 415/413(본문) → 헤더 형식·시각(401) → 기기 찾기(401 unknown_device) → 서명·nonce(401)
-// → 기기당 제한(429) → 쿼리(400) → last_seen_day → 처리 함수.
+// 순서: 415/413(본문) → 헤더 형식·시각(401) → 기기 찾기(401 unknown_device) → 서명·nonce 재사용 확인(401)
+// → 기기당 제한(429) → nonce 기록(401 replay: 동시에 온 같은 요청) → 쿼리(400) → last_seen_day → 처리 함수.
 // maxBody 가 0 이면 본문이 없어야 한다(1바이트라도 있으면 413).
 func (s *Server) signed(maxBody int64, jsonBody bool, query []string, h signedHandler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -354,12 +436,18 @@ func (s *Server) signed(maxBody int64, jsonBody bool, query []string, h signedHa
 			s.writeAuthError(w, auth.ErrUnknownDevice, now)
 			return
 		}
-		if err := s.verifier.Verify(hdr, r, body, dev.SignPub, now); err != nil {
+		if err := s.verifier.VerifySignature(hdr, r, body, dev.SignPub, now); err != nil {
 			s.writeAuthError(w, err, now)
 			return
 		}
+		// 기기당 제한은 nonce 기록 앞: 429 로 거절한 요청이 nonce 캐시를 채우지 않게(S1a 넓은 검정 5번).
+		// 재전송은 위에서 이미 401 이라 남의 한도를 쓰지 못한다.
 		if ok, ra := s.limSigned.Allow(s.keyer.Key(ratelimit.KindDevice, dev.ID), now); !ok {
 			writeRateLimited(w, ra)
+			return
+		}
+		if err := s.verifier.RecordNonce(hdr, now); err != nil {
+			s.writeAuthError(w, err, now)
 			return
 		}
 		q, err := strict.Query(r.URL.RawQuery, query...)
