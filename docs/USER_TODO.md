@@ -45,6 +45,7 @@
   - 받기 전 사진 회색 상자(S7)
   - 시간 시트 여는 위치(방 머리 링), 요청 중일 때 버튼 비활성 이유(S8)
   - 녹화 중 가림 화면(S9a): 흰 화면 + "Hidden while recording"/"녹화 중에는 가려져요"
+  - iPhone 앱 전환 흰 덮개(S9a): 앱 전환 화면뿐 아니라 카메라·알림 권한 창, Face ID, 전화 수신 배너가 뜰 때도 뒤 화면이 흰색이 됨(대화가 앱 전환 미리보기에 찍히지 않게 하는 쪽을 우선함)
   - 캡처 알림 문구(S9b): 디자인 "민지가 화면을 캡처했어요" 대신 "민지님이 화면을 캡처했어요"/"Minji took a screenshot"(이름 받침에 따른 이/가 오류를 피함)
   - 차단 목록, 상대 메뉴(안전 번호·차단·신고), 신고 고르기, 앱 잠금, 알림 안내, 사용법, 모두 지우기(S11)
   - 사라지기 직전 말풍선 흐림 규칙(마지막 10%)
@@ -76,7 +77,7 @@
 - ☐ 번들 ID `app.mie.contact` 등록, Associated Domains·Push Notifications capability.
 - ☐ APNs 인증 키(.p8)·Key ID·Team ID → 라즈베리파이 서버 설정(파일 권한 600).
 - ☐ 서명·아카이브·TestFlight·심사 제출(`docs/release.md`).
-- ☐ (S9) iPhone 캡처 막기의 보안 입력 칸 방식은 Apple이 지원하지 않는 비공식 방법이다. 심사에서 2.5.1(API 목적 외 사용)로 거절되면 `app/ios/Runner/Info.plist`의 `ContactSecureLayer`를 false로 바꿔 다시 제출할지 결정(그때도 캡처 알림·녹화 가림·앱 전환 가림은 남음).
+- ☐ (S9) iPhone 캡처 막기의 보안 입력 칸 방식은 Apple이 지원하지 않는 비공식 방법이다. 심사에서 2.5.1(API 목적 외 사용)로 거절되면 `app/ios/Runner/Info.plist`의 `ContactSecureLayer`를 false로 바꿔 다시 제출할지 결정(그때도 캡처 알림·녹화 가림·앱 전환 가림은 남음). 자동 검사가 "비공개 API 이름 문자열"(`_UITextLayoutCanvasView` 등)을 이유로 거절해도 같은 방법으로 false 로 바꿔 다시 제출.
 
 ## 5. Google
 - ☐ Firebase 프로젝트, Android 앱(app.mie.contact) 등록 → API 키·앱 ID·프로젝트 ID·발신자 ID를 gradle 속성으로(`docs/release.md`에 방법).
@@ -95,3 +96,4 @@
 ## 8. CI 복구 후 확인
 GitHub Actions가 결제 문제로 멈춘 동안(2026-12-21~) 로컬에서 할 수 없는 확인을 모아 둔다. CI가 돌아오면 해당 PR(또는 그 뒤 main)의 CI 결과로 확인한다.
 - ☐ PR #8(S5 친구 연결) Android/iOS 빌드 미확인: 매니페스트(앱 링크 `contactLinkHost`·miecontact·CAMERA·ML Kit 통계 통로 빼기)·`build.gradle.kts`(dart-defines 해석, 호스트 소문자 — 넓은 검정 4번)·앱 링크 경로 `android:path="/contact/i/"`(넓은 검정 5번), iOS entitlements·Info.plist·InfoPlist.strings·pbxproj 변경. CI `android-build`(합쳐진 매니페스트 검사 포함)·`ios-build` 초록인지.
+- ☐ PR #7(S9a 캡처 막기) Android/iOS 빌드 미확인. Android 빌드(android-build)는 한 번도 못 돌았고, iOS 빌드는 cbdebb5 에서 통과했으나 넓은 검정 고침(dd948f4)으로 `ScreenGuard.swift` 가 바뀌었고 S5(PR #8)와 합치며 Info.plist·pbxproj·매니페스트가 함께 바뀌어 iOS 빌드(ios-build)도 다시 확인 필요.

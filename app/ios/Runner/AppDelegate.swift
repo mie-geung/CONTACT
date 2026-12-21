@@ -16,5 +16,9 @@ import UIKit
     if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "ContactBackupExclusion") {
       BackupExclusion.register(with: registrar.messenger())
     }
+    // 캡처 알림·녹화 감지 채널(ScreenGuard.swift, S9a).
+    if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "ContactScreenGuard") {
+      ScreenGuard.shared.register(with: registrar.messenger())
+    }
   }
 }

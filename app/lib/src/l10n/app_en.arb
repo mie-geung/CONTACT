@@ -217,5 +217,13 @@
   "addFriend": "Add a friend",
   "@addFriend": {
     "description": "대화 목록 + 버튼 이름표(화면 읽기용)."
+  },
+  "captureCoverText": "Hidden while recording",
+  "@captureCoverText": {
+    "description": "(제안) 화면 녹화·미러링·AirPlay 중 앱 전체를 가리는 흰 화면 가운데의 회색 작은 한 줄(S9a)."
+  },
+  "captureCameraNotice": "Photos taken with another device's camera can't be blocked.",
+  "@captureCameraNotice": {
+    "description": "(제안) 다른 기기 카메라로 찍는 것은 막을 수 없다는 안내. S11 사용법 화면에서 쓴다(S9a에서 추가)."
   }
 }

@@ -46,5 +46,7 @@
   "roomConnected": "{name}님과 연결됐어요",
   "roomEmptyBody": "이 대화의 메시지는 {ttl, select, hour{1시간} week{7일} other{24시간}} 뒤 사라져요.",
   "back": "뒤로",
-  "addFriend": "친구 연결"
+  "addFriend": "친구 연결",
+  "captureCoverText": "녹화 중에는 가려져요",
+  "captureCameraNotice": "다른 기기 카메라로 찍는 것은 막을 수 없어요."
 }

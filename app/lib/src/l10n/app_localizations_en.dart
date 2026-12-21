@@ -175,4 +175,11 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get addFriend => 'Add a friend';
+
+  @override
+  String get captureCoverText => 'Hidden while recording';
+
+  @override
+  String get captureCameraNotice =>
+      'Photos taken with another device\'s camera can\'t be blocked.';
 }

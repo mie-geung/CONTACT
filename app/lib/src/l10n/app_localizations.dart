@@ -379,6 +379,18 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Add a friend'**
   String get addFriend;
+
+  /// (제안) 화면 녹화·미러링·AirPlay 중 앱 전체를 가리는 흰 화면 가운데의 회색 작은 한 줄(S9a).
+  ///
+  /// In en, this message translates to:
+  /// **'Hidden while recording'**
+  String get captureCoverText;
+
+  /// (제안) 다른 기기 카메라로 찍는 것은 막을 수 없다는 안내. S11 사용법 화면에서 쓴다(S9a에서 추가).
+  ///
+  /// In en, this message translates to:
+  /// **'Photos taken with another device\'s camera can\'t be blocked.'**
+  String get captureCameraNotice;
 }
 
 class _AppLocalizationsDelegate

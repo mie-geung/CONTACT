@@ -20,7 +20,9 @@ import 'features/pairing/pairing_scope.dart';
 import 'features/pairing/pairing_service.dart';
 import 'features/pairing/plugins.dart';
 import 'l10n/app_localizations.dart';
+import 'platform/screen_guard.dart';
 import 'ui/theme.dart';
+import 'ui/widgets/capture_cover.dart';
 
 class ContactApp extends StatefulWidget {
   const ContactApp({
@@ -29,6 +31,7 @@ class ContactApp extends StatefulWidget {
     this.clock = const SystemClock(),
     this.locale,
     this.plugins,
+    this.screenGuard,
   });
 
   /// 시작 상태 기계. 이 위젯이 시작하고, 사라질 때 닫는다.
@@ -43,11 +46,19 @@ class ContactApp extends StatefulWidget {
   /// 카메라·앱 링크·공유 창(S5). null 이면 링크 받기 없음·친구 연결 화면 없음(S4 시험).
   final PairingPlugins? plugins;
 
+  /// 캡처·녹화 감시(S9a). null 이면 실제 채널 구현(iOS 에서만 채널을 씀, 그 밖은 아무것도 안 함).
+  /// 테스트는 FakeScreenGuard 를 넣는다.
+  final ScreenGuard? screenGuard;
+
   @override
   State<ContactApp> createState() => _ContactAppState();
 }
 
 class _ContactAppState extends State<ContactApp> {
+  late final ScreenGuard _defaultGuard = MethodChannelScreenGuard();
+
+  ScreenGuard get _guard => widget.screenGuard ?? _defaultGuard;
+
   LinkRouter? _router;
 
   @override
@@ -96,12 +107,16 @@ class _ContactAppState extends State<ContactApp> {
         locale: widget.locale,
         localizationsDelegates: AppLocalizations.localizationsDelegates,
         supportedLocales: AppLocalizations.supportedLocales,
-        // 친구 연결 기능은 Navigator 바깥(builder)에 둔다. 그래야 대화 목록 위에 쌓는 화면(친구 연결·방)도 찾는다.
-        builder: (context, child) => ListenableBuilder(
-          listenable: widget.controller,
-          builder: (context, _) => Provider<PairingScope?>.value(
-            value: _scopeOf(widget.controller.backend),
-            child: child,
+        // 녹화·미러링 중에는 어느 화면이든 앱 전체를 가린다(S9a). 가림은 맨 바깥에 둔다.
+        // 친구 연결 기능은 Navigator 바깥(builder)에 둔다. 그래야 대화 목록 위에 쌓는 화면(친구 연결·방)도 찾는다(S5).
+        builder: (context, child) => CaptureCover(
+          guard: _guard,
+          child: ListenableBuilder(
+            listenable: widget.controller,
+            builder: (context, _) => Provider<PairingScope?>.value(
+              value: _scopeOf(widget.controller.backend),
+              child: child,
+            ),
           ),
         ),
         home: AppRoot(
