@@ -130,6 +130,66 @@ jobs:
       - name: 단위·위젯 테스트 (flutter test)
         run: flutter test
 
+  # 실제 Go 서버를 켜고 앱의 서버 클라이언트로 등록·서명 요청·재등록을 확인한다(S4, app/test/e2e).
+  # 서버 로그에는 내용·ID 가 없다(시작·종료·오류 종류만). 실패하면 그 로그를 보여 준다.
+  e2e:
+    needs: changes
+    if: needs.changes.outputs.app == 'true' || needs.changes.outputs.server == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: server/go.mod
+          cache: true
+          cache-dependency-path: server/go.mod
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: 3.47.9
+          cache: true
+
+      - name: 서버 빌드
+        working-directory: server
+        run: go build -o "$RUNNER_TEMP/contact-server" ./cmd/contact-server
+
+      # 임시 폴더에 DB·blob 을 두고 백그라운드로 켠다. 모든 e2e 등록이 127.0.0.1 에서 오므로
+      # 설정 파일로 등록 한도만 넉넉히 둔다(기본 10회/시간).
+      - name: 서버 켜기
+        run: |
+          mkdir -p "$RUNNER_TEMP/e2e"
+          "$RUNNER_TEMP/contact-server" \
+            -addr 127.0.0.1:8080 \
+            -db-path "$RUNNER_TEMP/e2e/contact.db" \
+            -blob-dir "$RUNNER_TEMP/e2e/blobs" \
+            -config app/test/e2e/server-config.json \
+            2> "$RUNNER_TEMP/e2e/server.log" &
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:8080/healthz > /dev/null; then
+              echo "서버 준비됨"
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "서버가 30초 안에 뜨지 않았습니다."
+          cat "$RUNNER_TEMP/e2e/server.log"
+          exit 1
+
+      - name: 패키지 받기
+        working-directory: app
+        run: flutter pub get
+
+      - name: e2e 테스트 (flutter test test/e2e)
+        working-directory: app
+        run: flutter test test/e2e --dart-define=CONTACT_E2E_SERVER=http://127.0.0.1:8080
+
+      - name: 실패하면 서버 로그 보기
+        if: failure()
+        run: cat "$RUNNER_TEMP/e2e/server.log" || true
+
   # 안드로이드 설정이 실제로 빌드되는지 확인한다(GitHub ubuntu 머신에는 Android SDK가 있음).
   android-build:
     needs: [changes, app]
@@ -185,7 +245,7 @@ jobs:
   # 건너뜀(skipped)은 통과로 본다.
   ci-ok:
     if: always()
-    needs: [changes, server, app, android-build, ios-build]
+    needs: [changes, server, app, e2e, android-build, ios-build]
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:

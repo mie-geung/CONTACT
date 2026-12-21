@@ -6,5 +6,21 @@
   "sendInviteLink": "초대 링크 보내기",
   "later": "나중에",
   "ok": "확인",
-  "cancel": "취소"
+  "cancel": "취소",
+  "nameTitle": "어떤 이름으로\n보일까요?",
+  "nameSubtitle": "가입도, 전화번호도 필요 없어요.",
+  "nameFieldLabel": "이름",
+  "registerFailed": "연결하지 못했어요. 다시 시도해 주세요.",
+  "registerRateLimited": "시도가 너무 많아요. 잠시 뒤에 다시 시도해 주세요.",
+  "registerSaveFailed": "이 기기에 저장하지 못했어요. 다시 시도해 주세요.",
+  "chatsTitle": "대화",
+  "chatsEmpty": "+ 를 눌러 친구를 연결하세요",
+  "bootFailed": "저장된 데이터를 열지 못했어요.",
+  "tryAgain": "다시 시도",
+  "startOver": "처음부터 다시",
+  "startOverConfirmTitle": "처음부터 다시 시작할까요?",
+  "startOverConfirmBody": "이 기기의 모든 대화와 이름이 지워져요. 되돌릴 수 없어요.",
+  "startOverConfirmAction": "지우기",
+  "startOverFailed": "지우지 못했어요. 다시 시도해 주세요.",
+  "configError": "이 CONTACT 판은 연결할 수 없어요. 앱을 업데이트해 주세요."
 }

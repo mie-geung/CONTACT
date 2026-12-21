@@ -56,6 +56,13 @@ abstract final class AppText {
     color: AppColors.ink,
   );
 
+  /// 이름 입력 칸 글자(화면 2, (제안): 스크린샷 비율로 정함 — 제목보다 가늘고 조금 작게).
+  static const TextStyle input = TextStyle(
+    fontSize: 22,
+    fontWeight: FontWeight.w400,
+    color: AppColors.ink,
+  );
+
   /// 방 머리 이름, 시트 제목.
   static const TextStyle heading = TextStyle(
     fontSize: 17,
@@ -89,6 +96,15 @@ abstract final class AppText {
     fontSize: 11,
     fontWeight: FontWeight.w400,
     color: AppColors.gray2,
+  );
+
+  /// 오류 한 줄(등록 실패·지우기 실패). 작은 크기지만 흰 바탕에서 읽히도록 [AppColors.gray1]
+  /// (대비 약 4.6:1, WCAG 4.5:1 이상). (제안) caption(#ADADAD, 약 2.3:1)은 꼭 읽어야 할 오류에
+  /// 너무 흐려서 디자인 회색 중 진한 쪽을 쓴다.
+  static const TextStyle error = TextStyle(
+    fontSize: 11,
+    fontWeight: FontWeight.w400,
+    color: AppColors.gray1,
   );
 
   /// 버튼 글자.

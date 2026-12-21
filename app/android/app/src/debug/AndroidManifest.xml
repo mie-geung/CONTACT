@@ -4,4 +4,7 @@
          to allow setting breakpoints, to provide hot reload, etc.
     -->
     <uses-permission android:name="android.permission.INTERNET"/>
+    <!-- 디버그 앱만: 내 PC 의 시험 서버(http://10.0.2.2:8080 등)에 평문 http 로 붙을 수 있게 한다.
+         릴리스(main)에는 넣지 않는다(S4). -->
+    <application android:usesCleartextTraffic="true"/>
 </manifest>

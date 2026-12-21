@@ -91,15 +91,18 @@ void main() {
     expect(clock.nowMs(), base + hourMs);
     clock.lowerHighWaterTo(base + 2 * hourMs); // 올리는 데는 쓰지 않는다
     expect(clock.highWaterMs, base + hourMs);
-    // S3 앱 코드는 lowerHighWaterTo 를 부르지 않는다(S4 가 서버 시각 확인 뒤에만).
-    final callers = Directory('lib')
+    // 앱 코드에서 lowerHighWaterTo 는 S4 의 최고 시각 조절(app_state.dart `lowerTo`) 한 곳만
+    // 부르고, 그 `lowerTo` 는 서버 시각 판단(server_time.dart)만 부른다(서버 시각 확인 뒤에만).
+    List<String> callers(String word) => Directory('lib')
         .listSync(recursive: true)
         .whereType<File>()
         .where((f) => f.path.endsWith('.dart'))
         .where((f) => !f.path.endsWith('clock.dart'))
-        .where((f) => f.readAsStringSync().contains('lowerHighWaterTo'))
+        .where((f) => f.readAsStringSync().contains(word))
+        .map((f) => f.path.replaceAll(r'\\', '/'))
         .toList();
-    expect(callers, isEmpty);
+    expect(callers('lowerHighWaterTo'), ['lib/src/app_state.dart']);
+    expect(callers('.lowerTo(').toSet(), {'lib/src/net/server_time.dart'});
   });
 
   test('clock_raise_high_water_from_server_time', () {
