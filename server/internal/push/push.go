@@ -93,7 +93,8 @@ type Service struct {
 	hc   *httpClient
 
 	jobs    chan job
-	dropped atomic.Int64 // 대기열이 꽉 차 버린 수
+	dropped atomic.Int64 // 버린 수(대기열이 꽉 참 + 멈춘 뒤)
+	full    atomic.Int64 // 그중 대기열이 꽉 차 버린 수(종료 로그용)
 	queued  atomic.Int64 // 대기열에 넣은 수(시험용)
 	handled atomic.Int64 // 일꾼이 끝낸 일 수(시험용)
 
@@ -251,6 +252,9 @@ func (s *Service) Notify(_ context.Context, deviceID []byte, expiresAt int64) er
 	default:
 		s.mu.Unlock()
 		s.dropped.Add(1)
+		s.full.Add(1)
+		// 돌아가는 동안에도 운영자가 알 수 있게(같은 종류 1분에 한 번, 잠금 밖·짧음).
+		s.logFailure(result{kind: "queue_full"})
 		return nil
 	}
 	if el, ok := s.recent[k]; ok {
@@ -267,10 +271,16 @@ func (s *Service) Notify(_ context.Context, deviceID []byte, expiresAt int64) er
 }
 
 // pruneLocked 는 묶기 지도의 앞(오래된 쪽)에서 30초 지난 항목을 조금씩 지운다.
+// 시각이 지금보다 미래인 항목(벽시계가 뒤로 감 — 라즈베리파이는 RTC 가 없어 NTP 가 시각을 밀 수 있음)도
+// 지난 것으로 보고 지운다. 그러지 않으면 그 시각까지 정리가 멈춰 지도가 한도까지 자란다.
 func (s *Service) pruneLocked(now time.Time) {
 	for i := 0; i < maxCoalescePrune; i++ {
 		front := s.order.Front()
-		if front == nil || now.Sub(front.Value.(*recentEntry).at) < CoalesceWindow {
+		if front == nil {
+			return
+		}
+		at := front.Value.(*recentEntry).at
+		if !now.Before(at) && now.Sub(at) < CoalesceWindow {
 			return
 		}
 		s.removeLocked(front)
@@ -302,7 +312,7 @@ func (s *Service) Stop() {
 		s.cancel()
 		s.wg.Wait()
 		s.hc.closeIdle()
-		if n := s.dropped.Load(); n > 0 {
+		if n := s.full.Load(); n > 0 {
 			s.log.Warn("알림 대기열이 꽉 차 버린 알림", "개수", n)
 		}
 	})

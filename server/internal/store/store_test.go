@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/rand"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"syscall"
@@ -69,7 +70,7 @@ func TestSchema(t *testing.T) {
 			t.Fatalf("표 = %v", names)
 		}
 	}
-	for _, idx := range []string{"envelopes_to_rseq", "envelopes_expires", "blobs_to", "blobs_expires", "invites_expires", "invites_owner"} {
+	for _, idx := range []string{"envelopes_to_rseq", "envelopes_expires", "blobs_to", "blobs_expires", "invites_expires", "invites_owner", "devices_last_seen", "devices_push_token"} {
 		var n int
 		s.r.QueryRowContext(ctx, `SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name = ?`, idx).Scan(&n)
 		if n != 1 {
@@ -111,7 +112,7 @@ func TestNewerSchemaRefused(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s.w.Exec(`PRAGMA user_version = 3`)
+	s.w.Exec(fmt.Sprintf(`PRAGMA user_version = %d`, SchemaVersion+1))
 	s.Close(context.Background())
 	if _, err := Open(context.Background(), path); !errors.Is(err, ErrNewerSchema) {
 		t.Fatalf("err = %v", err)

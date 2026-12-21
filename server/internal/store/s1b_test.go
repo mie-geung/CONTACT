@@ -48,7 +48,7 @@ func TestMigrateV1ToV2(t *testing.T) {
 	}
 	defer s.Close(ctx)
 	s.r.QueryRowContext(ctx, `PRAGMA user_version`).Scan(&v)
-	if v != 2 {
+	if v != SchemaVersion {
 		t.Fatalf("이전 뒤 판 = %d", v)
 	}
 	envs, _, err := s.FetchEnvelopes(ctx, a, 0, 10, 0, 0)

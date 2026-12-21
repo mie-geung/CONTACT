@@ -154,6 +154,11 @@ func TestFCM401RefreshesOnce(t *testing.T) {
 	}})
 	id := devID(1)
 	r.st.set(id, "fcm", fcmTok)
+	// 다시 받기는 접근 토큰을 받은 지 1분이 넘었을 때만.
+	if _, res := r.svc.fcm.accessToken(context.Background()); res.kind != "" {
+		t.Fatal(res.kind)
+	}
+	r.clk.Advance(2 * time.Minute)
 	r.notifyAndWait(id, r.exp(time.Hour))
 	reqs := r.fcm.requests()
 	if len(reqs) != 2 || r.oauth.count() != 2 {
@@ -219,6 +224,89 @@ func TestFCMOAuthFailureKeepsToken(t *testing.T) {
 		}
 		if !strings.Contains(r.log.String(), "oauth_") {
 			t.Fatalf("로그 = %s", r.log.String())
+		}
+	}
+}
+
+// TestFCM500WithUnregisteredKeepsToken: 이유 낱말이 UNREGISTERED 여도 HTTP 상태가 404 가 아니면 지우지 않는다
+// (S10a 넓은 검정 3번). SENDER_ID_MISMATCH 도 403 일 때만.
+func TestFCM500WithUnregisteredKeepsToken(t *testing.T) {
+	fcmRejectCase(t, 500, fcmError(500, "INTERNAL", "UNREGISTERED"), false)
+	fcmRejectCase(t, 400, fcmError(400, "INVALID_ARGUMENT", "UNREGISTERED"), false)
+	fcmRejectCase(t, 500, fcmError(500, "INTERNAL", "SENDER_ID_MISMATCH"), false)
+	fcmRejectCase(t, 404, fcmError(404, "NOT_FOUND", "SENDER_ID_MISMATCH"), false)
+}
+
+// fcmNotifyMany 는 서로 다른 기기 n 개(FCM)에 알림을 하나씩 넣고 일꾼이 끝낼 때까지 기다린다.
+func fcmNotifyMany(t *testing.T, r *rig, from, n int) {
+	t.Helper()
+	for i := from; i < from+n; i++ {
+		id := devID(byte(i))
+		r.st.set(id, "fcm", fcmTok)
+		if !r.notifyAndWait(id, r.exp(time.Hour)) {
+			t.Fatalf("기기 %d 가 대기열에 들어가지 않음", i)
+		}
+	}
+}
+
+// TestOAuthFailureBacksOff: OAuth 가 계속 실패하면 실패를 기억해 쉬는 동안(1분, 이어지면 두 배) 다시 부르지 않는다
+// (S10a 넓은 검정 1번).
+func TestOAuthFailureBacksOff(t *testing.T) {
+	var mu sync.Mutex
+	fail := true
+	r := newRig(t, rigOpts{workers: 1, oauth: func(n int, rq *http.Request, b []byte) (int, string) {
+		mu.Lock()
+		defer mu.Unlock()
+		if fail {
+			return 400, `{"error":"invalid_grant"}`
+		}
+		return okOAuth(n, rq, b)
+	}})
+	fcmNotifyMany(t, r, 0, 10)
+	if r.oauth.count() != 1 || r.fcm.count() != 0 {
+		t.Fatalf("일 10개에 OAuth %d·FCM %d, want 1·0", r.oauth.count(), r.fcm.count())
+	}
+	if !strings.Contains(r.log.String(), "fcm_auth_paused") {
+		t.Fatalf("쉬기 로그 없음: %s", r.log.String())
+	}
+	r.clk.Advance(61 * time.Second)
+	fcmNotifyMany(t, r, 10, 3)
+	if r.oauth.count() != 2 {
+		t.Fatalf("1분 뒤 OAuth %d, want 2", r.oauth.count())
+	}
+	r.clk.Advance(61 * time.Second) // 2분 쉬기 중
+	fcmNotifyMany(t, r, 20, 3)
+	if r.oauth.count() != 2 {
+		t.Fatalf("두 배 쉬기 중에 OAuth %d", r.oauth.count())
+	}
+	r.clk.Advance(60 * time.Second)
+	mu.Lock()
+	fail = false
+	mu.Unlock()
+	fcmNotifyMany(t, r, 30, 3)
+	if r.oauth.count() != 3 || r.fcm.count() != 3 {
+		t.Fatalf("고친 뒤 OAuth %d·FCM %d, want 3·3", r.oauth.count(), r.fcm.count())
+	}
+}
+
+// TestFCM401DoesNotChurn: FCM 이 계속 401 이면 갓 받은 접근 토큰을 버리고 다시 받지 않고, 쉰다(S10a 넓은 검정 1번).
+func TestFCM401DoesNotChurn(t *testing.T) {
+	r := newRig(t, rigOpts{workers: 1, fcm: func(int, *http.Request, []byte) (int, string) {
+		return 401, `{"error":{"code":401,"status":"UNAUTHENTICATED"}}`
+	}})
+	fcmNotifyMany(t, r, 0, 10)
+	if r.oauth.count() != 1 || r.fcm.count() != 1 {
+		t.Fatalf("일 10개에 OAuth %d·FCM %d, want 1·1", r.oauth.count(), r.fcm.count())
+	}
+	// 쉬기가 지나면 한 번 해 본다: 토큰이 1분 넘었으니 새로 받아 한 번 다시 → 실패 → 2분 쉬기.
+	r.clk.Advance(61 * time.Second)
+	fcmNotifyMany(t, r, 10, 5)
+	if r.oauth.count() != 2 || r.fcm.count() != 3 {
+		t.Fatalf("1분 뒤 OAuth %d·FCM %d, want 2·3", r.oauth.count(), r.fcm.count())
+	}
+	for _, id := range []byte{0, 10} {
+		if r.st.get(devID(id))[1] != fcmTok {
+			t.Fatal("401 로 기기 토큰을 지우면 안 됨")
 		}
 	}
 }

@@ -154,7 +154,8 @@ curl -s  http://127.0.0.1:8080/.well-known/assetlinks.json
    ```
 
 - 서버가 나가는 곳은 코드에 박힌 `api.push.apple.com`(개발 빌드 앱은 `api.sandbox.push.apple.com`)·`fcm.googleapis.com`·`oauth2.googleapis.com` 뿐이다. 알림에는 내용·보낸 사람·ID 가 없다(PROTOCOL 3.5).
-- 로그 "알림 보내기 실패 종류=…": 종류 낱말(`apns_unregistered`·`fcm_rejected`·`oauth_failed`·`apns_timeout` 등)과 상태 코드·이유 낱말만 남는다(토큰·ID 없음, 같은 종류는 1분에 한 번). `oauth_failed`·`apns_rejected 상태=403` 이 계속 나오면 키·ID 값을 다시 확인한다.
+- 서버는 프록시 환경 변수(`HTTPS_PROXY` 등)를 **쓰지 않는다**(나가는 곳을 코드 상수로 못 박아 환경 변수로도 바꾸지 못하게). 라즈베리파이가 인터넷에 직접 나갈 수 있어야 한다. 프록시로만 나갈 수 있는 망에서는 로그에 `apns_connect_failed`·`oauth_connect_failed` 만 남고 알림이 가지 않는다.
+- 로그 "알림 보내기 실패 종류=…": 종류 낱말(`apns_unregistered`·`fcm_rejected`·`oauth_failed`·`apns_timeout` 등)과 상태 코드·이유 낱말만 남는다(토큰·ID 없음, 같은 종류는 1분에 한 번). `oauth_failed`·`apns_rejected 상태=403` 이 계속 나오면 키·ID 값을 다시 확인한다. 인증 오류가 나면 서버는 그쪽 알림을 잠시(1분부터, 이어지면 최대 20분) 쉰다 — 그동안 `apns_auth_paused`·`fcm_auth_paused` 가 남는다. `queue_full` 은 Apple·Google 이 느려 대기열이 넘쳐 알림을 버렸다는 뜻이다.
 - **알림을 쓰지 않으면** 나가는 연결을 다시 막아도 된다: `sudo systemctl edit contact-server` 에
 
   ```ini

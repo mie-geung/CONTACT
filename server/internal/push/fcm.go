@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/rsa"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -24,6 +25,9 @@ const (
 	maxAccessToken = 4_096
 	// maxExpiresIn 은 믿는 expires_in 최댓값(초)이다(Google 은 3599 를 준다).
 	maxExpiresIn = 24 * 3600
+	// fcmAccessMinAge 는 FCM 401 때 접근 토큰을 버리고 다시 받아도 되는 최소 나이다.
+	// 갓 받은 토큰이 401 이면 다시 받아도 소용없으므로(권한·프로젝트 문제) 다시 보내지 않고 쉰다.
+	fcmAccessMinAge = time.Minute
 )
 
 // fcmClient 는 Firebase Cloud Messaging HTTP v1 보내기다.
@@ -40,7 +44,10 @@ type fcmClient struct {
 
 	mu      sync.Mutex
 	access  string
+	got     time.Time // access 를 받기 시작한 시각
 	expires time.Time
+
+	pause authPause // OAuth 실패·FCM 인증 오류가 이어질 때 쉬기(pause.go)
 }
 
 // cached 는 만료 5분 전이 아닌 접근 토큰이 있으면 돌려준다.
@@ -53,17 +60,30 @@ func (f *fcmClient) cached() string {
 	return ""
 }
 
-// invalidate 는 쓰던 접근 토큰이 아직 그 값이면 버린다.
-func (f *fcmClient) invalidate(old string) {
+// refreshAfter401 은 401 을 받은 접근 토큰(old)으로 다시 보내도 되는지 정한다.
+// 다른 일꾼이 이미 바꿨으면 그 새 것으로 한 번 다시(true). old 를 받은 지 1분이 넘었거나 시계가 거꾸로 갔으면
+// 버리고 새로 받아 다시(true). 1분이 안 됐으면 다시 받지 않는다(false).
+func (f *fcmClient) refreshAfter401(old string) bool {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if f.access == old {
-		f.access = ""
+	if f.access != old {
+		return true
 	}
+	now := f.clk.Now()
+	if now.Before(f.got) || now.Sub(f.got) >= fcmAccessMinAge {
+		f.access = ""
+		return true
+	}
+	return false
 }
 
 // accessToken 은 접근 토큰을 돌려준다. 없거나 곧 만료면 새로 받는다(동시에 하나만 받고 나머지는 기다림).
+// 인증 쉬는 중이면 받지 않고 fcm_auth_paused. 받기가 실패하면(취소 말고) 쉬기를 시작한다 — 실패를 기억해
+// 알림마다 Google OAuth 를 다시 부르지 않게.
 func (f *fcmClient) accessToken(ctx context.Context) (string, result) {
+	if f.pause.active(f.clk.Now()) {
+		return "", result{kind: "fcm_auth_paused"}
+	}
 	if t := f.cached(); t != "" {
 		return t, result{}
 	}
@@ -73,10 +93,17 @@ func (f *fcmClient) accessToken(ctx context.Context) (string, result) {
 		return "", result{kind: "oauth_canceled"}
 	}
 	defer func() { <-f.sem }()
+	if f.pause.active(f.clk.Now()) {
+		return "", result{kind: "fcm_auth_paused"} // 기다리는 동안 다른 일꾼이 실패했다
+	}
 	if t := f.cached(); t != "" {
 		return t, result{} // 기다리는 동안 다른 일꾼이 받았다
 	}
-	return f.fetch(ctx)
+	t, r := f.fetch(ctx)
+	if r.kind != "" && !errors.Is(ctx.Err(), context.Canceled) {
+		f.pause.fail(f.clk.Now())
+	}
+	return t, r
 }
 
 // fetch 는 서비스 계정 열쇠로 만든 JWT 를 OAuth 주소에 보내 접근 토큰을 받는다.
@@ -127,6 +154,7 @@ func (f *fcmClient) fetch(ctx context.Context) (string, result) {
 	exp := min(r.ExpiresIn, maxExpiresIn)
 	f.mu.Lock()
 	f.access = r.AccessToken
+	f.got = now
 	// 받기 시작한 시각 기준(요청 시간만큼 일찍 만료로 본다 — 안전한 쪽).
 	f.expires = now.Add(time.Duration(exp) * time.Second)
 	f.mu.Unlock()
@@ -172,7 +200,8 @@ func fcmBody(token string, leftMs int64) ([]byte, error) {
 	return json.Marshal(m)
 }
 
-// send 는 FCM 토큰 하나에 알림을 보낸다. 다시 보내기는 401(접근 토큰 만료) 때 한 번뿐.
+// send 는 FCM 토큰 하나에 알림을 보낸다. 다시 보내기는 401(접근 토큰 만료) 때 한 번뿐이고,
+// 그것도 접근 토큰을 받은 지 1분이 넘었을 때만. 401 이 이어지면 잠시 쉰다(pause.go).
 func (f *fcmClient) send(ctx context.Context, devToken string, leftMs int64) result {
 	body, err := fcmBody(devToken, leftMs)
 	if err != nil {
@@ -194,16 +223,22 @@ func (f *fcmClient) send(ctx context.Context, devToken string, leftMs int64) res
 			return result{kind: "fcm_" + ek}
 		}
 		if status == http.StatusOK {
+			f.pause.ok()
 			return result{}
 		}
-		if status == http.StatusUnauthorized && attempt == 0 {
-			f.invalidate(access)
-			continue
-		}
 		code := fcmErrorCode(resp)
-		// UNREGISTERED: 앱이 지워졌거나 토큰이 만료됨. SENDER_ID_MISMATCH: 이 서버의 프로젝트로는 영영 못 보냄.
+		if status == http.StatusUnauthorized {
+			if attempt == 0 && f.refreshAfter401(access) {
+				continue
+			}
+			f.pause.fail(f.clk.Now())
+			return result{kind: "fcm_rejected", status: status, reason: code}
+		}
+		// UNREGISTERED(404): 앱이 지워졌거나 토큰이 만료됨. SENDER_ID_MISMATCH(403): 이 서버의 프로젝트로는 영영 못 보냄.
+		// 이유 낱말과 HTTP 상태가 둘 다 맞을 때만 지운다(Google 고장·중간 장비의 이상한 응답으로 멀쩡한 토큰을 지우지 않게).
 		// INVALID_ARGUMENT 는 우리 요청 형식 문제일 수 있어 지우지 않는다.
-		clear := code == "UNREGISTERED" || code == "SENDER_ID_MISMATCH"
+		clear := status == http.StatusNotFound && code == "UNREGISTERED" ||
+			status == http.StatusForbidden && code == "SENDER_ID_MISMATCH"
 		kind := "fcm_rejected"
 		if clear {
 			kind = "fcm_unregistered"

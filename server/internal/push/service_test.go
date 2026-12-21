@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -420,4 +421,108 @@ func TestStopCancelsInflight(t *testing.T) {
 		t.Fatalf("멈춘 뒤 버린 수 = %d", r.svc.Dropped())
 	}
 	r.svc.Stop() // 두 번 불러도 됨
+}
+
+// TestCoalesceFutureEntriesPruned: 벽시계가 앞으로 튀었다 돌아오면 묶기 지도에 "미래" 항목이 남는다.
+// 정리가 그 시각까지 멈추지 않고 미래 항목을 지난 것으로 보고 지운다(S10a 넓은 검정 4번).
+func TestCoalesceFutureEntriesPruned(t *testing.T) {
+	r := newRig(t, rigOpts{})
+	exp := r.exp(72 * time.Hour)
+	r.clk.Advance(24 * time.Hour)
+	for i := range 50 {
+		r.svc.Notify(context.Background(), devID(byte(i)), exp)
+	}
+	if n := r.svc.coalesceLen(); n != 50 {
+		t.Fatalf("지도 크기 = %d", n)
+	}
+	r.clk.Set(t0.Add(time.Second)) // 시계가 다시 뒤로
+	for i := 100; i < 110; i++ {
+		r.svc.Notify(context.Background(), devID(byte(i)), exp)
+	}
+	if n := r.svc.coalesceLen(); n != 10 {
+		t.Fatalf("미래 항목이 남음: 지도 크기 = %d, want 10", n)
+	}
+	// 미래 항목이던 기기도 바로 다시 넣는다(알림을 잃지 않음).
+	q := r.svc.queued.Load()
+	r.svc.Notify(context.Background(), devID(0), exp)
+	if r.svc.queued.Load() != q+1 {
+		t.Fatal("미래 항목 기기가 묶임")
+	}
+	r.clk.Advance(31 * time.Second)
+	r.svc.Notify(context.Background(), devID(200), exp)
+	if n := r.svc.coalesceLen(); n != 1 {
+		t.Fatalf("30초 뒤 지도 크기 = %d, want 1", n)
+	}
+}
+
+// TestQueueFullLoggedWhileRunning: 대기열이 꽉 차 버리면 돌아가는 동안에도 로그 한 줄(1분에 한 번)이 남는다.
+// 종료 로그의 개수는 꽉 차 버린 것만 센다(멈춘 뒤 버린 것은 빼고)(S10a 넓은 검정 5번).
+func TestQueueFullLoggedWhileRunning(t *testing.T) {
+	hold := make(chan struct{})
+	r := newRig(t, rigOpts{queue: 1, workers: 1, apns: func(_ int, rq *http.Request, _ []byte) (int, string) {
+		select {
+		case <-hold:
+		case <-rq.Context().Done():
+		}
+		return 200, ""
+	}})
+	exp := r.exp(time.Hour)
+	for i := range 20 {
+		id := devID(byte(i))
+		r.st.set(id, "apns", apnsTok)
+		r.svc.Notify(context.Background(), id, exp)
+	}
+	full := r.svc.full.Load()
+	if full < 10 || full != r.svc.Dropped() {
+		t.Fatalf("꽉 차 버린 수 %d, 버린 수 %d", full, r.svc.Dropped())
+	}
+	if n := strings.Count(r.log.String(), "queue_full"); n != 1 {
+		t.Fatalf("queue_full 로그 %d 줄, want 1:\n%s", n, r.log.String())
+	}
+	// 1분 뒤 또 넘치면 한 줄 더.
+	r.clk.Advance(61 * time.Second)
+	for i := 100; i < 110; i++ {
+		r.svc.Notify(context.Background(), devID(byte(i)), r.exp(time.Hour))
+	}
+	if n := strings.Count(r.log.String(), "queue_full"); n != 2 {
+		t.Fatalf("queue_full 로그 %d 줄, want 2", n)
+	}
+	close(hold)
+	r.svc.Stop()
+	before := r.svc.full.Load()
+	r.svc.Notify(context.Background(), devID(250), r.exp(time.Hour))
+	if r.svc.full.Load() != before || r.svc.Dropped() != before+1 {
+		t.Fatalf("멈춘 뒤 버림이 꽉 참으로 셈: full %d dropped %d", r.svc.full.Load(), r.svc.Dropped())
+	}
+	if !strings.Contains(r.log.String(), "개수="+strconv.FormatInt(before, 10)) {
+		t.Fatalf("종료 로그 = %s", r.log.String())
+	}
+}
+
+// TestAuthPauseClockBackwards: 쉬는 중 시계가 크게 뒤로 가도 쉬기가 그만큼 길어지지 않는다.
+func TestAuthPauseClockBackwards(t *testing.T) {
+	var p authPause
+	p.fail(t0)
+	if !p.active(t0.Add(59*time.Second)) || p.active(t0.Add(61*time.Second)) {
+		t.Fatal("1분 쉬기가 아님")
+	}
+	if p.active(t0.Add(-24 * time.Hour)) {
+		t.Fatal("시계가 하루 뒤로 가자 하루 넘게 쉼")
+	}
+	// 실패가 이어지면 두 배, 최대 20분.
+	now := t0
+	for range 10 {
+		now = now.Add(21 * time.Minute)
+		p.fail(now)
+	}
+	if p.length != authPauseMax {
+		t.Fatalf("쉬기 길이 = %v", p.length)
+	}
+	// 쉬는 중 다른 일꾼의 실패는 길이를 늘리지 않는다.
+	p.ok()
+	p.fail(t0)
+	p.fail(t0.Add(time.Second))
+	if p.length != authPauseMin {
+		t.Fatalf("겹친 실패에 길이 = %v", p.length)
+	}
 }

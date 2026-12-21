@@ -3,6 +3,7 @@ package api
 import (
 	"errors"
 	"net/http"
+	"strings"
 
 	"github.com/mie-geung/contact/server/internal/auth"
 	"github.com/mie-geung/contact/server/internal/store"
@@ -137,6 +138,11 @@ func (s *Server) handlePutPush(w http.ResponseWriter, r *http.Request, req signe
 	if !pushKinds[in.Kind] || !validPushToken(in.Token) {
 		WriteError(w, http.StatusBadRequest, "bad_request")
 		return
+	}
+	if in.Kind == "apns" || in.Kind == "apns_sandbox" {
+		// APNs 토큰은 16진이라 대소문자만 다른 같은 토큰이 있을 수 있다. 소문자로 맞춰 저장해야
+		// "같은 토큰을 가진 다른 기기 것 지우기"가 대소문자와 상관없이 걸린다(S10a 넓은 검정 7번).
+		in.Token = strings.ToLower(in.Token)
 	}
 	if err := s.st.SetPush(r.Context(), req.dev.ID, in.Kind, in.Token); err != nil {
 		s.internalError(w, "set_push")

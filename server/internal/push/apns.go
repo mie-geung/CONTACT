@@ -20,6 +20,10 @@ const apnsBody = `{"aps":{"alert":{"loc-key":"NEW_MESSAGE"},"sound":"default"}}`
 // Apple: 20분보다 자주 바꾸지 말고, 60분이 지나면 403 ExpiredProviderToken.
 const apnsJWTLife = 50 * time.Minute
 
+// apnsJWTMinAge 는 인증 오류(403) 때 JWT 를 새로 만들어도 되는 최소 나이다(Apple: 20분보다 자주 바꾸지 말 것).
+// 이보다 젊은 JWT 가 거절되면 새로 만들어도 소용없으므로(키·ID 문제나 시계 문제) 다시 보내지 않고 쉰다.
+const apnsJWTMinAge = 20 * time.Minute
+
 // apnsClient 는 Apple Push(HTTP/2, 토큰 인증) 보내기다.
 type apnsClient struct {
 	key    *ecdsa.PrivateKey
@@ -35,6 +39,8 @@ type apnsClient struct {
 	mu    sync.Mutex
 	jwt   string
 	jwtAt time.Time
+
+	pause authPause // 인증 오류가 이어질 때 쉬기(pause.go)
 }
 
 // token 은 지금 쓸 JWT 를 돌려준다(없거나 50분 지났거나 시계가 거꾸로 갔으면 새로).
@@ -61,17 +67,29 @@ func (a *apnsClient) token() (string, error) {
 	return t, nil
 }
 
-// invalidate 는 쓰던 JWT 가 아직 그 값이면 버린다(다른 일꾼이 이미 새로 만들었으면 그대로).
-func (a *apnsClient) invalidate(old string) {
+// refreshAfterAuthError 는 인증 오류(403)를 받은 JWT(old)로 다시 보내도 되는지 정한다.
+// 다른 일꾼이 이미 바꿨으면 그 새 것으로 한 번 다시(true). old 가 20분 넘었거나 시계가 거꾸로 갔으면 버리고 다시(true).
+// 20분이 안 됐으면 새로 만들지 않는다(false) — Apple 이 너무 잦은 교체를 막고, 새로 만들어도 고쳐지지 않으므로.
+func (a *apnsClient) refreshAfterAuthError(old string) bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if a.jwt == old {
-		a.jwt = ""
+	if a.jwt != old {
+		return true
 	}
+	now := a.clk.Now()
+	if now.Before(a.jwtAt) || now.Sub(a.jwtAt) >= apnsJWTMinAge {
+		a.jwt = ""
+		return true
+	}
+	return false
 }
 
-// send 는 기기 토큰 하나에 알림을 보낸다. 다시 보내기는 인증 JWT 만료(403) 때 한 번뿐.
+// send 는 기기 토큰 하나에 알림을 보낸다. 다시 보내기는 인증 오류(403) 때 한 번뿐이고, 그것도 JWT 가 20분 넘었을 때만.
+// 인증 오류가 나면 잠시 쉬고(pause.go), 쉬는 동안은 요청 없이 끝낸다.
 func (a *apnsClient) send(ctx context.Context, sandbox bool, devToken string, expiresAtMs int64) result {
+	if a.pause.active(a.clk.Now()) {
+		return result{kind: "apns_auth_paused"}
+	}
 	base := a.prodURL
 	if sandbox {
 		base = a.sandboxURL
@@ -98,6 +116,7 @@ func (a *apnsClient) send(ctx context.Context, sandbox bool, devToken string, ex
 			return result{kind: "apns_" + ek}
 		}
 		if status == http.StatusOK {
+			a.pause.ok()
 			return result{}
 		}
 		var r struct {
@@ -105,9 +124,12 @@ func (a *apnsClient) send(ctx context.Context, sandbox bool, devToken string, ex
 		}
 		_ = json.Unmarshal(body, &r)
 		reason := cleanReason(r.Reason)
-		if status == http.StatusForbidden && (reason == "ExpiredProviderToken" || reason == "InvalidProviderToken") && attempt == 0 {
-			a.invalidate(jwt)
-			continue
+		if status == http.StatusForbidden && (reason == "ExpiredProviderToken" || reason == "InvalidProviderToken") {
+			if attempt == 0 && a.refreshAfterAuthError(jwt) {
+				continue
+			}
+			a.pause.fail(a.clk.Now())
+			return result{kind: "apns_rejected", status: status, reason: reason}
 		}
 		clear := status == http.StatusGone ||
 			status == http.StatusBadRequest && (reason == "BadDeviceToken" || reason == "DeviceTokenNotForTopic")

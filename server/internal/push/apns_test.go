@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -145,6 +146,11 @@ func TestAPNsExpiredProviderTokenRetriesOnce(t *testing.T) {
 			}})
 			id := devID(1)
 			r.st.set(id, "apns", apnsTok)
+			// 다시 만들기는 JWT 가 20분 넘었을 때만(Apple: 20분보다 자주 바꾸지 말 것).
+			if _, err := r.svc.apns.token(); err != nil {
+				t.Fatal(err)
+			}
+			r.clk.Advance(21 * time.Minute)
 			r.notifyAndWait(id, r.exp(time.Hour))
 			reqs := r.apns.requests()
 			if len(reqs) != 2 {
@@ -166,9 +172,85 @@ func TestAPNsExpiredProviderTokenRetriesOnce(t *testing.T) {
 		return 200, ""
 	}})
 	r.st.set(devID(1), "apns", apnsTok)
+	r.svc.apns.token()
+	r.clk.Advance(21 * time.Minute)
 	r.notifyAndWait(devID(1), r.exp(time.Hour))
 	if r.apns.count() != 2 {
 		t.Fatalf("요청 수 = %d", r.apns.count())
+	}
+	// 20분이 안 된 JWT 가 거절되면 새로 만들지 않고 다시 보내지도 않는다(키·ID·시계 문제라 새로 만들어도 소용없음).
+	r = newRig(t, rigOpts{apns: func(int, *http.Request, []byte) (int, string) {
+		return 403, `{"reason":"InvalidProviderToken"}`
+	}})
+	r.st.set(devID(1), "apns", apnsTok)
+	r.notifyAndWait(devID(1), r.exp(time.Hour))
+	if r.apns.count() != 1 {
+		t.Fatalf("젊은 JWT 거절에 요청 수 = %d, want 1", r.apns.count())
+	}
+}
+
+// TestAPNsInvalidProviderTokenDoesNotChurn: 인증 오류가 계속되면 알림마다 JWT 를 새로 만들어 다시 보내지 않는다
+// (S10a 넓은 검정 1번). 쉬는 동안(1분, 이어지면 두 배·최대 20분)은 요청 없이 끝내고, 지나면 다시 해 본다.
+func TestAPNsInvalidProviderTokenDoesNotChurn(t *testing.T) {
+	var mu sync.Mutex
+	fail := true
+	r := newRig(t, rigOpts{workers: 1, apns: func(int, *http.Request, []byte) (int, string) {
+		mu.Lock()
+		defer mu.Unlock()
+		if fail {
+			return 403, `{"reason":"InvalidProviderToken"}`
+		}
+		return 200, ""
+	}})
+	notifyMany := func(from, n int) {
+		t.Helper()
+		for i := from; i < from+n; i++ {
+			id := devID(byte(i))
+			r.st.set(id, "apns", apnsTok)
+			if !r.notifyAndWait(id, r.exp(time.Hour)) {
+				t.Fatalf("기기 %d 가 대기열에 들어가지 않음", i)
+			}
+		}
+	}
+	jwts := func() int {
+		seen := map[string]bool{}
+		for _, q := range r.apns.requests() {
+			seen[bearer(t, q.header)] = true
+		}
+		return len(seen)
+	}
+	notifyMany(0, 10)
+	if r.apns.count() != 1 || jwts() != 1 {
+		t.Fatalf("일 10개에 요청 %d·JWT %d, want 1·1", r.apns.count(), jwts())
+	}
+	if !strings.Contains(r.log.String(), "apns_auth_paused") {
+		t.Fatalf("쉬기 로그 없음: %s", r.log.String())
+	}
+	// 1분 쉬기가 지나면 한 번 해 본다(JWT 는 아직 20분이 안 돼 그대로). 실패 → 2분 쉬기.
+	r.clk.Advance(61 * time.Second)
+	notifyMany(10, 5)
+	if r.apns.count() != 2 || jwts() != 1 {
+		t.Fatalf("1분 뒤 요청 %d·JWT %d, want 2·1", r.apns.count(), jwts())
+	}
+	r.clk.Advance(61 * time.Second)
+	notifyMany(20, 3)
+	if r.apns.count() != 2 {
+		t.Fatalf("두 배(2분) 쉬기 중에 보냄: %d", r.apns.count())
+	}
+	// JWT 가 20분 넘으면 새로 만들어 한 번 다시(요청 2번) → 그래도 실패 → 4분 쉬기.
+	r.clk.Advance(20 * time.Minute)
+	notifyMany(30, 3)
+	if r.apns.count() != 4 || jwts() != 2 {
+		t.Fatalf("20분 뒤 요청 %d·JWT %d, want 4·2", r.apns.count(), jwts())
+	}
+	// 고쳐진 뒤 쉬기가 지나면 다시 가고, 성공하면 쉬기가 풀려 모두 보낸다.
+	mu.Lock()
+	fail = false
+	mu.Unlock()
+	r.clk.Advance(5 * time.Minute)
+	notifyMany(40, 3)
+	if r.apns.count() != 7 || jwts() != 2 {
+		t.Fatalf("고친 뒤 요청 %d·JWT %d, want 7·2", r.apns.count(), jwts())
 	}
 }
 

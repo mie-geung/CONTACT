@@ -116,7 +116,8 @@ func (s *Store) LastSeenDay(ctx context.Context, id []byte) (int64, error) {
 //
 // 같은 트랜잭션에서 같은 토큰을 가진 다른 기기의 토큰은 지운다(종류 상관없이, S10a).
 // 까닭: iPhone 은 앱을 지우고 다시 깔아도 APNs 토큰이 같을 수 있다. 그러면 90일 동안 남는 옛 기기 ID 로
-// 오는 봉투 때문에 새로 깐 앱에 읽을 수 없는 "새 메시지" 알림이 뜬다. 기기 수가 작아(max_devices) 색인은 두지 않는다.
+// 오는 봉투 때문에 새로 깐 앱에 읽을 수 없는 "새 메시지" 알림이 뜬다. 찾기는 색인 devices_push_token(판 3)을 탄다.
+// 토큰을 아는 다른 기기가 이것으로 남의 알림을 끌 수 있으나, 토큰은 서버가 어디에도 내주지 않아 받아들인다(PROTOCOL 3.2).
 func (s *Store) SetPush(ctx context.Context, id []byte, kind, token string) error {
 	tx, err := s.w.BeginTx(ctx, nil)
 	if err != nil {
