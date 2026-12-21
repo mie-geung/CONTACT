@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- OS 가 직접 띄우는 글자(알림 문구·알림 채널 이름, S10b). 화면 글자는 app/lib/src/l10n/*.arb 에만 두는 것이
+     규칙이지만, 알림은 Flutter 가 돌지 않을 때(앱이 꺼져 있을 때) Android 가 바로 띄우므로 여기에 둔다(CLAUDE.md 예외).
+     기본(영어). 한국어는 values-ko/strings.xml. 알림에는 이 고정 문구만 나온다(보낸 사람·내용 없음). -->
+<resources>
+    <!-- 알림 글(제목 없음). iOS 는 ios/Runner/*.lproj/Localizable.strings 의 NEW_MESSAGE. -->
+    <string name="new_message">New message</string>
+    <!-- 설정 > 앱 > 알림에 보이는 알림 채널 이름. -->
+    <string name="channel_messages">Messages</string>
+</resources>

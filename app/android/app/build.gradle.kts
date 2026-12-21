@@ -30,10 +30,49 @@ fun hostOf(url: String?): String? =
 val contactLinkHost: String =
     hostOf(dartDefines["CONTACT_WEB_BASE"]) ?: hostOf(dartDefines["CONTACT_SERVER"]) ?: "example.invalid"
 
+// 알림(S10b, docs/stages/S10.md): Firebase 설정 값을 google-services.json·google-services 플러그인 없이 넣는다.
+// Firebase 공식 문서("Google services Gradle plugin")에 따르면 그 플러그인은 JSON 을 아래 이름의 문자열 자원으로
+// 바꿀 뿐이고, 플러그인을 못 쓰면 같은 이름의 문자열 자원을 직접 두면 된다. 그래서 gradle 속성 → resValue 로 만든다.
+// - 값은 gradle 속성(-P 이름=값, ~/.gradle/gradle.properties, 또는 환경 변수 ORG_GRADLE_PROJECT_이름)에서만 읽는다.
+//   저장소에는 값을 넣지 않는다.
+// - 넷 다 없으면: 자원이 없음 → Firebase 가 시작하지 않음 → 알림 꺼짐(앱은 정상).
+// - 일부만 있으면: 빌드 실패(조용히 알림이 꺼지면 원인을 찾기 어렵다). 오류에는 빠진 속성 이름만 적고 값은 적지 않는다.
+// 속성 이름 → 만들 문자열 자원 이름(이름은 Firebase 가 정한 것이라 바꾸면 안 됨, res/raw/keep.xml 과 같아야 함).
+val firebaseResources: Map<String, String> = linkedMapOf(
+    "contactFirebaseAppId" to "google_app_id",
+    "contactFirebaseApiKey" to "google_api_key",
+    "contactFirebaseProjectId" to "project_id",
+    "contactFirebaseSenderId" to "gcm_defaultSenderId",
+)
+
+// 속성 값(앞뒤 공백 없앰). 없거나 비면 null.
+val firebaseValues: Map<String, String?> =
+    firebaseResources.keys.associateWith { name ->
+        project.findProperty(name)?.toString()?.trim()?.takeIf { it.isNotEmpty() }
+    }
+
+val firebaseEnabled: Boolean = run {
+    val missing = firebaseValues.filterValues { it == null }.keys
+    if (missing.isNotEmpty() && missing.size != firebaseValues.size) {
+        throw GradleException("Firebase 속성이 일부만 있습니다. 빠진 것: " + missing.joinToString(", "))
+    }
+    // 문자열 자원에 그대로 들어가므로 Firebase 값에 쓰이는 글자만 받는다(따옴표·꺾쇠 등이 자원 XML 을 깨지 않게).
+    val bad = firebaseValues.filterValues { it != null && !Regex("^[A-Za-z0-9:_.-]{1,200}$").matches(it) }.keys
+    if (bad.isNotEmpty()) {
+        throw GradleException("Firebase 속성 모양이 틀립니다: " + bad.joinToString(", "))
+    }
+    missing.isEmpty()
+}
+
 android {
     namespace = "app.mie.contact"
     compileSdk = flutter.compileSdkVersion
     ndkVersion = flutter.ndkVersion
+
+    // AGP 9 는 resValue 기능이 기본으로 꺼져 있다(위 Firebase 문자열 자원에 필요).
+    buildFeatures {
+        resValues = true
+    }
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -56,6 +95,12 @@ android {
         versionName = flutter.versionName
         // AndroidManifest.xml 의 ${contactLinkHost} 자리에 들어간다.
         manifestPlaceholders["contactLinkHost"] = contactLinkHost
+        // 알림(S10b): Firebase 속성이 넷 다 있을 때만 문자열 자원을 만든다(위 설명).
+        if (firebaseEnabled) {
+            firebaseResources.forEach { (property, resource) ->
+                resValue("string", resource, firebaseValues.getValue(property)!!)
+            }
+        }
     }
 
     buildTypes {
@@ -75,4 +120,14 @@ kotlin {
 
 flutter {
     source = "../.."
+}
+
+dependencies {
+    // 알림(S10b): Firebase Cloud Messaging 만. 판은 BoM 하나로 고정한다(2026-12-09 출시 35.3.0 →
+    // firebase-messaging 26.0.3, minSdk 24). firebase-analytics 등 다른 Firebase 모듈은 넣지 않는다.
+    implementation(platform("com.google.firebase:firebase-bom:35.3.0"))
+    implementation("com.google.firebase:firebase-messaging")
+    // NotificationCompat·NotificationManagerCompat·ActivityCompat(PushService·PushChannel).
+    // share_plus 가 이미 쓰는 판과 같게 둔다(1.18 부터는 compileSdk 36.1 이 필요한데 Flutter 기본은 36).
+    implementation("androidx.core:core-ktx:1.16.0")
 }

@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 알림 작은 아이콘(S10b, (제안) — docs/USER_TODO.md 에서 확인). 상태 표시줄 아이콘은 Android 가 흰 단색으로만
+     그리므로 흰색 한 가지, 장식 없는 말풍선 하나. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M6,4L18,4A2,2 0,0 1,20 6L20,15A2,2 0,0 1,18 17L10,17L6,20.5L6,17A2,2 0,0 1,4 15L4,6A2,2 0,0 1,6 4Z" />
+</vector>

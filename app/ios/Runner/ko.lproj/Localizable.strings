@@ -1,0 +1,3 @@
+/* 알림 문구(S10b). 서버가 APNs 본문의 loc-key 로 "NEW_MESSAGE" 를 보내면 iOS 가 이 글을 띄운다(제목 없음, 보낸 사람·내용 없음).
+   OS 가 직접 띄우는 글자라 arb 대신 여기에 둔다. 키는 서버 코드(server/internal/push)와 정확히 같아야 한다. */
+"NEW_MESSAGE" = "새 메시지";
