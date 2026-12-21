@@ -86,3 +86,6 @@
 
 ### 사용자 기기에서 볼 것 (이 환경에서 못 함)
 - 실제 휴대폰에서: 위로 올려 보다가 글 보내기 → 상대 답장이 바로 보이는지, 지난 글을 끌어 보는 중 새 글이 와도 끌기·미끄러짐이 멈추지 않는지(멈춘 뒤 읽던 글이 제자리로 한 번 돌아옴).
+
+### main(S10b, #12) 합친 뒤 다시 검사
+판정 중 main 에 S10b(#12)가 머지되어 브랜치에 합쳤다(충돌 없음, 방·대화 화면 파일과 겹치지 않음). 다시 돌린 결과: gen-l10n 변경 없음, `dart format` 0 변경, `flutter analyze` 문제 없음, `flutter test` **527 통과**·19 건너뜀, server `gofmt`·`go vet`·`go test -race` 통과, e2e(실제 Go 서버 `-web-dir web`) **19 통과**, web **7 통과**. CI 는 여전히 결제 문제로 시작하지 못함(`changes`: "recent account payments have failed…") — 규칙대로 판정 사유 아님.
