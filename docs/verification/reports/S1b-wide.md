@@ -84,6 +84,19 @@
 | 5 | A30-Q118 | 낮음 | PR #5 설명, docs/stages/S1.md "완료 기준" | 완료 기준 "PROTOCOL 3·4장의 모든 경로·오류 코드·제한이 테스트로 덮임(**표의 각 줄에 테스트 이름 연결을 PR 설명에 적음**, S1b가 나머지)"인데 PR 설명은 명세 시험 이름 목록만 있고 표 줄 ↔ 시험 연결이 없다. 검정자가 grep으로 보니 3.1·3.2·3.6 표의 S1b 줄은 시험이 있었으나, 3.4의 닫는 코드(1009·4000·4001)는 시험이 없다(3번). | PR 설명에 PROTOCOL 3.1(오류 코드)·3.2(경로)·3.4(닫는 코드)·3.6(제한) 표의 S1b 줄마다 시험 이름을 적은 표를 더한다. 3번을 고치면 3.4 줄도 채워진다. |
 | 6 | A09-Q118 | 낮음 | docs/PROTOCOL.md 3.4(145줄), server/internal/ws/hub.go(run의 ping) | 문서 "서버가 30초마다 ping, 60초 응답 없으면 닫음"을 읽으면 마지막 응답 뒤 60초 안에 닫힐 것 같지만, 실제로는 ping을 30초 뒤에 보내고 그때부터 60초를 기다려 **최대 90초** 뒤에 닫는다(실제 서버로 90.0초 확인, 닫는 코드 1000). 또 규약 위반 프레임(마스크 없음)은 1002가 아니라 1000으로 닫힌다(PROTOCOL의 "그 밖 1000"과는 맞음). 동작은 문제없고 문서가 모호하다. | PROTOCOL 3.4를 "30초마다 ping을 보내고, 그 ping에 60초 안에 응답이 없으면 닫음(조용한 연결은 최대 90초 뒤 닫힘), 닫는 코드 1000"으로 정확히 적는다(제안). 앱 재연결 판단(S4)이 이 값을 쓴다. |
 
+## 처리 결과 (②' 고침)
+
+고친 수 6 · 보류 0. 모두 커밋 `d71c492`.
+
+| 번호 | 처리 | 무엇을 했나 | 시험 |
+|---|---|---|---|
+| 1 | 고침 (`d71c492`) | 업그레이드가 끝나면 IP별 동시 처리 자리를 돌려주고(`releaseConcSlot`, `server/internal/api/server.go`), 열린 연결은 새 한도 `max_ws_per_ip`(기본 50, IP(/64)당)로 따로 셈(`handleWS`, `wsPerIP`). 순서: Origin 400 → 업그레이드 머리 400 → IP별 ws 429 → 서버 전체 429. PROTOCOL 3.4·3.6, S1.md, `config.example.json`, README 운영 안내 고침. | `TestWSNotCountedInConcurrentPerIP`(동시 처리 한도 2에서 ws 3개 연 뒤 `/healthz`·그 기기의 가져오기 200), `TestWSPerIPLimit`(한도+1번째 429 `Retry-After: 1`, 서버 전체 자리를 쓰지 않음, 닫으면 자리 돌아옴), `TestLimitsFromWSPerIP`, 설정 기본값 시험. 옛 `TestWSCountsTowardConcurrentPerIP`는 새 규칙과 반대라 지움. |
+| 2 | 고침 (`d71c492`) | `Hub.Serve(c, dev, stillExists)`: 목록에 넣은 직후 DB에서 기기를 다시 확인해 없으면 `ready` 없이 4001. 삭제는 DB 커밋 뒤 `CloseDevice`를 부르므로, 목록에 넣은 뒤 기기가 있으면 그 뒤의 삭제가 이 연결을 닫는다. DB 오류면 닫지 않음. | `TestWSDeleteRaceClosesConn`(시험 갈고리 `beforeWSServe`로 서명 확인 뒤·목록에 넣기 전에 기기를 지움 → 4001). 고치기 전 코드로 돌리면 실패하는 것을 확인. |
+| 3 | 고침 (`d71c492`) | 시험용 날 프레임 클라이언트 `server/internal/api/ws_raw_test.go`(손으로 업그레이드, 프레임 머리 해석, 닫기 프레임 코드 비교, 코드 없는 닫기·끊김은 실패). `expectClosed`(-1 허용)를 없앰. | `TestWSClientMessageCloses`(1008, 정확히 1,024바이트 1008, 1,025바이트 1009), `TestWSClientCloseEchoed`(1000), `TestWSMaxTwoConnections`(4000), `TestWSClosedOnDeviceDelete`(두 연결 모두 4001), `TestDeleteDeviceRemovesEverything`(4001), `TestWSDeleteRaceClosesConn`(4001), `TestWSClosedOnShutdownAPI`(1001). 각 15번 반복 race 통과. |
+| 4 | 고침 (`d71c492`) | 서비스 파일에 `SystemCallArchitectures=native`, `SystemCallFilter=~@privileged @resources`, `SystemCallErrorNumber=EPERM`, `ProtectClock`·`ProtectKernelLogs`·`ProtectHostname`, `ProtectProc=invisible`, `ProcSubset=pid`, `MemoryDenyWriteExecute`, `RestrictAddressFamilies=AF_INET AF_INET6`, `IPAddressAllow=localhost`+`IPAddressDeny=any`. `systemd-analyze security --offline=yes` 노출 2.1 → 1.1. README에 설치 뒤 확인 명령, USER_TODO에 사용자 확인, S10.md에 "나가는 연결 생기면 IP 줄 풀기". | `TestDeployServiceHardening`에 새 줄 모두 + `SystemCallFilter` 두 줄 순서 확인. 실제 systemd로 띄우는 확인은 여전히 사용자 할 일(이 환경에 systemd 없음). |
+| 5 | 고침 | PR #5 설명에 PROTOCOL 3.1·3.2·3.4·3.6 표의 S1b 줄 ↔ 시험 이름 연결 표를 더함. | — |
+| 6 | 고침 (`d71c492`) | PROTOCOL 3.4를 "30초마다 ping, 그 ping에 60초 안에 응답 없으면 닫음(코드 1000), 조용한 연결은 최대 90초"로 고침. `ws/hub.go` 꾸러미 설명도 같게. | 동작은 그대로(`TestWSPingTimeoutCloses`). |
+
 ## 문제 없음으로 확인한 주요 항목 (요약)
 
 - **blob(A06)**: 파일 이름은 `randomID()` 16바이트의 b64u만, `{id}`는 `strict.B64u(…,16)`라 폴더 밖으로 못 나감(직접 공격 10가지 404). 쓰기 순서 임시 파일(0600) → `io.CopyN` → 남은 바이트 확인 → fsync → rename → 폴더 fsync, 실패 시 임시 파일 삭제(끊김·짧음·서버 종료 모두 tmp 0개). 예약은 `Reserve`(잠금 안에서 DB 측정)·`Commit`(잠금 안에서 행 저장 후 합계로 옮김)·`Release`(defer)로 두 번 세기·덜 세기 없음, 동시 30개에서 한도까지 정확히 7개. `Remove`는 `Lstat` 후 링크 자체만 지우고 보통 파일만 합계에서 뺌. 받기는 행(받는 사람·만료) 확인 → 파일 열기 → `Stat` 보통 파일·크기 같은지 → `Content-Length` + `LimitReader`. 오류 순서(PROTOCOL 3.6)는 코드와 `TestBlobErrorOrder`가 같음. 봉투 디스크 계산에 `Blobs.Used()`(파일+예약) 더함. 남은 디스크를 예약만 잡아 막는 공격은 실제로 파일을 채우는 것(S1a에서 받아들인 한계)보다 비싸 새 위험이 아님(IP당 20개 × 5분 상한, /64·/48 바이트 한도).
