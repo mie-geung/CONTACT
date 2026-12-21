@@ -109,6 +109,9 @@ final class ScreenGuard: NSObject, FlutterStreamHandler {
 
   /// ContactFlutterViewController.viewDidAppear 에서 부른다(여러 번 불려도 된다).
   /// 이때는 창과 장면(windowScene)이 있다.
+  /// @MainActor: iOS 17 의 trait 등록 API 는 메인 스레드 전용으로 표시돼 있어 컴파일러가 확인한다
+  /// (부르는 쪽 ContactFlutterViewController 는 원래 메인 스레드).
+  @MainActor
   func attach(window: UIWindow) {
     guard let scene = window.windowScene else { return }
     if self.window !== window || observedScene !== scene {
@@ -128,6 +131,7 @@ final class ScreenGuard: NSObject, FlutterStreamHandler {
     realign()
   }
 
+  @MainActor
   private func startObserving(window: UIWindow, scene: UIWindowScene) {
     let center = NotificationCenter.default
     center.addObserver(
@@ -153,6 +157,7 @@ final class ScreenGuard: NSObject, FlutterStreamHandler {
     lastCaptured = currentCaptured()
   }
 
+  @MainActor
   private func stopObserving() {
     NotificationCenter.default.removeObserver(self)
     if #available(iOS 17.0, *), let registration = traitRegistration as? UITraitChangeRegistration,
