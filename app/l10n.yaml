@@ -1,0 +1,9 @@
+# 화면 글자 번역 설정 (flutter gen-l10n).
+# 영어 원본: lib/src/l10n/app_en.arb, 한국어: app_ko.arb.
+# 글자를 바꾼 뒤 `flutter gen-l10n` 을 실행하면 app_localizations*.dart 가 다시 만들어진다.
+# 만들어진 파일도 커밋한다(CI가 커밋된 것과 같은지 검사).
+arb-dir: lib/src/l10n
+template-arb-file: app_en.arb
+output-localization-file: app_localizations.dart
+output-class: AppLocalizations
+nullable-getter: false

@@ -1,0 +1,18 @@
+# 코드 정적 분석 설정(flutter analyze). DAY 앱과 같은 바탕에 규칙 몇 개를 더했다.
+analyzer:
+  exclude:
+    - build/**
+    - android/**
+    - ios/**
+    # flutter gen-l10n 이 만든 파일(사람이 고치지 않음)
+    - lib/src/l10n/app_localizations*.dart
+include: package:flutter_lints/flutter.yaml
+
+linter:
+  rules:
+    # print 대신 아무것도 찍지 않는다(내용이 로그에 남지 않게).
+    avoid_print: true
+    prefer_const_constructors: true
+    always_declare_return_types: true
+    # 기다리지 않는 Future 를 놓치지 않게(조용한 실패 방지).
+    unawaited_futures: true

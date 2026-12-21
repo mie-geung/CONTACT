@@ -1,0 +1,31 @@
+{
+  "@@locale": "en",
+  "appTitle": "CONTACT",
+  "@appTitle": {
+    "description": "앱 이름. 시작 화면 로고와 OS 작업 전환 화면에 쓴다."
+  },
+  "tagline": "Make talk easy",
+  "@tagline": {
+    "description": "시작 화면 아래 작은 한 줄(디자인 그대로, 한국어도 영어로 둔다)."
+  },
+  "getStarted": "Get started",
+  "@getStarted": {
+    "description": "처음 켜기 화면의 강조 버튼."
+  },
+  "sendInviteLink": "Send invite link",
+  "@sendInviteLink": {
+    "description": "친구 연결 화면의 글자 버튼."
+  },
+  "later": "Later",
+  "@later": {
+    "description": "지금 하지 않고 넘어가는 글자 버튼."
+  },
+  "ok": "OK",
+  "@ok": {
+    "description": "확인 버튼."
+  },
+  "cancel": "Cancel",
+  "@cancel": {
+    "description": "취소 버튼."
+  }
+}

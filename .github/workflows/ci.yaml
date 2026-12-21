@@ -1,0 +1,202 @@
+# PR을 올리거나 main에 합칠 때마다 자동으로 형식·분석·테스트·빌드를 돌린다.
+# 하나라도 실패하면 PR 화면에 빨간 X가 뜬다. 브랜치 보호에는 마지막 `ci-ok` 하나만 걸면 된다.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# 코드를 읽기만 한다. pull-requests: read 는 paths-filter 가 PR의 바뀐 파일 목록을 API로 읽기 때문.
+permissions:
+  contents: read
+  pull-requests: read
+
+# 같은 PR에 새 커밋이 올라오면 앞에서 돌던 검사는 멈춘다(시간 절약).
+# main에 들어간 커밋(그리고 수동 실행)은 하나하나 끝까지 검사한다: 실행마다 다른 그룹(run_id)을 써서
+# 머지가 잇달아 들어와도 앞 커밋의 검사가 "기다리다 취소"되지 않게 한다.
+# (GitHub는 한 그룹에 "도는 것 1개 + 기다리는 것 1개"만 두고 그 사이의 것은 취소하기 때문.)
+concurrency:
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  # 무엇이 바뀌었는지 보고 필요한 작업만 돌린다(PR에서만).
+  # main push·수동 실행에서는 필터와 상관없이 전부 돌린다: 수동 실행에는 비교 기준이 없어
+  # "바뀐 것 없음"이 될 수 있고, main은 항상 전체가 초록이어야 하기 때문.
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    outputs:
+      app: ${{ steps.filter.outputs.app == 'true' || github.event_name != 'pull_request' }}
+      ios: ${{ steps.filter.outputs.ios == 'true' || github.event_name != 'pull_request' }}
+      server: ${{ steps.filter.outputs.server == 'true' || github.event_name != 'pull_request' }}
+      docs: ${{ steps.filter.outputs.docs }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dorny/paths-filter@v3
+        id: filter
+        with:
+          filters: |
+            app:
+              - 'app/**'
+              - '.github/workflows/**'
+            ios:
+              - 'app/ios/**'
+              - 'app/pubspec.*'
+              - '.github/workflows/**'
+            server:
+              - 'server/**'
+              - '.github/workflows/**'
+            docs:
+              - 'docs/**'
+              - 'web/**'
+              - '*.md'
+
+  server:
+    needs: changes
+    if: needs.changes.outputs.server == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: server
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: server/go.mod
+          cache: true
+          cache-dependency-path: server/go.mod
+
+      # go.mod 의 toolchain 줄(go1.27.5)을 보고 Go 가 알아서 그 판으로 바꾼다. 로그에서 확인.
+      - name: Go 판 확인
+        run: |
+          go version
+          go version | grep -q 'go1.27.5'
+
+      - name: 코드 형식 검사 (gofmt)
+        run: test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
+
+      - name: 정적 분석 (go vet)
+        run: go vet ./...
+
+      - name: 테스트 (race 검사 포함)
+        run: go test -race ./...
+
+      - name: 라즈베리파이용 빌드 (linux/arm64)
+        run: GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -o /tmp/contact-server ./cmd/contact-server
+
+      # 알려진 취약점 검사. 판을 고정한다(@latest 는 언제 바뀔지 몰라 CI가 갑자기 깨질 수 있음).
+      # govulncheck 를 서버와 같은 Go 판으로 만들어야 표준 라이브러리를 읽을 수 있어 GOTOOLCHAIN 을 지금 판으로 맞춘다.
+      - name: 취약점 검사 (govulncheck)
+        run: GOTOOLCHAIN="$(go env GOVERSION)" go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
+
+  app:
+    needs: changes
+    if: needs.changes.outputs.app == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: 3.47.9
+          cache: true
+
+      - name: 패키지 받기
+        run: flutter pub get
+
+      # 화면 글자 생성 파일이 커밋돼 있는지(git diff 는 새로 생긴 파일을 못 잡아 status 를 쓴다).
+      - name: 언어 파일 생성 확인 (flutter gen-l10n)
+        run: |
+          flutter gen-l10n
+          git status --porcelain -- lib/src/l10n
+          test -z "$(git status --porcelain -- lib/src/l10n)"
+
+      - name: 코드 형식 검사 (dart format)
+        run: dart format --output=none --set-exit-if-changed lib test integration_test
+
+      - name: 정적 분석 (flutter analyze)
+        run: flutter analyze
+
+      - name: 단위·위젯 테스트 (flutter test)
+        run: flutter test
+
+  # 안드로이드 설정이 실제로 빌드되는지 확인한다(GitHub ubuntu 머신에는 Android SDK가 있음).
+  android-build:
+    needs: [changes, app]
+    if: needs.changes.outputs.app == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      # Gradle 라이브러리를 캐시해 Maven 다운로드 오류로 빌드가 깨지는 일을 줄인다.
+      - uses: gradle/actions/setup-gradle@v4
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: 3.47.9
+          cache: true
+
+      - name: 디버그 APK 빌드
+        run: flutter build apk --debug
+
+  # iOS 빌드 확인. 비공개 저장소는 macOS 사용 시간이 10배로 계산되므로
+  # PR에서는 iOS 관련 파일이 바뀔 때만 돈다(main push·수동 실행은 항상).
+  ios-build:
+    needs: changes
+    if: needs.changes.outputs.ios == 'true'
+    runs-on: macos-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: 3.47.9
+          cache: true
+
+      - name: iOS 디버그 빌드 (서명 없음)
+        run: flutter build ios --debug --no-codesign
+
+  # 브랜치 보호에 거는 하나의 검사. 앞 작업 중 실패·취소가 하나라도 있으면 실패,
+  # 건너뜀(skipped)은 통과로 본다.
+  ci-ok:
+    if: always()
+    needs: [changes, server, app, android-build, ios-build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: 결과 모으기
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "결과: $RESULTS"
+          for r in $RESULTS; do
+            if [ "$r" = "failure" ] || [ "$r" = "cancelled" ]; then
+              echo "실패한 작업이 있습니다."
+              exit 1
+            fi
+          done
