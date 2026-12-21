@@ -121,6 +121,8 @@ MessageDraft draft(
   String? photoName,
   List<int>? photoKey,
   String? msgId,
+  int ttl = 86400,
+  int? sortAt,
 }) => MessageDraft(
   roomId: roomId,
   msgId: msgId ?? newMsgId(),
@@ -131,6 +133,8 @@ MessageDraft draft(
   body: body == null ? null : utf8.encode(body),
   photoName: photoName,
   photoKey: photoKey,
+  ttl: ttl,
+  sortAt: sortAt,
 );
 
 /// 친구 하나와 방 하나를 바로 만든다(세션 없이).

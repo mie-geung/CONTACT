@@ -1,4 +1,5 @@
-// 실제 앱의 부품 묶기: 기기 시계, 기기 열쇠 보관함, 앱 저장 폴더, HTTPS 클라이언트, 친구 연결(S5).
+// 실제 앱의 부품 묶기: 기기 시계, 기기 열쇠 보관함, 앱 저장 폴더, HTTPS 클라이언트, 친구 연결(S5),
+// 실시간 연결·대화 주고받기(S6a).
 // main.dart 와 기기에서 도는 통합 테스트(integration_test/)가 함께 쓴다.
 
 import 'app_state.dart';
@@ -9,6 +10,7 @@ import 'data/secret_store.dart';
 import 'data/start_over.dart';
 import 'features/pairing/pairing_service.dart';
 import 'net/api_client.dart';
+import 'net/realtime.dart';
 
 /// 실제 기기용 [AppController].
 AppController productionController(Clock deviceClock) {
@@ -36,6 +38,10 @@ AppController productionController(Clock deviceClock) {
       api: api,
       time: time,
       webBase: config.webBase,
+      // S6a: 실시간 연결(서명한 WebSocket)과 만료 sweep 알림(대화 화면 다시 그리기).
+      realtime: const IoRealtimeConnector(),
+      serverOrigin: config.serverOrigin,
+      expiryChanges: session.expiryChanges,
     ),
   );
 }

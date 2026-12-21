@@ -31,8 +31,11 @@ import '../../data/storage.dart';
 import '../../net/api_client.dart';
 import '../../net/envelope_receiver.dart';
 import '../../net/envelope_sender.dart';
-import '../../net/poller.dart';
+import '../../net/realtime.dart';
 import '../../net/server_time.dart';
+import '../../net/signer.dart';
+import '../../net/sync_service.dart';
+import '../room/chat_service.dart';
 
 export '../../net/envelope_receiver.dart' show RoomChange;
 
@@ -175,7 +178,10 @@ abstract interface class PairingBackend {
   /// 방이 바뀔 때(새 연결·새 메시지).
   Stream<RoomChange> get changes;
 
-  /// 앱이 앞/뒤로 갈 때(가져오기·다시 보내기를 켜고 끔).
+  /// 대화 주고받기(S6a). 없으면(화면 시험의 가짜) null.
+  ChatService? get chat;
+
+  /// 앱이 앞/뒤로 갈 때(가져오기·실시간 연결·다시 보내기를 켜고 끔).
   void setForeground(bool foreground);
 
   /// 끝내기.
@@ -191,26 +197,58 @@ class StoragePairingBackend implements PairingBackend {
     required ServerTime time,
     required String webBase,
     this.defaultTtl = defaultNewRoomTtl,
-    Duration pollInterval = const Duration(seconds: 5),
+    Duration pollInterval = fallbackPollInterval,
     bool startPolling = true,
+    RealtimeConnector? realtime,
+    String? serverOrigin,
+    Stream<void>? expiryChanges,
   }) : _s = storage,
        _profile = profile,
        _api = api,
        _time = time,
        _webBase = webBase,
        _store = EnvelopeStore(storage) {
-    _sender = EnvelopeSender(storage: storage, api: api);
+    _sender = EnvelopeSender(
+      storage: storage,
+      api: api,
+      offsetMs: () => _time.offsetMs,
+      onChange: _emit,
+    );
     _receiver = EnvelopeReceiver(
       storage: storage,
       store: _store,
       offsetMs: () => _time.offsetMs,
+      serverNowMs: _time.serverNowMs,
       onChange: _emit,
     );
-    _poller = ForegroundPoller(task: fetchOnce, interval: pollInterval);
-    if (startPolling) {
-      _poller.setReady(true);
-      _sender.start();
-    }
+    final origin = serverOrigin;
+    _sync = SyncService(
+      fetch: () async {
+        await fetchOnce();
+      },
+      sender: _sender,
+      pollInterval: pollInterval,
+      realtime: realtime == null || origin == null
+          ? null
+          : (sync) => RealtimeClient(
+              connector: realtime,
+              url: realtimeUrl(origin),
+              signHeaders: _signRealtime,
+              onSignal: () => unawaited(sync.requestFetch()),
+              onReady: sync.onRealtimeReady,
+              onUpgradeFailed: () => unawaited(sync.requestFetch()),
+              onConnectedChanged: sync.onRealtimeConnected,
+            ),
+    );
+    _chat = StorageChatService(
+      storage: storage,
+      store: _store,
+      profile: profile,
+      flush: _sender.flush,
+      roomChanges: _changes.stream,
+      expiryChanges: expiryChanges,
+    );
+    if (startPolling) _sync.setReady(true);
   }
 
   final Storage _s;
@@ -225,7 +263,8 @@ class StoragePairingBackend implements PairingBackend {
 
   late final EnvelopeSender _sender;
   late final EnvelopeReceiver _receiver;
-  late final ForegroundPoller _poller;
+  late final SyncService _sync;
+  late final StorageChatService _chat;
   final StreamController<RoomChange> _changes =
       StreamController<RoomChange>.broadcast();
 
@@ -238,6 +277,28 @@ class StoragePairingBackend implements PairingBackend {
 
   /// 보내기 담당(시험용).
   EnvelopeSender get sender => _sender;
+
+  /// 가져오기·실시간·폴링 묶음(시험용).
+  SyncService get sync => _sync;
+
+  @override
+  ChatService get chat => _chat;
+
+  // 실시간 연결 업그레이드 요청 서명(GET /v1/ws, 빈 본문). 열쇠는 쓰고 바로 지운다.
+  Future<Map<String, String>> _signRealtime() async {
+    final keys = await _profile.loadKeys();
+    if (keys == null) throw const PairingException(PairingError.storage);
+    try {
+      return await RequestSigner(keys).sign(
+        method: 'GET',
+        requestUri: realtimePath,
+        tsMs: _time.serverNowMs(),
+        body: const <int>[],
+      );
+    } finally {
+      keys.destroy();
+    }
+  }
 
   // 내 열쇠·정보. 다 쓰면 keys.destroy() 와 토큰 wipe 를 부르는 쪽이 한다.
   Future<(IdentityKeys, MyProfile)> _me() async {
@@ -472,9 +533,11 @@ class StoragePairingBackend implements PairingBackend {
           extra: friend == null
               ? null
               : (txn, ctx) async {
-                  if (compareBytes(keys.deviceId, peerId) >= 0) return;
                   final rid = ctx.roomId;
                   if (rid == null) return;
+                  // 상대 카드로 새로 시작했다 = 더 보낼 수 없음 표시를 끈다(404 면 다시 켜짐).
+                  await _s.rooms.setPeerGone(rid, false, ex: txn);
+                  if (compareBytes(keys.deviceId, peerId) >= 0) return;
                   final room = await _s.rooms.get(rid, ex: txn);
                   if (room != null && room.ttl != card.ttl) {
                     await _s.rooms.setTtl(
@@ -534,7 +597,7 @@ class StoragePairingBackend implements PairingBackend {
 
   // ------------------------------------------------------------ 받기·보내기
 
-  /// 한 번 가져오기(5초 폴링이 부름). 받은 봉투 수.
+  /// 한 번 가져오기(실시간 신호·폴링 예비·앞으로 옴이 [SyncService] 로 부름). 받은 봉투 수.
   Future<int> fetchOnce() async {
     final (keys, me) = await _me();
     final token = SecretBytes.adopt(me.deliveryToken!);
@@ -548,19 +611,12 @@ class StoragePairingBackend implements PairingBackend {
   }
 
   @override
-  void setForeground(bool foreground) {
-    _poller.setForeground(foreground);
-    if (foreground) {
-      _sender.start();
-    } else {
-      _sender.stop();
-    }
-  }
+  void setForeground(bool foreground) => _sync.setForeground(foreground);
 
   @override
   Future<void> close() async {
-    _poller.dispose();
-    _sender.stop();
+    await _sync.dispose();
+    await _chat.dispose();
     await _changes.close();
   }
 }

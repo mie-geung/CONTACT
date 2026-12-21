@@ -162,6 +162,9 @@ class StorageSession implements AppSession, HighWaterControl {
   /// 열린 저장소(친구 연결·받기·보내기, S5).
   Storage get storage => _r.storage;
 
+  /// 만료 엔진이 무언가 지웠을 때(대화 화면 다시 그리기, S6a).
+  Stream<void> get expiryChanges => _r.engine.changes;
+
   @override
   ProfileStore get profile => _profile;
 
@@ -325,7 +328,7 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
     notifyListeners();
   }
 
-  // 준비가 끝나면 한 번 만든다(가져오기 5초 폴링·outbox 보내기 시작).
+  // 준비가 끝나면 한 번 만든다(실시간 연결·폴링 예비·outbox 보내기 시작, S6a).
   void _ensureBackend() {
     final f = _backendFactory;
     final s = _session;

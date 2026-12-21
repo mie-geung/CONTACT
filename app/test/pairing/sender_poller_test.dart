@@ -48,12 +48,8 @@ void main() {
       expect(a.inbox(), 1);
     });
 
-    test('sender_drops_on_unknown_recipient_or_full', () async {
-      for (final f in [
-        (404, 'unknown_recipient'),
-        (507, 'mailbox_full'),
-        (507, 'server_full'),
-      ]) {
+    test('sender_drops_on_unknown_recipient_or_bad_request', () async {
+      for (final f in [(404, 'unknown_recipient'), (400, 'bad_request')]) {
         final a = await Device.create(net, 'Alex');
         final b = await Device.create(net, '민지');
         final qr = await a.backend.createQr();
@@ -61,6 +57,26 @@ void main() {
         net.server.sendFailures.add(f);
         await b.backend.connect((check as dynamic).card);
         expect(await b.boot.storage.outbox.all(), isEmpty, reason: '$f');
+      }
+    });
+
+    // 메시지 행이 없는 hello 는 편지함·서버가 가득 차도(507) 버리지 않고 다시 보낸다(S6a 넓은 검정 8번).
+    test('sender_keeps_hello_when_full', () async {
+      for (final f in [(507, 'mailbox_full'), (507, 'server_full')]) {
+        final a = await Device.create(net, 'Alex');
+        final b = await Device.create(net, '민지');
+        final qr = await a.backend.createQr();
+        final check = await b.backend.check(qr.text);
+        net.server.sendFailures.add(f);
+        await b.backend.connect((check as dynamic).card);
+        final left = await b.boot.storage.outbox.all();
+        expect(left, hasLength(1), reason: '$f');
+        expect(left.single.attempts, 1);
+        expect(left.single.nextTry, greaterThan(b.boot.storage.nowMs()));
+        net.advance(const Duration(seconds: 1));
+        await b.backend.sender.flush();
+        expect(await b.boot.storage.outbox.all(), isEmpty);
+        expect(a.inbox(), 1);
       }
     });
   });

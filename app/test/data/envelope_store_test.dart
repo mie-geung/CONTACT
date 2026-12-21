@@ -297,6 +297,45 @@ void main() {
     expect(await countRows(s, 'messages'), msgs + 1);
   });
 
+  // S6a 넓은 검정 14번: 저장하는 순간 이미 만료된 메시지는 빼고 세션 상태·처리한 ID 는 저장(다시 해도 같으므로
+  // ack 할 수 있게). 일시 실패로 보고 매번 다시 풀지 않는다.
+  test('receive_already_expired_saves_session_without_message', () async {
+    final env = await TestEnv.create();
+    addTearDown(env.dispose);
+    final pair = await connectedPair(env);
+    final s = pair.a.storage;
+    final body = await pair.bobSends('곧 사라짐');
+    final ver = await rawVer(s, pair.aliceSessionId);
+    final msgs = await countRows(s, 'messages');
+    final saved = await pair.a.envelopes.withPeerLock(
+      pair.contact.lockKey,
+      () async {
+        final inner = await openEnvelope(body, pair.alice);
+        final opk = await s.opks.find(inner.prekey!.opkId);
+        final stored = (await s.sessions.load(opk!.sessionId!))!;
+        final r = await receivePrekey(
+          me: pair.alice,
+          inner: inner,
+          opk: opk.record,
+          envelopeLocalMs: s.nowMs(),
+          nowMs: s.nowMs(),
+          existingSession: stored.session,
+        );
+        return pair.a.envelopes.saveReceivedEnvelope(
+          envelopeId: 'env-late',
+          envelopeExpiresAt: s.nowMs() + dayMsT,
+          read: stored,
+          newState: r.session,
+          message: (roomId) => draft(roomId, expiresAt: s.nowMs()),
+        );
+      },
+    );
+    expect(saved.messageId, isNull);
+    expect(await rawVer(s, pair.aliceSessionId), ver + 1);
+    expect(await s.processed.contains('env-late'), isTrue);
+    expect(await countRows(s, 'messages'), msgs);
+  });
+
   test('prekey_receive_marks_opk_used_and_wipes_priv', () async {
     final env = await TestEnv.create();
     addTearDown(env.dispose);

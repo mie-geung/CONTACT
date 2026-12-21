@@ -32,6 +32,8 @@ class Room {
     required this.ttl,
     required this.ep,
     required this.pending,
+    this.peerGone = false,
+    this.created = 0,
   });
 
   final String id;
@@ -41,6 +43,12 @@ class Room {
 
   /// 지금 살아 있는 요청(만료된 것은 null).
   final PendingRequest? pending;
+
+  /// 상대 기기가 서버에서 사라짐(보내기가 404 `unknown_recipient`, S6a). 더 보낼 수 없음.
+  final bool peerGone;
+
+  /// 방을 만든 때(내 시계 ms, 사라진 대화의 목록 순서).
+  final int created;
 }
 
 /// 방 시간으로 쓸 수 있는 값(초, PROTOCOL 14장).
@@ -84,6 +92,8 @@ class RoomRepo {
               expiresAt: pExp,
             )
           : null,
+      peerGone: r['peer_gone'] == 1,
+      created: r['created'] as int,
     );
   }
 
@@ -158,6 +168,27 @@ class RoomRepo {
       where: 'id = ?',
       whereArgs: [id],
     );
+  }
+
+  /// 상대가 서버에서 사라졌는지 표시를 켜고 끈다(보내기 404 → 켬, 그 상대의 새 hello·그 상대 세션에서 온 봉투 → 끔).
+  Future<void> setPeerGone(String id, bool gone, {DatabaseExecutor? ex}) async {
+    await (ex ?? _s.db).update(
+      'rooms',
+      {'peer_gone': gone ? 1 : 0},
+      where: 'id = ?',
+      whereArgs: [id],
+    );
+  }
+
+  /// "더 보낼 수 없음"을 푼다(상대가 보낸 봉투를 받음 — 상대가 살아 돌아왔다는 표시). 실제로 풀었으면 true.
+  Future<bool> clearPeerGone(String id, {DatabaseExecutor? ex}) async {
+    final n = await (ex ?? _s.db).update(
+      'rooms',
+      {'peer_gone': 0},
+      where: 'id = ? AND peer_gone = 1',
+      whereArgs: [id],
+    );
+    return n > 0;
   }
 
   static const Map<String, Object?> _noPending = {
