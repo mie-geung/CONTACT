@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"path/filepath"
 	"strings"
 	"sync"
 	"syscall"
@@ -31,6 +32,13 @@ func (b *syncBuffer) String() string {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.buf.String()
+}
+
+// withData 는 시험용 임시 폴더의 DB·blob 경로를 붙인 인자를 만든다(기본 경로 /var/lib/contact 대신).
+func withData(t *testing.T, args ...string) []string {
+	t.Helper()
+	dir := t.TempDir()
+	return append([]string{"-db-path", filepath.Join(dir, "contact.db"), "-blob-dir", filepath.Join(dir, "blobs")}, args...)
 }
 
 func TestServerTimeouts(t *testing.T) {
@@ -65,7 +73,7 @@ func TestRunShutdown(t *testing.T) {
 	addrCh := make(chan net.Addr, 1)
 	done := make(chan error, 1)
 	go func() {
-		done <- runWithReady(ctx, []string{"-addr", "127.0.0.1:0"}, &stdout, &stderr, func(a net.Addr) { addrCh <- a })
+		done <- runWithReady(ctx, withData(t, "-addr", "127.0.0.1:0"), &stdout, &stderr, func(a net.Addr) { addrCh <- a })
 	}()
 
 	var addr net.Addr
@@ -146,7 +154,7 @@ func TestRunAddrInUse(t *testing.T) {
 	}
 	defer ln.Close()
 	var stdout, stderr syncBuffer
-	err = run(context.Background(), []string{"-addr", ln.Addr().String()}, &stdout, &stderr)
+	err = run(context.Background(), withData(t, "-addr", ln.Addr().String()), &stdout, &stderr)
 	if err == nil {
 		t.Fatal("오류여야 함")
 	}
@@ -229,7 +237,7 @@ func TestListensOnAllWarning(t *testing.T) {
 	var stdout, stderr syncBuffer
 	done := make(chan error, 1)
 	go func() {
-		done <- runWithReady(ctx, []string{"-addr", "0.0.0.0:0"}, &stdout, &stderr, func(net.Addr) { cancel() })
+		done <- runWithReady(ctx, withData(t, "-addr", "0.0.0.0:0"), &stdout, &stderr, func(net.Addr) { cancel() })
 	}()
 	select {
 	case err := <-done:
@@ -270,7 +278,7 @@ func TestRunSignal(t *testing.T) {
 	var stdout, stderr syncBuffer
 	done := make(chan error, 1)
 	go func() {
-		done <- runWithReady(context.Background(), []string{"-addr", "127.0.0.1:0"}, &stdout, &stderr, func(net.Addr) {
+		done <- runWithReady(context.Background(), withData(t, "-addr", "127.0.0.1:0"), &stdout, &stderr, func(net.Addr) {
 			if err := syscall.Kill(syscall.Getpid(), syscall.SIGTERM); err != nil {
 				t.Errorf("신호 보내기: %v", err)
 			}

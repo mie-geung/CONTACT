@@ -7,57 +7,86 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"log/slog"
 	"net"
 	"net/http"
 	"os/signal"
-	"strconv"
+	"sync"
 	"syscall"
 	"time"
 
 	"github.com/mie-geung/contact/server/internal/api"
 	"github.com/mie-geung/contact/server/internal/clock"
+	"github.com/mie-geung/contact/server/internal/config"
+	"github.com/mie-geung/contact/server/internal/ratelimit"
+	"github.com/mie-geung/contact/server/internal/store"
 )
-
-// 기본 주소: 같은 컴퓨터 안에서만 받는다. 바깥에서는 Cloudflare Tunnel 이 이 주소로 넘겨 준다.
-const defaultAddr = "127.0.0.1:8080"
 
 // 종료 신호를 받은 뒤 처리 중인 요청을 기다려 주는 최대 시간.
 const shutdownTimeout = 10 * time.Second
 
-// errUsage 는 플래그·주소가 잘못됐다는 뜻이다(종료 코드 2).
-var errUsage = errors.New("잘못된 사용")
+// 강제 종료 뒤 아직 도는 처리 함수가 끝나기를 DB 닫기 전에 기다리는 최대 시간.
+const inflightWait = 5 * time.Second
 
-// config 는 명령줄에서 읽은 설정이다.
-type config struct {
-	addr string
+// inflightCounter 는 지금 처리 중인 요청 수를 센다.
+type inflightCounter struct {
+	mu sync.Mutex
+	n  int
 }
 
-// parseFlags 는 명령줄 인자를 읽는다. 오류 설명은 stderr 로 나간다.
-func parseFlags(args []string, stderr io.Writer) (config, error) {
-	var cfg config
-	fs := flag.NewFlagSet("contact-server", flag.ContinueOnError)
-	fs.SetOutput(stderr)
-	fs.StringVar(&cfg.addr, "addr", defaultAddr, "받을 주소(호스트:포트)")
-	if err := fs.Parse(args); err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			return cfg, err
+// wrap 은 h 를 감싸 처리 중인 동안 수를 하나 올린다(panic 이 나도 defer 로 내림).
+func (c *inflightCounter) wrap(h http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		c.mu.Lock()
+		c.n++
+		c.mu.Unlock()
+		defer func() {
+			c.mu.Lock()
+			c.n--
+			c.mu.Unlock()
+		}()
+		h.ServeHTTP(w, r)
+	})
+}
+
+// count 는 지금 처리 중인 요청 수다.
+func (c *inflightCounter) count() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.n
+}
+
+// wait 는 처리 중인 요청이 0 이 될 때까지 timeout 까지 기다린다(10ms 간격으로 확인). 0 이 되면 true.
+func (c *inflightCounter) wait(timeout time.Duration) bool {
+	deadline := time.Now().Add(timeout)
+	for c.count() > 0 {
+		if time.Now().After(deadline) {
+			return false
 		}
-		return cfg, fmt.Errorf("%w: %v", errUsage, err)
+		time.Sleep(10 * time.Millisecond)
 	}
-	if fs.NArg() > 0 {
-		return cfg, fmt.Errorf("%w: 알 수 없는 인자 %q", errUsage, fs.Arg(0))
+	return true
+}
+
+// errUsage 는 플래그·주소·설정 파일이 잘못됐다는 뜻이다(종료 코드 2).
+var errUsage = config.ErrUsage
+
+// defaultBuildTime 은 "적어도 이 시각 뒤에 만들어졌다"는 값이다. 빌드할 때
+// -ldflags "-X main.buildTime=2026-12-21T00:00:00Z" 로 바꿀 수 있다.
+// 라즈베리파이는 시계 칩(RTC)이 없어 부팅 직후 시계가 1970년 등으로 틀릴 수 있다.
+// 그대로 시작하면 expires_at 이 틀리고 청소가 엉뚱하게 돌므로, 이보다 이르면 시작하지 않는다.
+const defaultBuildTime = "2026-12-01T00:00:00Z"
+
+var buildTime = ""
+
+// minClock 은 시계가 적어도 이 시각 이후여야 한다는 값이다.
+func minClock() time.Time {
+	for _, v := range []string{buildTime, defaultBuildTime} {
+		if t, err := time.Parse(time.RFC3339, v); err == nil {
+			return t
+		}
 	}
-	host, port, err := net.SplitHostPort(cfg.addr)
-	if err != nil {
-		return cfg, fmt.Errorf("%w: -addr %q: %v", errUsage, cfg.addr, err)
-	}
-	if n, err := strconv.Atoi(port); err != nil || n < 0 || n > 65535 {
-		return cfg, fmt.Errorf("%w: -addr %q: 포트는 0~65535 숫자여야 합니다", errUsage, cfg.addr)
-	}
-	if host != "" && net.ParseIP(host) == nil && host != "localhost" {
-		return cfg, fmt.Errorf("%w: -addr %q: 호스트는 IP 주소나 localhost 여야 합니다", errUsage, cfg.addr)
-	}
-	return cfg, nil
+	return time.Time{}
 }
 
 // listensOnAll 은 주소가 이 컴퓨터의 모든 네트워크(0.0.0.0, ::, 빈 호스트)를 뜻하는지 본다.
@@ -84,44 +113,131 @@ func newServer(handler http.Handler, errorLog *log.Logger) *http.Server {
 		// 16KiB. Go 가 4KiB 여유를 더해 실제 한도는 약 20KiB 이고, 넘으면 Go 가 직접 431 을 보낸다
 		// (이처럼 처리 함수까지 오지 않는 응답에는 공통 헤더가 없다 — PROTOCOL 3.1 예외).
 		MaxHeaderBytes: 16 << 10,
-		// Go 가 내부 오류를 찍는 곳. 요청 처리 중 panic 은 api 쪽에서 먼저 받아
-		// 상대 IP 가 찍히지 않게 한다.
+		// Go 가 내부 오류를 찍는 곳. 상대 IP 가 섞일 수 있으므로 fixedErrorLog 로 고정 문구만 남긴다.
 		ErrorLog: errorLog,
 	}
 }
 
-// run 은 서버를 띄우고, ctx 가 끝나거나 SIGINT·SIGTERM 을 받으면 깔끔히 멈춘다.
-func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
-	return runWithReady(ctx, args, stdout, stderr, nil)
+// fixedErrorWriter 는 http.Server.ErrorLog 의 내용을 버리고 고정 문구 하나만 남긴다
+// (Go 의 메시지에는 "http: TLS handshake error from 1.2.3.4:5678" 처럼 IP 가 들어 있을 수 있다).
+type fixedErrorWriter struct{ logger *slog.Logger }
+
+func (w fixedErrorWriter) Write(p []byte) (int, error) {
+	w.logger.Warn("http 내부 오류")
+	return len(p), nil
 }
 
-// runWithReady 는 run 과 같고, 실제로 받기 시작한 주소를 ready 로 알려 준다(테스트에서 빈 포트를 쓸 때).
+func fixedErrorLog(logger *slog.Logger) *log.Logger {
+	return log.New(fixedErrorWriter{logger}, "", 0)
+}
+
+// runOpts 는 시험에서 바꿀 수 있는 것들이다.
+type runOpts struct {
+	clock clock.Clock    // 비어 있으면 실제 시계
+	ready func(net.Addr) // 실제로 받기 시작한 주소를 알려 줌(빈 포트를 쓰는 시험용)
+}
+
+// run 은 서버를 띄우고, ctx 가 끝나거나 SIGINT·SIGTERM 을 받으면 깔끔히 멈춘다.
+func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
+	return runWith(ctx, args, stdout, stderr, runOpts{})
+}
+
+// runWithReady 는 run 과 같고, 실제로 받기 시작한 주소를 ready 로 알려 준다.
 func runWithReady(ctx context.Context, args []string, stdout, stderr io.Writer, ready func(net.Addr)) error {
-	cfg, err := parseFlags(args, stderr)
+	return runWith(ctx, args, stdout, stderr, runOpts{ready: ready})
+}
+
+// runWith 는 설정 → 시계 확인 → umask 0077 → 폴더 확인 → store 열기 → 청소 시작 → http 서버 순서로 띄운다.
+// 종료 순서: 신호 → srv.Shutdown(처리 중 요청을 10초까지 기다림) → 청소 루프 멈춤
+// → wal_checkpoint(TRUNCATE) → DB 닫기.
+func runWith(ctx context.Context, args []string, stdout, stderr io.Writer, opts runOpts) error {
+	cfg, err := config.Load(args, stderr)
 	if err != nil {
 		return err
+	}
+	clk := opts.clock
+	if clk == nil {
+		clk = clock.Real{}
+	}
+	logger := slog.New(slog.NewTextHandler(stderr, &slog.HandlerOptions{Level: slog.LevelInfo}))
+
+	if now, min := clk.Now(), minClock(); now.Before(min) {
+		return fmt.Errorf("시계가 맞지 않음: 지금 %s 는 빌드 시각 %s 보다 이릅니다. 시계 동기화(NTP)를 확인하세요",
+			now.UTC().Format(time.RFC3339), min.UTC().Format(time.RFC3339))
+	}
+
+	// 이후 만드는 파일·폴더는 이 사용자만 읽고 쓸 수 있다(DB·WAL·SHM 0600, 폴더 0700).
+	syscall.Umask(0o077)
+	for _, dir := range []string{cfg.DBDir(), cfg.BlobDir} {
+		if err := config.EnsureDir(dir); err != nil {
+			return err
+		}
+		if config.LooseDir(dir) {
+			// 경로는 찍지 않는다(설정 값이라 비밀은 아니지만 로그에는 시작·종료 문구만 둔다).
+			logger.Warn("경고: DB 또는 blob 폴더를 다른 사용자가 읽을 수 있습니다. chmod 700 을 권합니다(systemd 는 StateDirectoryMode=0700).")
+		}
 	}
 
 	ctx, stop := signal.NotifyContext(ctx, syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
-	logger := log.New(stderr, "contact-server: ", log.LstdFlags)
-	if listensOnAll(cfg.addr) {
-		logger.Printf("경고: -addr %s 는 모든 네트워크에서 접속을 받습니다. 보통은 Cloudflare Tunnel 뒤 127.0.0.1 만 씁니다.", cfg.addr)
+	if listensOnAll(cfg.Addr) {
+		logger.Warn(fmt.Sprintf("경고: -addr %s 는 모든 네트워크에서 접속을 받습니다. 보통은 Cloudflare Tunnel 뒤 127.0.0.1 만 씁니다.", cfg.Addr))
 	}
 
-	ln, err := net.Listen("tcp", cfg.addr)
+	st, err := store.Open(ctx, cfg.DBPath)
+	if err != nil {
+		return fmt.Errorf("DB 를 열 수 없습니다: %w", err)
+	}
+	// 어떤 길로 끝나든 DB 는 닫는다(정상 종료 길에서는 아래에서 먼저 닫고 nil 로 바꿈).
+	closeStore := func() error {
+		if st == nil {
+			return nil
+		}
+		err := st.Close(context.WithoutCancel(ctx))
+		st = nil
+		return err
+	}
+	defer closeStore()
+
+	ln, err := net.Listen("tcp", cfg.Addr)
 	if err != nil {
 		// 플래그 모양은 맞지만 환경 문제(포트를 이미 씀·권한 없음)이므로 "잘못된 사용"(2)이 아닌 일반 오류(1).
-		return fmt.Errorf("-addr %s 에서 받을 수 없습니다: %w", cfg.addr, err)
+		return fmt.Errorf("-addr %s 에서 받을 수 없습니다: %w", cfg.Addr, err)
 	}
 
-	srv := newServer(api.NewRouter(api.Config{Clock: clock.Real{}}), logger)
+	cleaner := &store.Cleaner{Store: st, Clock: clk, Log: logger}
+	handler := api.New(api.Config{
+		Clock:           clk,
+		Store:           st,
+		Log:             logger,
+		TrustCFHeader:   cfg.TrustCFHeader,
+		Limits:          limitsFrom(cfg),
+		MaxDevices:      cfg.MaxDevices,
+		DiskLimitBytes:  cfg.DiskLimitBytes,
+		MaxPendingBytes: cfg.MaxPendingBytes,
+	})
+	// 처리 중인 요청 수를 센다: 강제 종료(srv.Close)는 처리 함수가 끝나기를 기다리지 않으므로
+	// DB 를 닫기 전에 따로 기다린다(S1a 넓은 검정 10번).
+	inflight := &inflightCounter{}
+	srv := newServer(inflight.wrap(handler), fixedErrorLog(logger))
+
+	cleanCtx, stopCleaner := context.WithCancel(context.WithoutCancel(ctx))
+	cleanerDone := make(chan struct{})
+	go func() {
+		defer close(cleanerDone)
+		cleaner.Run(cleanCtx)
+	}()
+	stopCleaning := func() {
+		stopCleaner()
+		<-cleanerDone
+	}
 
 	// 시작·종료 로그에는 주소만 찍는다(요청 내용·IP 는 찍지 않음).
 	fmt.Fprintf(stdout, "contact-server: %s 에서 시작\n", ln.Addr())
-	if ready != nil {
-		ready(ln.Addr())
+	logger.Info("시작")
+	if opts.ready != nil {
+		opts.ready(ln.Addr())
 	}
 
 	serveErr := make(chan error, 1)
@@ -130,23 +246,54 @@ func runWithReady(ctx context.Context, args []string, stdout, stderr io.Writer, 
 	select {
 	case err := <-serveErr:
 		// 멈추라고 하지 않았는데 끝났다 = 오류.
+		stopCleaning()
 		return fmt.Errorf("서버가 멈췄습니다: %w", err)
 	case <-ctx.Done():
 	}
 
-	if err := shutdownServer(context.WithoutCancel(ctx), srv, shutdownTimeout); err != nil {
-		return err
+	shutdownErr := shutdownServer(context.WithoutCancel(ctx), srv, shutdownTimeout)
+	logger.Info("종료 단계", "step", "http 멈춤")
+	if err := <-serveErr; err != nil && !errors.Is(err, http.ErrServerClosed) && shutdownErr == nil {
+		shutdownErr = fmt.Errorf("서버 오류: %w", err)
 	}
-	if err := <-serveErr; err != nil && !errors.Is(err, http.ErrServerClosed) {
-		return fmt.Errorf("서버 오류: %w", err)
+	if !inflight.wait(inflightWait) {
+		logger.Warn("종료 단계: 끝나지 않은 요청이 남은 채로 DB 를 닫음")
+	}
+	stopCleaning()
+	logger.Info("종료 단계", "step", "청소 멈춤")
+	if err := closeStore(); err != nil {
+		logger.Error("종료 단계: DB 닫기 오류")
+		return errors.Join(shutdownErr, fmt.Errorf("DB 닫기: %w", err))
+	}
+	logger.Info("종료 단계", "step", "checkpoint 뒤 DB 닫음")
+	if shutdownErr != nil {
+		return shutdownErr
 	}
 	fmt.Fprintln(stdout, "contact-server: 종료")
 	return nil
 }
 
+// limitsFrom 은 설정 파일의 제한 값을 api.Limits 로 바꾼다.
+func limitsFrom(c config.Config) api.Limits {
+	return api.Limits{
+		Register:          ratelimit.Rule{Count: c.RateDevicesPerHour, Window: time.Hour},
+		EnvelopeIP:        ratelimit.Rule{Count: c.RateEnvelopesPerMinute, Window: time.Minute},
+		EnvelopeRecipient: ratelimit.Rule{Count: c.RateEnvelopesRecipientPerHr, Window: time.Hour},
+		Blob:              ratelimit.Rule{Count: c.RateBlobsPer10Min, Window: 10 * time.Minute},
+		Invite:            ratelimit.Rule{Count: c.RateInvitesPerDay, Window: 24 * time.Hour},
+		Claim:             ratelimit.Rule{Count: c.RateClaimsPerHour, Window: time.Hour},
+		Signed:            ratelimit.Rule{Count: c.RateSignedPerMinute, Window: time.Minute},
+		ConcurrentPerIP:   c.MaxConcurrentPerIP,
+		RegisterIP48:      ratelimit.Rule{Count: c.RateDevicesPerHour48, Window: time.Hour},
+		RegisterGlobal:    ratelimit.Rule{Count: c.RateDevicesTotalPerHour, Window: time.Hour},
+		EnvelopeBytesIP:   ratelimit.Rule{Count: c.RateEnvelopeBytesPerHour, Window: time.Hour},
+		EnvelopeBytesIP48: ratelimit.Rule{Count: c.RateEnvelopeBytesPerHour48, Window: time.Hour},
+	}
+}
+
 // shutdownServer 는 새 요청을 받지 않고 처리 중인 요청을 timeout 까지 기다린다.
 // 그때까지 못 끝나면 남은 연결을 강제로 닫고(srv.Close) 오류를 돌려준다.
-// S9 WebSocket 을 붙일 때: 가로챈(hijack) 연결은 Shutdown 이 기다리지도 닫지도 않으므로
+// S1b WebSocket 을 붙일 때: 가로챈(hijack) 연결은 Shutdown 이 기다리지도 닫지도 않으므로
 // srv.RegisterOnShutdown 으로 WebSocket 닫기를 꼭 등록한다.
 func shutdownServer(ctx context.Context, srv *http.Server, timeout time.Duration) error {
 	shutdownCtx, cancel := context.WithTimeout(ctx, timeout)
