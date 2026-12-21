@@ -110,6 +110,29 @@ void main() {
     expect(find.text('half typed'), findsOneWidget);
   });
 
+  testWidgets('cover_drops_keyboard_focus_keeps_text', (tester) async {
+    final guard = FakeScreenGuard();
+    await tester.pumpWidget(_app(guard));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(_field), 'half typed');
+    EditableText editable() => tester.widget<EditableText>(
+      find.byType(EditableText, skipOffstage: false),
+    );
+    expect(editable().focusNode.hasFocus, isTrue);
+    expect(tester.testTextInput.isVisible, isTrue);
+
+    guard.setCaptured(true);
+    await _flush(tester);
+    // 초점이 빠져 키보드가 내려가고, 입력한 글은 그대로다.
+    expect(editable().focusNode.hasFocus, isFalse);
+    expect(tester.testTextInput.isVisible, isFalse);
+    expect(editable().controller.text, 'half typed');
+
+    guard.setCaptured(false);
+    await _flush(tester);
+    expect(find.text('half typed'), findsOneWidget);
+  });
+
   testWidgets('cover_hides_semantics', (tester) async {
     final semantics = tester.ensureSemantics();
     final guard = FakeScreenGuard();

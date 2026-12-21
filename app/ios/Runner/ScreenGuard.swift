@@ -61,8 +61,11 @@ final class ScreenGuard: NSObject, FlutterStreamHandler {
   private var switcherCover: UIView?
 
   // 보안 칸 방식 상태. 셋 다 있을 때만 "켜짐".
+  // 캔버스는 강하게(strong) 잡는다: 약하게 잡으면 글자 칸이 내부 캔버스를 다시 만들 때 옛 캔버스가
+  // 사라져 "되돌릴 대상"을 잃고 앱 화면이 영영 안 보일 수 있다. 붙잡고 있으면 realign 이
+  // "캔버스가 칸 밖으로 갔다"를 알아채고 되돌린다.
   private var secureField: SecureHostField?
-  private weak var secureCanvas: UIView?
+  private var secureCanvas: UIView?
   private weak var securedView: UIView?
   /// 이 창에서 보안 칸을 이미 시도했는지(실패했으면 다시 시도하지 않는다).
   private var secureAttempted = false
@@ -93,6 +96,12 @@ final class ScreenGuard: NSObject, FlutterStreamHandler {
     -> FlutterError?
   {
     eventSink = events
+    // Dart 가 듣기 전에 attach 가 보낸 녹화 상태는 버려졌을 수 있다. 창에 붙어 있으면 지금 값을 한 번 보낸다.
+    // listen 응답이 Dart 에 먼저 가도록 메인 스레드의 다음 차례로 미룬다(같은 값이면 Dart 는 아무것도 안 함).
+    DispatchQueue.main.async { [weak self] in
+      guard let self = self, self.window != nil, self.eventSink != nil else { return }
+      self.sendCurrentCaptured()
+    }
     return nil
   }
 
@@ -154,7 +163,9 @@ final class ScreenGuard: NSObject, FlutterStreamHandler {
         self, selector: #selector(captureMaybeChanged),
         name: UIScreen.capturedDidChangeNotification, object: scene.screen)
     }
-    lastCaptured = currentCaptured()
+    // 바뀌었는지와 상관없이 지금 값을 한 번 알린다. Dart 의 첫 "isCaptured" 물음이 창에 붙기 전에
+    // 와서 false 를 받았더라도(녹화를 켠 채 앱 시작) 여기서 바로잡힌다.
+    sendCurrentCaptured()
   }
 
   @MainActor
@@ -183,6 +194,13 @@ final class ScreenGuard: NSObject, FlutterStreamHandler {
   @objc private func captureMaybeChanged() {
     let now = currentCaptured()
     guard now != lastCaptured else { return }
+    lastCaptured = now
+    send(["type": "captured", "on": now])
+  }
+
+  /// 지금 녹화 상태를 (바뀌지 않았어도) Dart 에 한 번 알린다. Dart 는 같은 값이면 아무것도 하지 않는다.
+  private func sendCurrentCaptured() {
+    let now = currentCaptured()
     lastCaptured = now
     send(["type": "captured", "on": now])
   }
@@ -252,6 +270,33 @@ final class ScreenGuard: NSObject, FlutterStreamHandler {
     return nil
   }
 
+  /// 보안 칸이 "앱 화면이 보이는" 상태인지 확인한다. 하나라도 아니면 false(부르는 쪽이 되돌린다).
+  /// - 칸이 창에 있고, 캔버스가 칸 안에 있고, 앱 화면 레이어가 캔버스 안에 있다.
+  /// - 캔버스에서 창까지의 뷰 중 숨김·투명한 것이 없다(OS 가 빈 칸의 캔버스를 숨기는 경우 대비).
+  /// - 캔버스가 창 기준으로 창과 같은 위치·크기다(±1pt). 어긋나면 앱 화면이 잘릴 수 있다.
+  private static func secureLayerLooksHealthy(
+    window: UIWindow, field: UIView, canvas: UIView, flutterView: UIView
+  ) -> Bool {
+    guard field.superview === window, canvas.isDescendant(of: field),
+      flutterView.layer.superlayer === canvas.layer
+    else { return false }
+    var view: UIView? = canvas
+    while let current = view, current !== window {
+      if current.isHidden || current.alpha <= 0.01 || current.layer.isHidden
+        || current.layer.opacity <= 0.01
+      {
+        return false
+      }
+      view = current.superview
+    }
+    let bounds = window.bounds
+    let canvasInWindow = canvas.convert(canvas.bounds, to: window)
+    return abs(canvasInWindow.minX - bounds.minX) <= 1
+      && abs(canvasInWindow.minY - bounds.minY) <= 1
+      && abs(canvasInWindow.width - bounds.width) <= 1
+      && abs(canvasInWindow.height - bounds.height) <= 1
+  }
+
   private func installSecureLayer(in window: UIWindow) {
     guard Self.secureLayerEnabled else { return }
     guard let controller = window.rootViewController as? FlutterViewController,
@@ -279,15 +324,12 @@ final class ScreenGuard: NSObject, FlutterStreamHandler {
     securedView = flutterView
     realign()
 
-    // 7. 스스로 확인: 레이어가 캔버스 안에 있고 캔버스가 창 크기와 같은지(±1pt).
-    //    아니면 원래대로 되돌린다.
-    let bounds = window.bounds
-    let ok =
-      secureField != nil
-      && flutterView.layer.superlayer === canvas.layer
-      && abs(canvas.layer.bounds.width - bounds.width) <= 1
-      && abs(canvas.layer.bounds.height - bounds.height) <= 1
-    if !ok {
+    // 7. 스스로 확인(secureLayerLooksHealthy). 아니면 원래대로 되돌린다.
+    //    realign 도 같은 확인을 하지만, 처음 놓은 직후 한 번 더 분명히 확인한다.
+    if let placedField = secureField, let placedCanvas = secureCanvas,
+      !Self.secureLayerLooksHealthy(
+        window: window, field: placedField, canvas: placedCanvas, flutterView: flutterView)
+    {
       removeSecureLayer()
     }
   }
@@ -300,15 +342,31 @@ final class ScreenGuard: NSObject, FlutterStreamHandler {
     secureCanvas = nil
     securedView = nil
     guard let field = field else { return }
-    if let flutterView = flutterView, let host = flutterView.superview,
-      flutterView.layer.superlayer !== host.layer
-    {
-      if field.superview === host {
-        // 뷰 순서(칸 아래, FlutterView 위)와 같은 자리로.
-        host.layer.insertSublayer(flutterView.layer, above: field.layer)
+    if let flutterView = flutterView {
+      if let host = flutterView.superview {
+        if flutterView.layer.superlayer !== host.layer {
+          // 뷰 순서와 같은 자리로: FlutterView 바로 아래 형제 뷰(보안 칸은 빼고, 레이어가 창에 있는 것)의
+          // 레이어 바로 위. 그런 형제가 없으면 맨 아래(앱 화면은 창의 맨 아래 뷰).
+          var below: CALayer?
+          let siblings = host.subviews
+          if let index = siblings.firstIndex(where: { $0 === flutterView }) {
+            for sibling in siblings[..<index].reversed() {
+              if sibling !== field && sibling.layer.superlayer === host.layer {
+                below = sibling.layer
+                break
+              }
+            }
+          }
+          if let below = below {
+            host.layer.insertSublayer(flutterView.layer, above: below)
+          } else {
+            host.layer.insertSublayer(flutterView.layer, at: 0)
+          }
+        }
       } else {
-        // 앱 화면(루트 뷰)은 창의 맨 아래.
-        host.layer.insertSublayer(flutterView.layer, at: 0)
+        // 앱 화면이 잠시 창에서 빠져 있음: 캔버스에서 떼어 두기만 한다.
+        // 다시 붙을 때(addSubview) UIKit 이 레이어를 창의 제자리에 붙인다.
+        flutterView.layer.removeFromSuperlayer()
       }
     }
     field.removeFromSuperview()
@@ -317,11 +375,13 @@ final class ScreenGuard: NSObject, FlutterStreamHandler {
   /// 크기가 바뀌거나 UIKit 이 뷰를 다시 붙였을 때 보안 칸과 레이어 위치를 다시 맞춘다.
   /// ContactFlutterViewController.viewDidLayoutSubviews 와 앱이 다시 활성이 될 때 부른다.
   func realign() {
-    guard let window = window, let field = secureField, let canvas = secureCanvas,
-      let flutterView = securedView
-    else { return }
-    // 칸이 창에서 빠졌거나 캔버스가 칸 밖으로 갔으면(예상 못 한 상태) 원래대로 되돌린다.
-    guard field.superview === window, canvas.isDescendant(of: field) else {
+    // 보안 칸이 꺼져 있으면 할 일이 없다.
+    guard let field = secureField else { return }
+    // 창·캔버스·앱 화면 중 하나라도 사라졌거나, 칸이 창에서 빠졌거나, 캔버스가 칸 밖으로 갔으면
+    // (예상 못 한 상태) 짐작해 다시 찾지 않고 원래대로 되돌린다.
+    guard let window = window, let canvas = secureCanvas, let flutterView = securedView,
+      field.superview === window, canvas.isDescendant(of: field)
+    else {
       removeSecureLayer()
       return
     }
@@ -332,12 +392,24 @@ final class ScreenGuard: NSObject, FlutterStreamHandler {
     // 앱 화면이 잠시 창에서 빠져 있으면(전체 화면 시스템 화면이 위에 뜬 경우) 건드리지 않는다.
     // 다시 붙으면 viewDidLayoutSubviews·viewDidAppear 에서 다시 맞춘다.
     guard flutterView.superview === window else { return }
-    if flutterView.layer.superlayer !== canvas.layer {
+    let parent = flutterView.layer.superlayer
+    if parent === window.layer {
+      // UIKit 이 뷰를 다시 붙이며 레이어를 창으로 돌려놓은 경우: 이미 확인한 캔버스로 다시 옮긴다.
       canvas.layer.addSublayer(flutterView.layer)
+    } else if parent !== canvas.layer {
+      // 레이어가 어디에도 없거나 모르는 곳에 있음: 되돌린다.
+      removeSecureLayer()
+      return
     }
     let target = canvas.layer.convert(window.bounds, from: window.layer)
     if flutterView.layer.frame != target {
       flutterView.layer.frame = target
+    }
+    // 숨김·위치·크기까지 확인한다. 하나라도 이상하면 화면이 안 보일 수 있으니 되돌린다.
+    if !Self.secureLayerLooksHealthy(
+      window: window, field: field, canvas: canvas, flutterView: flutterView)
+    {
+      removeSecureLayer()
     }
   }
 }

@@ -98,6 +98,11 @@ class _CaptureCoverState extends State<CaptureCover>
 
   void _set(bool captured) {
     if (!mounted || captured == _captured) return;
+    if (captured) {
+      // 키보드는 iOS 가 따로 띄우는 창이라 가림 위로 계속 보이고, 키 누름 확대 표시가 녹화에
+      // 찍힐 수 있다. 그래서 가릴 때 초점만 빼 키보드를 내린다(입력한 글은 칸에 그대로 남는다).
+      FocusManager.instance.primaryFocus?.unfocus();
+    }
     setState(() => _captured = captured);
   }
 

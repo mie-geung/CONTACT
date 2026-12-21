@@ -96,6 +96,94 @@ void main() {
     expect(code, contains('send(["type": "captured", "on": now])'));
   });
 
+  test('ios_secure_layer_reverts_when_canvas_lost', () {
+    // 넓은 검정 S9a 1·3·4번: 캔버스를 약하게 잡으면 사라질 때 되돌릴 수 없다.
+    final code = _code(_read('ios/Runner/ScreenGuard.swift'));
+    expect(code, contains('private var secureCanvas: UIView?'));
+    expect(code, isNot(contains('weak var secureCanvas')));
+    // realign: 보안 칸이 켜져 있으면 창·캔버스·앱 화면이 없을 때 되돌린다(조용히 돌아가지 않음).
+    final realign = code.substring(code.indexOf('func realign()'));
+    final firstGuard = realign.substring(
+      0,
+      realign.indexOf('field.layoutIfNeeded()'),
+    );
+    expect(
+      firstGuard,
+      contains('guard let field = secureField else { return }'),
+    );
+    expect(
+      RegExp(
+        r'let canvas = secureCanvas, let flutterView = securedView,[\s\S]*?else \{\s*removeSecureLayer\(\)\s*return',
+      ).hasMatch(firstGuard),
+      isTrue,
+    );
+    // 숨김·투명·위치까지 보는 자기 확인을 붙인 뒤와 realign 끝에서 쓴다.
+    expect(
+      RegExp(r'secureLayerLooksHealthy\(').allMatches(code).length,
+      greaterThanOrEqualTo(3), // 정의 + 붙인 뒤 + realign
+    );
+    for (final check in [
+      'isHidden',
+      'alpha <= 0.01',
+      'layer.opacity <= 0.01',
+      'canvas.convert(canvas.bounds, to: window)',
+    ]) {
+      expect(code, contains(check), reason: check);
+    }
+    // 앱 화면이 창에서 빠져 있을 때도 레이어를 캔버스에서 뗀다.
+    final remove = code.substring(code.indexOf('func removeSecureLayer()'));
+    expect(
+      remove.substring(0, remove.indexOf('func realign()')),
+      contains('flutterView.layer.removeFromSuperlayer()'),
+    );
+  });
+
+  test('ios_sends_current_capture_state_on_attach_and_listen', () {
+    // 넓은 검정 S9a 2번: 녹화를 켠 채 시작하면 첫 물음이 창에 붙기 전에 와 false 일 수 있다.
+    // 창에 붙을 때와 Dart 가 듣기 시작할 때 지금 값을 바뀜과 상관없이 한 번 보낸다.
+    final code = _code(_read('ios/Runner/ScreenGuard.swift'));
+    final start = code.substring(code.indexOf('func startObserving('));
+    expect(
+      start.substring(0, start.indexOf('func stopObserving(')),
+      contains('sendCurrentCaptured()'),
+    );
+    final listen = code.substring(code.indexOf('func onListen('));
+    expect(
+      listen.substring(0, listen.indexOf('func onCancel(')),
+      contains('self.sendCurrentCaptured()'),
+    );
+    final def = code.substring(code.indexOf('func sendCurrentCaptured()'));
+    expect(
+      def.substring(0, def.indexOf('}')),
+      contains('send(["type": "captured", "on": now])'),
+    );
+  });
+
+  test('android_only_main_activity', () {
+    // 넓은 검정 S9a 6번: FLAG_SECURE 는 MainActivity 에만 건다. 플러그인 등이 다른 Activity 를
+    // 더하면 그 화면은 캡처가 막히지 않으므로, 그때는 이 테스트가 실패한다 — 새 Activity 에도
+    // FLAG_SECURE 를 건 뒤 이 테스트를 고칠 것.
+    final manifest = _read(
+      'android/app/src/main/AndroidManifest.xml',
+    ).replaceAll(RegExp(r'<!--[\s\S]*?-->'), '');
+    final activities = RegExp(
+      r'<activity(?:-alias)?[\s>][\s\S]*?android:name="([^"]+)"',
+    ).allMatches(manifest).map((m) => m.group(1)).toList();
+    expect(activities, ['.MainActivity']);
+    // 상속하는 클래스가 바뀌어도(S11 의 FlutterFragmentActivity 등) onCreate 의 setFlags 는 남아 있어야 한다.
+    final kt = _code(
+      _read('android/app/src/main/kotlin/app/mie/contact/MainActivity.kt'),
+    );
+    expect(
+      kt,
+      matches(
+        RegExp(r'class MainActivity\s*:\s*Flutter(Fragment)?Activity\(\)'),
+      ),
+    );
+    expect(kt, contains('override fun onCreate('));
+    expect(kt, contains('window.setFlags('));
+  });
+
   test('ios_scene_delegate_untouched', () {
     // FlutterSceneDelegate 의 숨은 생명주기 구현을 가리지 않도록 아무 메서드도 넣지 않는다.
     final scene = _code(_read('ios/Runner/SceneDelegate.swift'));
