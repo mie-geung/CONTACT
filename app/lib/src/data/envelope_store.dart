@@ -211,7 +211,8 @@ class EnvelopeStore {
 
   /// I 쪽 시작 저장: `startSession` 결과(새 세션 + hello 봉투)를 친구·방(없으면)과 함께 저장한다.
   /// [reconnect] 면 그 상대의 옛 보내기 후보를 같은 트랜잭션에서 받기 전용으로 돌린다(7장).
-  /// [request] 의 roomId 는 무시하고 이 함수가 정한 방을 쓴다.
+  /// [request] 의 roomId 는 무시하고 이 함수가 정한 방을 쓴다. [extra] 는 같은 트랜잭션에서 함께 할 일
+  /// (S5: 동시 연결 때 방 시간 맞추기).
   /// 상대 잠금을 **이 함수가 잡는다**(같은 상대의 보내기와 겹치지 않게). 그러니 [withPeerLock]
   /// 안에서 부르지 않는다.
   Future<({SentEnvelope sent, String contactId, String roomId})>
@@ -222,6 +223,7 @@ class EnvelopeStore {
     String? contactId,
     ContactDraft? newContact,
     bool reconnect = false,
+    ReceiveExtra? extra,
   }) async {
     if ((contactId == null) == (newContact == null)) {
       throw ArgumentError('contactId 또는 newContact 하나만');
@@ -243,6 +245,7 @@ class EnvelopeStore {
         contactId: contactId,
         newContact: newContact,
         reconnect: reconnect,
+        extra: extra,
       ),
     );
   }
@@ -254,6 +257,7 @@ class EnvelopeStore {
     required String? contactId,
     required ContactDraft? newContact,
     required bool reconnect,
+    ReceiveExtra? extra,
   }) async {
     late String cid;
     late String roomId;
@@ -282,6 +286,12 @@ class EnvelopeStore {
       outboxId = await _s.outbox.insert(_outboxDraft(fixed, started), ex: txn);
       final m = r.message;
       if (m != null) messageId = await _s.messages.insert(m, ex: txn);
+      if (extra != null) {
+        await extra(
+          txn,
+          ReceiveContext(contactId: cid, roomId: roomId, sessionId: sessionId),
+        );
+      }
     });
     return (
       sent: SentEnvelope(

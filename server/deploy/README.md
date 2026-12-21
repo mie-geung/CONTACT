@@ -80,6 +80,34 @@ curl -s http://127.0.0.1:8080/healthz      # ok
 
 256M로는 끝에서 메모리 부족으로 죽을 수 있어 512M로 잡았다. 라즈베리파이 1GB 이상이면 충분하다.
 
+### 웹 페이지도 함께 내보내기 (`-web-dir`, S5 — 기본 방식 B)
+
+초대 링크 안내 페이지(`/contact/i/`)와 앱 링크 확인 파일(`/.well-known/…`)을 이 서버가 직접 내보낸다. GitHub Pages(A)를 쓰면 이 절은 건너뛴다(`web/README.md`).
+
+```sh
+# 개발 컴퓨터에서: 저장소의 web/ 폴더를 통째로 복사(폴더 배치를 바꾸지 않는다).
+scp -r web pi:/tmp/contact-web
+ssh pi 'sudo rm -rf /usr/local/share/contact-web && sudo cp -r /tmp/contact-web /usr/local/share/contact-web && sudo chown -R root:root /usr/local/share/contact-web && sudo chmod -R a+rX,go-w /usr/local/share/contact-web'
+```
+
+그다음 `/etc/contact/config.json`에 한 줄을 넣고 서비스를 다시 켠다.
+
+```json
+  "web_dir": "/usr/local/share/contact-web",
+```
+
+```sh
+sudo systemctl restart contact-server
+curl -sI http://127.0.0.1:8080/contact/i/ | head -3      # 200, content-type: text/html
+curl -s  http://127.0.0.1:8080/.well-known/assetlinks.json
+```
+
+- 폴더가 없거나 폴더가 아니면 서버가 시작하지 않는다(종료 코드 2). 비워 두면(기본) 꺼짐 — 그 밖 경로는 모두 JSON 404.
+- `/contact/…`와 `/.well-known/…`만 파일을 찾는다. `/v1`·`/healthz`는 같은 이름 파일이 있어도 API 그대로.
+- GET·HEAD만, 폴더 목록·리디렉트 없음, 숨김 파일(`.well-known` 제외)·퍼센트 인코딩 경로·마지막 항목이 심볼릭 링크인 경로는 404, 폴더 밖으로는 나갈 수 없음(`os.Root`, 폴더 안을 가리키는 중간 폴더 링크는 따라가므로 웹 폴더에 링크를 두지 않는다), HTML에는 CSP 헤더. 접속 로그는 남기지 않는다.
+- 서비스는 `ProtectSystem=strict`라 이 폴더를 읽기만 한다(쓰기 필요 없음).
+- 앱 빌드는 `CONTACT_WEB_BASE`를 비워 둔다(= `<서버 주소>/contact`). iOS는 `app/ios/Flutter/ContactLinks.xcconfig`의 `CONTACT_LINK_HOST`를 서버 호스트로(`docs/USER_TODO.md` 3).
+
 ## 5. Cloudflare Tunnel
 
 ```sh

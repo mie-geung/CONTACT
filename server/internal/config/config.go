@@ -30,6 +30,9 @@ type Config struct {
 	DBPath        string `json:"db_path"`
 	BlobDir       string `json:"blob_dir"`
 	TrustCFHeader bool   `json:"trust_cf_header"`
+	// WebDir 는 web/ 폴더(초대 페이지·.well-known)를 서버가 직접 내줄 때의 경로다(호스팅 B, S5).
+	// 비어 있으면 꺼짐. 켰는데 없거나 폴더가 아니면 시작하지 않는다(종료 코드 2).
+	WebDir string `json:"web_dir"`
 
 	DiskLimitBytes int64 `json:"disk_limit_bytes"` // DB + blob 합계
 	MaxDevices     int   `json:"max_devices"`
@@ -109,6 +112,7 @@ func Load(args []string, stderr io.Writer) (Config, error) {
 	fs.StringVar(&flagVals.Addr, "addr", def.Addr, "받을 주소(호스트:포트)")
 	fs.StringVar(&flagVals.DBPath, "db-path", def.DBPath, "SQLite DB 파일 경로")
 	fs.StringVar(&flagVals.BlobDir, "blob-dir", def.BlobDir, "사진 blob 폴더")
+	fs.StringVar(&flagVals.WebDir, "web-dir", def.WebDir, "web/ 폴더를 /contact/·/.well-known/ 으로 직접 내줌(비우면 꺼짐)")
 	fs.BoolVar(&flagVals.TrustCFHeader, "trust-cf-header", def.TrustCFHeader, "CF-Connecting-IP 헤더를 믿음(Cloudflare Tunnel 뒤에서만)")
 	fs.Int64Var(&flagVals.DiskLimitBytes, "disk-limit-bytes", def.DiskLimitBytes, "DB+blob 최대 바이트")
 	fs.IntVar(&flagVals.MaxDevices, "max-devices", def.MaxDevices, "등록 기기 최대 수")
@@ -145,6 +149,8 @@ func Load(args []string, stderr io.Writer) (Config, error) {
 			cfg.DBPath = flagVals.DBPath
 		case "blob-dir":
 			cfg.BlobDir = flagVals.BlobDir
+		case "web-dir":
+			cfg.WebDir = flagVals.WebDir
 		case "trust-cf-header":
 			cfg.TrustCFHeader = flagVals.TrustCFHeader
 		case "disk-limit-bytes":
@@ -175,6 +181,14 @@ func (c Config) Validate() error {
 	for name, p := range map[string]string{"db_path": c.DBPath, "blob_dir": c.BlobDir} {
 		if p == "" || strings.ContainsAny(p, "?#\x00") || strings.HasPrefix(p, "file:") {
 			return fmt.Errorf("%w: %s %q 는 쓸 수 없습니다", ErrUsage, name, p)
+		}
+	}
+	if c.WebDir != "" {
+		if strings.ContainsAny(c.WebDir, "\x00") {
+			return fmt.Errorf("%w: web_dir 는 쓸 수 없습니다", ErrUsage)
+		}
+		if fi, err := os.Stat(c.WebDir); err != nil || !fi.IsDir() {
+			return fmt.Errorf("%w: web_dir %q 가 없거나 폴더가 아닙니다", ErrUsage, c.WebDir)
 		}
 	}
 	positive := map[string]int64{

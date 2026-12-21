@@ -119,7 +119,12 @@ class NameScreen extends StatefulWidget {
     required this.busy,
     this.error = RegisterError.none,
     required this.onSubmit,
+    this.inviterName,
   });
+
+  /// 초대 링크로 처음 켠 경우(I2, S5) 초대한 사람 이름. 있으면 제목 위에 "○○님의 초대" 칩, 부제
+  /// "○○님에게 이 이름으로 보여요.", 버튼 "다음"으로 바뀐다(나머지는 같음).
+  final String? inviterName;
 
   /// 미리 채울 이름(등록 전에 꺼졌을 때).
   final String? prefill;
@@ -171,6 +176,7 @@ class _NameScreenState extends State<NameScreen> {
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
+    final inviter = widget.inviterName;
     const underline = UnderlineInputBorder(
       borderSide: BorderSide(color: AppColors.line),
     );
@@ -196,7 +202,18 @@ class _NameScreenState extends State<NameScreen> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    const SizedBox(height: AppSpace.s48 + AppSpace.s24),
+                    SizedBox(
+                      height: inviter == null
+                          ? AppSpace.s48 + AppSpace.s24
+                          : AppSpace.s48,
+                    ),
+                    if (inviter != null) ...[
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: _InviteChip(text: l10n.invitedBy(inviter)),
+                      ),
+                      const SizedBox(height: AppSpace.s16),
+                    ],
                     Semantics(
                       header: true,
                       child: Text(
@@ -207,7 +224,9 @@ class _NameScreenState extends State<NameScreen> {
                     ),
                     const SizedBox(height: AppSpace.s12),
                     Text(
-                      l10n.nameSubtitle,
+                      inviter == null
+                          ? l10n.nameSubtitle
+                          : l10n.inviteNameSubtitle(inviter),
                       key: const Key('name.subtitle'),
                       style: AppText.sub,
                     ),
@@ -250,7 +269,7 @@ class _NameScreenState extends State<NameScreen> {
                     const SizedBox(height: AppSpace.s24),
                     PrimaryButton(
                       key: const Key('name.start'),
-                      label: l10n.getStarted,
+                      label: inviter == null ? l10n.getStarted : l10n.next,
                       onPressed: _valid && !widget.busy ? _submit : null,
                     ),
                     Semantics(
@@ -273,6 +292,43 @@ class _NameScreenState extends State<NameScreen> {
             ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+/// "○○님의 초대" 칩(링크 아이콘 + 작은 글자, 연한 회색 알약).
+class _InviteChip extends StatelessWidget {
+  const _InviteChip({required this.text});
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      key: const Key('name.inviteChip'),
+      padding: const EdgeInsets.symmetric(
+        horizontal: AppSpace.s12,
+        vertical: AppSpace.s4,
+      ),
+      decoration: const ShapeDecoration(
+        color: AppColors.fill,
+        shape: StadiumBorder(),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const Icon(Icons.link, size: 12, color: AppColors.gray1),
+          const SizedBox(width: AppSpace.s4),
+          Flexible(
+            child: Text(
+              text,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: AppText.caption.copyWith(color: AppColors.gray1),
+            ),
+          ),
+        ],
       ),
     );
   }

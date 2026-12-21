@@ -32,6 +32,7 @@ jobs:
       app: ${{ steps.filter.outputs.app == 'true' || github.event_name != 'pull_request' }}
       ios: ${{ steps.filter.outputs.ios == 'true' || github.event_name != 'pull_request' }}
       server: ${{ steps.filter.outputs.server == 'true' || github.event_name != 'pull_request' }}
+      web: ${{ steps.filter.outputs.web == 'true' || github.event_name != 'pull_request' }}
       docs: ${{ steps.filter.outputs.docs }}
     steps:
       - uses: actions/checkout@v4
@@ -49,10 +50,29 @@ jobs:
             server:
               - 'server/**'
               - '.github/workflows/**'
+            web:
+              - 'web/**'
+              - '.github/workflows/**'
             docs:
               - 'docs/**'
               - 'web/**'
               - '*.md'
+
+  # 초대 웹 페이지(web/) 시험: node 내장 시험만(외부 패키지 없음, S5).
+  web:
+    needs: changes
+    if: needs.changes.outputs.web == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: 웹 시험 (node --test)
+        run: node --test web/test/*.test.mjs
 
   server:
     needs: changes
@@ -134,7 +154,7 @@ jobs:
   # 서버 로그에는 내용·ID 가 없다(시작·종료·오류 종류만). 실패하면 그 로그를 보여 준다.
   e2e:
     needs: changes
-    if: needs.changes.outputs.app == 'true' || needs.changes.outputs.server == 'true'
+    if: needs.changes.outputs.app == 'true' || needs.changes.outputs.server == 'true' || needs.changes.outputs.web == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -156,7 +176,7 @@ jobs:
         working-directory: server
         run: go build -o "$RUNNER_TEMP/contact-server" ./cmd/contact-server
 
-      # 임시 폴더에 DB·blob 을 두고 백그라운드로 켠다. 모든 e2e 등록이 127.0.0.1 에서 오므로
+      # 임시 폴더에 DB·blob 을 두고 백그라운드로 켠다. 웹 페이지(web/)도 함께 내보낸다(S5 -web-dir). 모든 e2e 등록이 127.0.0.1 에서 오므로
       # 설정 파일로 등록 한도만 넉넉히 둔다(기본 10회/시간).
       - name: 서버 켜기
         run: |
@@ -166,6 +186,7 @@ jobs:
             -db-path "$RUNNER_TEMP/e2e/contact.db" \
             -blob-dir "$RUNNER_TEMP/e2e/blobs" \
             -config app/test/e2e/server-config.json \
+            -web-dir web \
             2> "$RUNNER_TEMP/e2e/server.log" &
           for i in $(seq 1 30); do
             if curl -fsS http://127.0.0.1:8080/healthz > /dev/null; then
@@ -216,8 +237,23 @@ jobs:
           flutter-version: 3.47.9
           cache: true
 
+      # 서버 주소를 넣어 빌드해 앱 링크 호스트가 매니페스트에 들어가는지도 확인한다(S5).
+      # 일부러 대문자를 섞어, 매니페스트에는 소문자로 들어가는지도 본다(S5 넓은 검정 4번).
       - name: 디버그 APK 빌드
-        run: flutter build apk --debug
+        run: flutter build apk --debug --dart-define=CONTACT_SERVER=https://Links.CI.example
+
+      # S5: 합쳐진 매니페스트 확인 — 앱 링크 호스트가 들어갔고, (제안) ML Kit 사용 통계 전송 통로(cct)는 빠졌는지.
+      - name: 합쳐진 매니페스트 검사 (앱 링크·ML Kit 통계 통로)
+        run: |
+          files=$(find build/app/intermediates -name AndroidManifest.xml -path '*merged_manifest*' | grep -i debug || true)
+          if [ -z "$files" ]; then echo "합쳐진 매니페스트를 찾지 못함"; exit 1; fi
+          echo "$files"
+          for f in $files; do
+            if grep -q 'CctBackendFactory' "$f"; then echo "ML Kit 통계 통로가 남아 있음: $f"; exit 1; fi
+            grep -q 'android:host="links.ci.example"' "$f" || { echo "앱 링크 호스트 없음: $f"; exit 1; }
+            grep -q 'android:scheme="miecontact"' "$f" || { echo "miecontact 주소 없음: $f"; exit 1; }
+            grep -q 'android:path="/contact/i/"' "$f" || { echo "앱 링크 경로(/contact/i/) 없음: $f"; exit 1; }
+          done
 
   # iOS 빌드 확인. 비공개 저장소는 macOS 사용 시간이 10배로 계산되므로
   # PR에서는 iOS 관련 파일이 바뀔 때만 돈다(main push·수동 실행은 항상).
@@ -245,7 +281,7 @@ jobs:
   # 건너뜀(skipped)은 통과로 본다.
   ci-ok:
     if: always()
-    needs: [changes, server, app, e2e, android-build, ios-build]
+    needs: [changes, web, server, app, e2e, android-build, ios-build]
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:

@@ -1,4 +1,4 @@
-// 실제 앱의 부품 묶기: 기기 시계, 기기 열쇠 보관함, 앱 저장 폴더, HTTPS 클라이언트.
+// 실제 앱의 부품 묶기: 기기 시계, 기기 열쇠 보관함, 앱 저장 폴더, HTTPS 클라이언트, 친구 연결(S5).
 // main.dart 와 기기에서 도는 통합 테스트(integration_test/)가 함께 쓴다.
 
 import 'app_state.dart';
@@ -7,6 +7,7 @@ import 'core/clock.dart';
 import 'data/bootstrap.dart';
 import 'data/secret_store.dart';
 import 'data/start_over.dart';
+import 'features/pairing/pairing_service.dart';
 import 'net/api_client.dart';
 
 /// 실제 기기용 [AppController].
@@ -29,5 +30,12 @@ AppController productionController(Clock deviceClock) {
     ),
     api: (config, time) =>
         HttpApiClient(origin: config.serverOrigin, time: time),
+    backend: (session, api, time, config) => StoragePairingBackend(
+      storage: (session as StorageSession).storage,
+      profile: session.profile,
+      api: api,
+      time: time,
+      webBase: config.webBase,
+    ),
   );
 }

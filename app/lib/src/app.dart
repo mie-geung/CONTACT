@@ -1,7 +1,10 @@
 // 앱의 뼈대: 테마, 언어, 그리고 시작 상태([AppController])에 따라 고르는 첫 화면.
 //
 // 화면은 길(route)을 쌓지 않고 상태에 따라 바꿔 끼운다. 그래서 등록이 끝나 대화 목록이 되면
-// 뒤로 가기로 이름 화면에 돌아갈 수 없다(스택 교체와 같음).
+// 뒤로 가기로 이름 화면에 돌아갈 수 없다(스택 교체와 같음). 대화 목록 위의 화면(친구 연결·방)만 쌓는다.
+//
+// 앱 링크(S5): [LinkRouter] 가 들어온 링크를 메모리에 하나 들고 있다. 이름 화면이면 I2(초대 칩이 붙은 이름
+// 화면), 준비가 끝나면 대화 목록 위에 I3 을 연다. 시작 실패면 버린다.
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
@@ -11,6 +14,11 @@ import 'features/chats/chats_screen.dart';
 import 'features/onboarding/boot_failure_screen.dart';
 import 'features/onboarding/name_screen.dart';
 import 'features/onboarding/splash_screen.dart';
+import 'features/pairing/invite_intro_screen.dart';
+import 'features/pairing/link_router.dart';
+import 'features/pairing/pairing_scope.dart';
+import 'features/pairing/pairing_service.dart';
+import 'features/pairing/plugins.dart';
 import 'l10n/app_localizations.dart';
 import 'ui/theme.dart';
 
@@ -20,6 +28,7 @@ class ContactApp extends StatefulWidget {
     required this.controller,
     this.clock = const SystemClock(),
     this.locale,
+    this.plugins,
   });
 
   /// 시작 상태 기계. 이 위젯이 시작하고, 사라질 때 닫는다.
@@ -31,19 +40,44 @@ class ContactApp extends StatefulWidget {
   /// 언어를 강제로 정할 때만 쓴다(테스트). null 이면 기기 언어를 따른다.
   final Locale? locale;
 
+  /// 카메라·앱 링크·공유 창(S5). null 이면 링크 받기 없음·친구 연결 화면 없음(S4 시험).
+  final PairingPlugins? plugins;
+
   @override
   State<ContactApp> createState() => _ContactAppState();
 }
 
 class _ContactAppState extends State<ContactApp> {
+  LinkRouter? _router;
+
   @override
   void initState() {
     super.initState();
+    final plugins = widget.plugins;
+    if (plugins != null) {
+      final r = _router = LinkRouter(
+        source: plugins.links,
+        webBase: widget.controller.config.config?.webBase,
+      );
+      r.start();
+    }
     widget.controller.start();
+  }
+
+  PairingScope? _scope;
+
+  /// 준비가 끝나 백엔드가 생기면 그때 한 번 만든다(같은 백엔드면 같은 것).
+  PairingScope? _scopeOf(PairingBackend? backend) {
+    final p = widget.plugins;
+    if (backend == null || p == null) return _scope = null;
+    final s = _scope;
+    if (s != null && identical(s.backend, backend)) return s;
+    return _scope = PairingScope(backend: backend, plugins: p);
   }
 
   @override
   void dispose() {
+    _router?.dispose();
     // 최고 시각 저장 멈춤·관찰 해제·만료 엔진 끄기·DB 닫기.
     widget.controller.dispose();
     super.dispose();
@@ -62,7 +96,19 @@ class _ContactAppState extends State<ContactApp> {
         locale: widget.locale,
         localizationsDelegates: AppLocalizations.localizationsDelegates,
         supportedLocales: AppLocalizations.supportedLocales,
-        home: AppRoot(controller: widget.controller),
+        // 친구 연결 기능은 Navigator 바깥(builder)에 둔다. 그래야 대화 목록 위에 쌓는 화면(친구 연결·방)도 찾는다.
+        builder: (context, child) => ListenableBuilder(
+          listenable: widget.controller,
+          builder: (context, _) => Provider<PairingScope?>.value(
+            value: _scopeOf(widget.controller.backend),
+            child: child,
+          ),
+        ),
+        home: AppRoot(
+          controller: widget.controller,
+          router: _router,
+          plugins: widget.plugins,
+        ),
       ),
     );
   }
@@ -70,33 +116,104 @@ class _ContactAppState extends State<ContactApp> {
 
 /// 상태에 맞는 화면을 고른다.
 class AppRoot extends StatelessWidget {
-  const AppRoot({super.key, required this.controller});
+  const AppRoot({
+    super.key,
+    required this.controller,
+    this.router,
+    this.plugins,
+  });
 
   final AppController controller;
+  final LinkRouter? router;
+  final PairingPlugins? plugins;
 
   @override
   Widget build(BuildContext context) {
+    final r = router;
     return ListenableBuilder(
-      listenable: controller,
+      listenable: Listenable.merge([controller, ?r]),
       builder: (context, _) {
+        final pending = r?.pending;
         return switch (controller.phase) {
           Booting() => const SplashScreen(),
-          BootFailed(:final kind) => BootFailureScreen(
-            kind: kind,
-            busy: controller.wiping,
-            wipeFailed: controller.wipeFailed,
-            onRetry: controller.retryBoot,
-            onStartOver: controller.startOver,
+          BootFailed(:final kind) => _discardThen(
+            r,
+            BootFailureScreen(
+              kind: kind,
+              busy: controller.wiping,
+              wipeFailed: controller.wipeFailed,
+              onRetry: controller.retryBoot,
+              onStartOver: controller.startOver,
+            ),
           ),
+          NeedsName(:final prefill) when pending?.card != null =>
+            InviteIntroScreen(
+              inviterName: pending!.card!.name,
+              prefill: prefill,
+              busy: controller.registering || controller.registerWaiting,
+              error: controller.registerError,
+              onSubmit: controller.register,
+            ),
           NeedsName(:final prefill) => NameScreen(
             prefill: prefill,
             busy: controller.registering || controller.registerWaiting,
             error: controller.registerError,
             onSubmit: controller.register,
           ),
-          Ready() => const ChatsScreen(),
+          Ready() => _ready(),
         };
       },
     );
   }
+
+  static Widget _discardThen(LinkRouter? r, Widget w) {
+    r?.discard();
+    return w;
+  }
+
+  Widget _ready() {
+    final backend = controller.backend;
+    final p = plugins;
+    if (backend == null || p == null) return const ChatsScreen();
+    // PairingScope 는 ContactApp 의 builder 가 Navigator 바깥에 넣어 둔다.
+    return _LinkOpener(router: router, child: const ChatsScreen());
+  }
+}
+
+/// 준비가 끝난 뒤 들고 있는 링크가 있으면 대화 목록 위에 연다(한 번에 하나).
+class _LinkOpener extends StatefulWidget {
+  const _LinkOpener({required this.router, required this.child});
+
+  final LinkRouter? router;
+  final Widget child;
+
+  @override
+  State<_LinkOpener> createState() => _LinkOpenerState();
+}
+
+class _LinkOpenerState extends State<_LinkOpener> {
+  @override
+  void initState() {
+    super.initState();
+    widget.router?.addListener(_check);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _check());
+  }
+
+  @override
+  void dispose() {
+    widget.router?.removeListener(_check);
+    super.dispose();
+  }
+
+  void _check() {
+    if (!mounted) return;
+    final link = widget.router?.take();
+    if (link == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) openPendingLink(context, link);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
 }

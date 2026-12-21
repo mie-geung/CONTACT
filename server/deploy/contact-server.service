@@ -9,6 +9,7 @@ After=network-online.target time-sync.target
 
 [Service]
 Type=simple
+# 웹 페이지(초대 안내·앱 링크 확인 파일)도 내보내려면 config.json 에 "web_dir" 을 넣는다(README 4절, S5).
 ExecStart=/usr/local/bin/contact-server -config /etc/contact/config.json
 Restart=on-failure
 RestartSec=5
