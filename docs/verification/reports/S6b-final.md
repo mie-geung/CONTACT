@@ -32,3 +32,15 @@
 
 ## 검정에 쓴 것 (커밋 안 함)
 `/tmp/s6bf-keep/final_attack_test.dart`(A1~A6), `/tmp/s6bf-keep/final_attack2_test.dart`(B1~B3) — `app/test/attack/` 에 넣고 `flutter test` 로 돌림.
+
+## 처리 결과 (②' 고침)
+
+| 번호 | 처리 | 어떻게 고쳤나 | 시험 |
+|---|---|---|---|
+| F1 | 고침 | `room_screen.dart`: "맨 아래 따라가기"(`_follow`)를 따로 둠 — 글을 보내거나 사용자가 끝까지 내려 멈추면 켜지고, 사용자가 위로 끌거나 튕기면 꺼짐. 자리 되돌리기는 꺼져 있을 때만. 보낼 때 `_toBottom()` 이 예약된 되돌리기를 취소(묶음 번호 `_restoreGen`)하고, 그린 뒤에도 0 이 아니면 몇 그림(최대 6) 동안 다시 `jumpTo(0)`. 따라가는 중 새 글이 와서 높이 추정이 바로잡히며 떠도 다시 맨 아래로 맞춤(끄는 중·미끄러지는 중은 제외). `ListView.builder` 에 `findChildIndexCallback`(메시지 id → 위치)을 넣어 새 글이 끼어도 기존 줄을 옮겨 씀 | `send_while_scrolled_up_then_reply_visible`(받은 글 끼임 → 보냄 → 답장 3통 모두 보임·`pixels == 0`), `send_while_scrolled_up_engine_emits_inside_send`(실제 엔진처럼 `sendText` 안에서 변경 알림), `at_bottom_many_arrivals_stay_at_bottom`, `scroll_back_to_bottom_by_hand_follows_again` |
+| F2 | 고침 | 끄는 중·튕겨 미끄러지는 중(`isScrollingNotifier`)에는 `jumpTo` 하지 않고 되돌릴 양을 모아 두었다가(`_pendingShift`) 스크롤이 멈추면(`ScrollEndNotification` 뒤 다음 그림) 한 번에 적용. 그사이 끝까지 내려 따라가기가 켜지면 버림. 자리를 적은 뒤 사용자가 스크롤한 양(`_userMoved`)은 빼고 계산해 손가락이 옮긴 만큼은 되돌리지 않음. 이 화면이 스스로 옮길 때 나오는 스크롤 알림은 사용자 동작으로 보지 않음(`_jumping`) | `incoming_during_drag_keeps_drag`(끄는 중 도착 → 손가락 50 더 움직이면 50 움직임, 떼고 멈추면 읽던 글이 손가락이 옮긴 자리), `incoming_during_fling_keeps_momentum`(도착 뒤에도 계속 미끄러짐) |
+| 고칠 목록 3 | 고침 | `scroll_up_keeps_position_on_new_message` 의 `jumpTo(0)` 5번 반복을 "손으로 한 번 튕겨 끝까지 내리기"로 바꿈 → 한 번에 `pixels == 0` | 같은 시험 |
+
+- 새 시험 6개는 고치기 전 코드에서 4개(`send_while_…` 2개, `incoming_during_drag_…`, `incoming_during_fling_…`)가 실패하고 고친 뒤 모두 통과함을 확인했다. `/tmp/s6bf-keep/` 재현 시험 A1~A6·B1~B3 도 `app/test/attack/` 에 잠깐 넣어 모두 통과 확인 후 지웠다(A2 는 가짜 엔진의 `Future.delayed(Duration.zero)` 가 흐르도록 `pump(16ms)` 로 돌림 — 실제와 같은 조건).
+- 남는 낮은 점(보류): 시험의 `tester.drag` 처럼 **한 번의 큰 움직임**으로 끝까지 끌면, 끝에 닿은 순간 높이 추정이 바로잡혀 21px 위에 멈출 수 있다(그때 따라가기는 꺼짐). 실제 손가락 끌기(여러 번 작게 움직임)·튕기기로는 0 에 닿는 것을 시험으로 확인. 한 번 더 내리면 맨 아래.
+- 로컬 검사(고친 뒤): `flutter gen-l10n` 변경 없음, `dart format` 0 변경, `flutter analyze` 문제 없음, `flutter test` **479 통과**·15 건너뜀(e2e), server `gofmt -l` 없음·`go vet` 통과·`go test -race ./...` 통과, e2e(실제 Go 서버 `-web-dir web`, 빈 포트) **15 통과**, web `node --test web/test/*.test.mjs` **7 통과**.

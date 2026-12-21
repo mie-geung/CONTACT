@@ -66,6 +66,29 @@ class _RoomScreenState extends State<RoomScreen> with WidgetsBindingObserver {
   // 그린 뒤 만료된 글을 버리는 다시 계산이 이미 예약됐는지.
   bool _staleScheduled = false;
 
+  // "맨 아래 따라가기"(S6b 최종 검정 F1). 켜져 있으면 새 글이 와도 맨 아래(최신)에 붙어 있고, 꺼져 있으면
+  // (사용자가 위로 올려 보는 중) 읽던 자리를 지킨다. 글을 보내거나 사용자가 끝까지 내리면 켜지고, 사용자가
+  // 위로 끌어 올리면 꺼진다. 화면 위치(pixels)만으로 판단하면 목록 높이 추정이 바로잡히며 맨 아래인데도
+  // 몇 px 떠 있을 때 "위로 올려 보는 중"으로 잘못 보게 되어 따로 둔다.
+  bool _follow = true;
+
+  // 이 화면이 스스로 스크롤을 옮기는 중인지(그때 나오는 스크롤 알림은 사용자 동작이 아니므로 무시).
+  bool _jumping = false;
+
+  // 사용자 스크롤(끌기·튕김)로 움직인 양의 누계. 자리 적기와 되돌리기 사이에 손가락이 움직인 만큼은
+  // 되돌리지 않으려고 쓴다.
+  double _userMoved = 0;
+
+  // 예약된 자리 되돌리기 묶음 번호. 보내기·맨 아래로 가기 때 올려서 이미 예약된 되돌리기를 취소한다.
+  int _restoreGen = 0;
+
+  // 끄는 중·튕겨 미끄러지는 중에 생긴 되돌릴 양. 그동안 스크롤을 옮기면 손가락·관성이 끊기므로(F2) 모아
+  // 두었다가 스크롤이 멈추면 한 번에 적용한다.
+  double _pendingShift = 0;
+
+  // 맨 아래 맞추기 묶음 번호(새로 시작하면 앞의 것은 멈춤).
+  int _bottomGen = 0;
+
   @override
   void initState() {
     super.initState();
@@ -98,20 +121,24 @@ class _RoomScreenState extends State<RoomScreen> with WidgetsBindingObserver {
     if (!mounted) return;
     // 더 보낼 수 없게 되면 키보드를 닫는다.
     if ((_c?.peerGone ?? false) && _focus.hasFocus) _focus.unfocus();
-    final anchor = _captureAnchor();
+    final anchor = _follow ? null : _captureAnchor();
     setState(() {});
     if (anchor != null) {
-      WidgetsBinding.instance.addPostFrameCallback((_) => _restore(anchor));
+      final gen = _restoreGen;
+      WidgetsBinding.instance.addPostFrameCallback(
+        (_) => _restore(anchor, gen),
+      );
+    } else if (_follow) {
+      // 맨 아래를 따라가는 중이면, 그린 뒤 높이 추정이 바로잡히며 조금 떠 있으면 다시 맨 아래로 맞춘다.
+      _settleBottom(++_bottomGen, _bottomTries, force: false);
     }
   }
 
-  // 위로 올려 보는 중(맨 아래가 아님)이면, 바뀐 뒤에도 남는 말풍선 하나의 화면 위치를 적어 둔다 — 보이는
-  // 영역 가운데에 가장 가까운 것(가장자리 것은 바뀌면서 그려지지 않을 수 있음).
-  // 맨 아래(최신)를 보고 있으면 null — 새 글이 그대로 보이게 둔다.
+  // 위로 올려 보는 중이면, 바뀐 뒤에도 남는 말풍선 하나의 화면 위치를 적어 둔다 — 보이는 영역 가운데에 가장
+  // 가까운 것(가장자리 것은 바뀌면서 그려지지 않을 수 있음).
   _Anchor? _captureAnchor() {
     final c = _c;
     if (c == null || !_scroll.hasClients) return null;
-    if (_scroll.offset <= _atBottomSlack) return null;
     final view = _scroll.position.context.storageContext.findRenderObject();
     if (view is! RenderBox || !view.hasSize) return null;
     final top = view.localToGlobal(Offset.zero).dy;
@@ -124,25 +151,108 @@ class _RoomScreenState extends State<RoomScreen> with WidgetsBindingObserver {
       final dy = e.value.globalTop();
       if (dy == null || dy < top || dy > bottom) continue;
       if (best == null || (dy - mid).abs() < (best.dy - mid).abs()) {
-        best = _Anchor(e.key, dy);
+        best = _Anchor(e.key, dy, _userMoved);
       }
     }
     return best;
   }
 
-  // 그린 뒤 그 말풍선이 움직인 만큼 스크롤을 되돌린다(새 글이 아래에 붙거나 아래 글이 만료로 빠져도 읽던
-  // 자리가 흔들리지 않게, S6b 넓은 검정 8번). 목록은 뒤집혀 있어 offset 이 늘면 내용이 아래로 내려간다.
-  void _restore(_Anchor a) {
-    if (!mounted || !_scroll.hasClients) return;
+  // 그린 뒤 그 말풍선이 (목록이 바뀌어서) 움직인 만큼 스크롤을 되돌린다(새 글이 아래에 붙거나 아래 글이 만료로
+  // 빠져도 읽던 자리가 흔들리지 않게, S6b 넓은 검정 8번). 목록은 뒤집혀 있어 offset 이 늘면 내용이 아래로
+  // 내려간다. 그사이 사용자가 스크롤한 만큼은 빼고 계산한다. 끄는 중·미끄러지는 중이면 바로 옮기지 않고
+  // 모아 둔다(F2).
+  void _restore(_Anchor a, int gen) {
+    if (!mounted || gen != _restoreGen || _follow || !_scroll.hasClients) {
+      return;
+    }
     final dy = _items[a.id]?.globalTop();
     if (dy == null) return;
-    final delta = a.dy - dy;
+    final delta = a.dy - dy + (_userMoved - a.moved);
     if (delta.abs() < 0.5) return;
-    final p = _scroll.position;
-    _scroll.jumpTo(
-      (p.pixels + delta).clamp(p.minScrollExtent, p.maxScrollExtent),
-    );
+    if (_scroll.position.isScrollingNotifier.value) {
+      _pendingShift += delta;
+      return;
+    }
+    _shiftBy(delta);
   }
+
+  // 스크롤을 [delta] 만큼 옮긴다(끝을 넘지 않게).
+  void _shiftBy(double delta) {
+    final p = _scroll.position;
+    _jump((p.pixels + delta).clamp(p.minScrollExtent, p.maxScrollExtent));
+  }
+
+  // 이 화면이 스스로 스크롤을 옮긴다(그때 나오는 알림은 [_onScroll] 이 사용자 동작으로 보지 않음).
+  void _jump(double to) {
+    _jumping = true;
+    try {
+      _scroll.jumpTo(to);
+    } finally {
+      _jumping = false;
+    }
+  }
+
+  // 스크롤 알림으로 "맨 아래 따라가기"를 켜고 끄며, 멈출 때 모아 둔 되돌리기를 적용한다.
+  bool _onScroll(ScrollNotification n) {
+    if (n.depth != 0 || _jumping) return false;
+    if (n is ScrollUpdateNotification) {
+      _userMoved += n.scrollDelta ?? 0;
+      _follow = n.metrics.pixels <= _atBottomSlack;
+    } else if (n is ScrollEndNotification) {
+      _follow = n.metrics.pixels <= _atBottomSlack;
+      if (_follow) {
+        _pendingShift = 0;
+      } else if (_pendingShift != 0) {
+        // 알림을 보내는 도중에 스크롤을 옮기지 않도록 다음 그림 뒤에 적용한다.
+        WidgetsBinding.instance.addPostFrameCallback((_) => _applyPending());
+        WidgetsBinding.instance.ensureVisualUpdate();
+      }
+    }
+    return false;
+  }
+
+  void _applyPending() {
+    if (!mounted || !_scroll.hasClients) return;
+    if (_follow) {
+      _pendingShift = 0;
+      return;
+    }
+    // 그새 다시 끌기 시작했으면 다음 멈춤까지 더 모아 둔다.
+    if (_scroll.position.isScrollingNotifier.value) return;
+    final d = _pendingShift;
+    _pendingShift = 0;
+    if (d.abs() >= 0.5) _shiftBy(d);
+  }
+
+  // 맨 아래로 간다: 예약된 되돌리기를 취소하고, 그린 뒤에도 높이 추정이 바로잡히며 떠 있으면 몇 그림 동안
+  // 다시 맞춘다(한 번의 jumpTo(0) 로는 4~25px 떠 있을 수 있었음, F1).
+  void _toBottom() {
+    _follow = true;
+    _restoreGen++;
+    _pendingShift = 0;
+    if (!_scroll.hasClients) return;
+    _jump(0);
+    _settleBottom(++_bottomGen, _bottomTries, force: true);
+  }
+
+  // 그린 뒤 맨 아래(0)가 아니면 다시 맞춘다. [force] 가 아니면(새 글이 온 때) 사용자가 끄는 중·미끄러지는
+  // 중에는 건드리지 않는다(F2).
+  void _settleBottom(int gen, int left, {required bool force}) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || gen != _bottomGen || !_follow || !_scroll.hasClients) {
+        return;
+      }
+      final p = _scroll.position;
+      if (p.pixels <= p.minScrollExtent) return;
+      if (!force && p.isScrollingNotifier.value) return;
+      _jump(p.minScrollExtent);
+      if (left > 1) _settleBottom(gen, left - 1, force: force);
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
+  }
+
+  /// 맨 아래 맞추기를 다시 해 보는 그림 수 한도.
+  static const int _bottomTries = 6;
 
   // 그린 뒤 한 번 다시 계산한다(만료된 글의 참조를 버리고 링·타이머를 맞춤). 한 그림에 한 번만 예약.
   void _dropStaleAfterFrame(RoomController c) {
@@ -154,7 +264,7 @@ class _RoomScreenState extends State<RoomScreen> with WidgetsBindingObserver {
     });
   }
 
-  /// 이만큼 안쪽이면 맨 아래를 보고 있다고 본다.
+  /// 사용자가 스크롤을 이만큼 안쪽에서 멈추면 맨 아래를 보고 있다고 본다.
   static const double _atBottomSlack = 0.5;
 
   // 글을 고치면 입력 줄 위 안내 한 줄이 사라진다.
@@ -195,7 +305,8 @@ class _RoomScreenState extends State<RoomScreen> with WidgetsBindingObserver {
       case SendResult.queued:
         _clearSent(text);
         setState(() => _notice = null);
-        if (_scroll.hasClients) _scroll.jumpTo(0);
+        // 보내면 맨 아래로 가고 따라가기를 켠다(엔진이 돌려주기 전에 알린 변경으로 예약된 되돌리기도 취소).
+        _toBottom();
       case SendResult.empty:
       case SendResult.recipientGone:
         break;
@@ -351,6 +462,26 @@ class _RoomScreenState extends State<RoomScreen> with WidgetsBindingObserver {
     }
     final now = DateTime.fromMillisecondsSinceEpoch(c!.nowMs);
     final n = messages.length;
+    // 메시지 id → 목록 위치. 새 글이 끼거나 빠져도 기존 줄을 다시 만들지 않고 옮겨 쓰게 해서(높이 추정 오차를
+    // 줄임, F1) 자리 지키기가 정확해진다.
+    final indexOf = <String, int>{
+      for (var k = 0; k < n; k++) messages[k].id: n - 1 - k,
+    };
+    return NotificationListener<ScrollNotification>(
+      onNotification: _onScroll,
+      child: _list(context, l10n, c, messages, now, indexOf),
+    );
+  }
+
+  Widget _list(
+    BuildContext context,
+    AppLocalizations l10n,
+    RoomController c,
+    List<ChatMessage> messages,
+    DateTime now,
+    Map<String, int> indexOf,
+  ) {
+    final n = messages.length;
     return ListView.builder(
       key: const Key('room.list'),
       controller: _scroll,
@@ -364,6 +495,13 @@ class _RoomScreenState extends State<RoomScreen> with WidgetsBindingObserver {
         AppSpace.s8,
       ),
       itemCount: n,
+      findChildIndexCallback: (key) {
+        if (key is! ValueKey<String>) return null;
+        const prefix = 'room.item.';
+        final v = key.value;
+        if (!v.startsWith(prefix)) return null;
+        return indexOf[v.substring(prefix.length)];
+      },
       itemBuilder: (context, i) {
         final k = n - 1 - i;
         final m = messages[k];
@@ -476,10 +614,13 @@ class _RoomScreenState extends State<RoomScreen> with WidgetsBindingObserver {
 
 /// 화면 위치를 적어 둔 말풍선 하나.
 class _Anchor {
-  const _Anchor(this.id, this.dy);
+  const _Anchor(this.id, this.dy, this.moved);
 
   final String id;
   final double dy;
+
+  /// 적을 때의 사용자 스크롤 누계([_RoomScreenState._userMoved]).
+  final double moved;
 }
 
 /// 말풍선 묶음 하나를 [registry] 에 올려 두어, 그 화면 위치를 찾을 수 있게 한다(글은 담지 않음, id 만).

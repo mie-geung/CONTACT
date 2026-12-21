@@ -63,6 +63,40 @@ void main() {
     return (box.decoration as BoxDecoration).color!;
   }
 
+  // 대화 목록의 스크롤 위치.
+  ScrollPosition listPos(WidgetTester tester) => tester
+      .state<ScrollableState>(
+        find.descendant(of: _k('room.list'), matching: find.byType(Scrollable)),
+      )
+      .position;
+
+  // 글이 목록 보이는 영역 안에 다 들어와 있는지.
+  bool fullyVisible(WidgetTester tester, String text) {
+    final f = find.descendant(of: _k('room.list'), matching: find.text(text));
+    if (f.evaluate().isEmpty) return false;
+    final r = tester.getRect(f);
+    final l = tester.getRect(_k('room.list'));
+    return r.top >= l.top - 0.01 && r.bottom <= l.bottom + 0.01;
+  }
+
+  // 글 [n] 개가 있는 방(1초 간격, 마지막이 가장 최근).
+  void longRoom(FakeChatService c, int n) {
+    final now = c.nowMs;
+    c.addRoom(summary('r', 'Mia'), [
+      for (var i = 0; i < n; i++)
+        c.msg('m$i', body: 'line $i', sortAt: now - (n - i) * 1000),
+    ]);
+  }
+
+  // 상대 글 하나가 도착한다.
+  Future<void> arrive(WidgetTester tester, String id, String body) async {
+    h.chat.roomMessages['r']!.add(h.chat.msg(id, body: body));
+    h.chat.emit('r');
+    for (var i = 0; i < 4; i++) {
+      await tester.pump();
+    }
+  }
+
   group('머리', () {
     testWidgets('room_header_timer_text_en_ko', (tester) async {
       room((c) => [], ttl: 3600);
@@ -989,21 +1023,11 @@ void main() {
       await tester.pump();
       await tester.pump();
       expect(tester.getTopLeft(watch).dy, closeTo(before, 0.5));
-      // 맨 아래로 돌아가면 새 글이 오면 보인다.
-      // (아래 글이 그려지면서 위치 추정이 바로잡힐 수 있어, 맨 아래에 닿을 때까지 내린다 — 손으로 끝까지 내리는 것과 같음.)
-      final pos = tester
-          .state<ScrollableState>(
-            find.descendant(
-              of: _k('room.list'),
-              matching: find.byType(Scrollable),
-            ),
-          )
-          .position;
-      for (var i = 0; i < 5 && pos.pixels > 0; i++) {
-        pos.jumpTo(0);
-        await tester.pump();
-      }
-      expect(pos.pixels, 0);
+      // 손으로 한 번 튕겨 끝까지 내리면 맨 아래에 닿고, 그 뒤 새 글이 오면 보인다(S6b 최종 검정 F1 뒤:
+      // 예전에는 jumpTo(0) 를 여러 번 해야 맨 아래에 닿았다).
+      await tester.fling(_k('room.list'), const Offset(0, -500), 2000);
+      await tester.pumpAndSettle();
+      expect(listPos(tester).pixels, 0);
       h.chat.roomMessages['r']!.add(
         h.chat.msg('n2', body: 'newest', sortAt: now),
       );
@@ -1049,4 +1073,149 @@ void main() {
       );
     });
   });
+  // S6b 최종 검정(F1·F2): 맨 아래 따라가기와 끄는 중·미끄러지는 중 새 글.
+  group('최종 검정 고침', () {
+    // F1: 위로 올려 본 뒤(그사이 받은 글도 있음) 보내면 맨 아래로 가고, 그 뒤 오는 답장이 모두 보인다.
+    testWidgets('send_while_scrolled_up_then_reply_visible', (tester) async {
+      longRoom(h.chat, 40);
+      await open(tester);
+      await tester.drag(_k('room.list'), const Offset(0, 400));
+      await tester.pumpAndSettle();
+      expect(listPos(tester).pixels, greaterThan(300));
+      await arrive(tester, 'in', 'incoming\ntwo lines');
+      await tester.enterText(_k('room.input'), 'MINE');
+      await tester.tap(_k('room.send'));
+      for (var i = 0; i < 4; i++) {
+        await tester.pump();
+      }
+      expect(listPos(tester).pixels, 0);
+      expect(fullyVisible(tester, 'MINE'), isTrue);
+      for (var j = 0; j < 3; j++) {
+        await arrive(tester, 'rp$j', 'REPLY $j\nsecond line');
+        expect(listPos(tester).pixels, 0, reason: 'reply $j');
+        expect(fullyVisible(tester, 'REPLY $j\nsecond line'), isTrue);
+      }
+    });
+
+    // F1: 실제 엔진처럼 sendText 가 돌려주기 전에 변경을 알려, 그 사이 그림이 그려지고 자리 되돌리기가 돌아도
+    // 보낸 뒤에는 맨 아래에 있다.
+    testWidgets('send_while_scrolled_up_engine_emits_inside_send', (
+      tester,
+    ) async {
+      final c = _EmittingChat(h.clock);
+      h.backend.chat = c;
+      longRoom(c, 40);
+      await open(tester);
+      await tester.drag(_k('room.list'), const Offset(0, 60));
+      await tester.pumpAndSettle();
+      expect(listPos(tester).pixels, 60);
+      await tester.enterText(_k('room.input'), 'MINE');
+      await tester.tap(_k('room.send'));
+      for (var i = 0; i < 6; i++) {
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      expect(listPos(tester).pixels, 0);
+      expect(fullyVisible(tester, 'MINE'), isTrue);
+      c.roomMessages['r']!.add(c.msg('reply', body: 'REPLY'));
+      c.emit('r');
+      for (var i = 0; i < 4; i++) {
+        await tester.pump();
+      }
+      expect(listPos(tester).pixels, 0);
+      expect(fullyVisible(tester, 'REPLY'), isTrue);
+    });
+
+    // F1: 맨 아래에서는 새 글이 여러 개 와도 계속 맨 아래.
+    testWidgets('at_bottom_many_arrivals_stay_at_bottom', (tester) async {
+      longRoom(h.chat, 40);
+      await open(tester);
+      for (var j = 0; j < 5; j++) {
+        await arrive(tester, 'n$j', 'N$j\nx');
+        expect(listPos(tester).pixels, 0);
+        expect(fullyVisible(tester, 'N$j\nx'), isTrue);
+      }
+    });
+
+    // F2: 손가락으로 끄는 중에 새 글이 와도 끌기가 이어진다(손가락을 더 움직이면 그만큼 움직임). 손을 떼고
+    // 멈추면 새 글이 민 만큼 되돌려 읽던 글이 손가락이 옮긴 자리에 있다.
+    testWidgets('incoming_during_drag_keeps_drag', (tester) async {
+      longRoom(h.chat, 40);
+      await open(tester);
+      await tester.drag(_k('room.list'), const Offset(0, 300));
+      await tester.pumpAndSettle();
+      final g = await tester.startGesture(tester.getCenter(_k('room.list')));
+      await g.moveBy(const Offset(0, 30));
+      await tester.pump();
+      await g.moveBy(const Offset(0, 30));
+      await tester.pump();
+      final watch = find.text('line 25');
+      expect(watch, findsOneWidget);
+      final y0 = tester.getTopLeft(watch).dy;
+      await arrive(tester, 'in', 'incoming\ntwo lines');
+      final p1 = listPos(tester).pixels;
+      await g.moveBy(const Offset(0, 50));
+      await tester.pump();
+      expect(listPos(tester).pixels - p1, closeTo(50, 0.5));
+      // 천천히 떼어 튕기지 않게 한다.
+      await tester.pump(const Duration(milliseconds: 300));
+      await g.up();
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(tester.getTopLeft(watch).dy, closeTo(y0 + 50, 0.5));
+    });
+
+    // F2: 튕겨 미끄러지는 중에 새 글이 와도 관성이 이어진다.
+    testWidgets('incoming_during_fling_keeps_momentum', (tester) async {
+      longRoom(h.chat, 80);
+      await open(tester);
+      await tester.drag(_k('room.list'), const Offset(0, 300));
+      await tester.pumpAndSettle();
+      await tester.fling(_k('room.list'), const Offset(0, 300), 2000);
+      await tester.pump(const Duration(milliseconds: 50));
+      final p0 = listPos(tester).pixels;
+      h.chat.roomMessages['r']!.add(h.chat.msg('in', body: 'incoming'));
+      h.chat.emit('r');
+      await tester.pump(const Duration(milliseconds: 16));
+      await tester.pump(const Duration(milliseconds: 16));
+      final p1 = listPos(tester).pixels;
+      await tester.pump(const Duration(milliseconds: 16));
+      final p2 = listPos(tester).pixels;
+      // 멈추지 않고 계속 움직인다.
+      expect(p1, greaterThan(p0 + 20));
+      expect(p2, greaterThan(p1 + 5));
+      await tester.pumpAndSettle();
+      expect(listPos(tester).pixels, greaterThan(p2 + 100));
+      expect(tester.takeException(), isNull);
+    });
+
+    // 위로 올려 보다가 손으로 끝까지 내리면 따라가기가 다시 켜져 새 글이 보인다.
+    testWidgets('scroll_back_to_bottom_by_hand_follows_again', (tester) async {
+      longRoom(h.chat, 40);
+      await open(tester);
+      await tester.drag(_k('room.list'), const Offset(0, 500));
+      await tester.pumpAndSettle();
+      for (var j = 0; j < 5; j++) {
+        await arrive(tester, 'n$j', 'incoming $j\nx\ny');
+      }
+      await tester.fling(_k('room.list'), const Offset(0, -1500), 3000);
+      await tester.pumpAndSettle();
+      expect(listPos(tester).pixels, 0);
+      await arrive(tester, 'last', 'LAST');
+      expect(listPos(tester).pixels, 0);
+      expect(fullyVisible(tester, 'LAST'), isTrue);
+    });
+  });
+}
+
+// 실제 엔진처럼 저장 뒤 변경을 먼저 알리고 나서(그사이 한 그림이 지날 수 있게 잠깐 쉬고) 결과를 돌려주는 가짜.
+class _EmittingChat extends FakeChatService {
+  _EmittingChat(super.clock);
+
+  @override
+  Future<SendResult> sendText(String roomId, String text) async {
+    final r = await super.sendText(roomId, text);
+    emit(roomId);
+    await Future<void>.delayed(Duration.zero);
+    return r;
+  }
 }
