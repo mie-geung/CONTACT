@@ -67,5 +67,20 @@
   "ringLessThanMinute": "1분 미만",
   "ringMinutes": "{n, plural, =1{1분} other{{n}분}}",
   "ringHours": "{n, plural, =1{1시간} other{{n}시간}}",
-  "ringDays": "{n, plural, =1{1일} other{{n}일}}"
+  "ringDays": "{n, plural, =1{1일} other{{n}일}}",
+  "timerSheetTitle": "사라지는 시간 바꾸기",
+  "timerSheetBody": "{name}님이 수락하면, 그 뒤에 보내는 메시지부터 바뀌어요.",
+  "timerOption": "{ttl, select, hour{1시간} week{7일} other{24시간}}",
+  "timerCurrent": "지금",
+  "timerSendRequest": "변경 요청 보내기",
+  "timerBusy": "이미 답을 기다리는 변경 요청이 있어요.",
+  "timerFailed": "보내지 못했어요. 다시 시도해 주세요.",
+  "timerReceived": "{name}님이 {ttl, select, hour{1시간으로} week{7일로} other{24시간으로}} 바꾸자고 해요",
+  "timerSent": "{ttl, select, hour{1시간으로} week{7일로} other{24시간으로}} 바꾸자고 요청했어요",
+  "timerAccept": "수락",
+  "timerDecline": "거절",
+  "timerCancel": "취소",
+  "defaultTimerTitle": "새 대화 기본 시간",
+  "defaultTimerNote": "내 QR·초대 링크로 새로 연결하는 대화에 적용돼요.",
+  "defaultTimerSaveFailed": "저장하지 못했어요. 다시 시도해 주세요."
 }

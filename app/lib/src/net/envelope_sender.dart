@@ -5,6 +5,9 @@
 // - 성공: 한 트랜잭션에서 outbox 행을 지우고, 그 메시지(같은 방·같은 msg_id·내가 보낸 것)를 `sent` 로 바꾸고
 //   만료를 min(지금 만료, server_ts − offset + ttl)로 줄인다(칸 번호는 그대로, PROTOCOL 9·13장).
 //   server_ts 가 상식 범위 밖이면 줄이지 않는다.
+//   메시지 행이 없는 시간 바꾸기 요청 봉투(payload id = 요청 ID, S8)는 내 요청 만료를
+//   max(지금 만료, min(server_ts − offset + ttl, 지금 + ttl))로 **늘린다** — 받는 쪽 요청 줄 만료와 같은 규칙이라,
+//   요청이 늦게 올라가도 두 기기의 요청이 같은 때 사라진다(S8 넓은 검정 1번).
 // - 404 `unknown_recipient`(상대 기기가 서버에 없음): 그 방의 outbox 를 모두 빼고(보내도 같은 404), 그 방의
 //   `sending` 메시지를 모두 `gone`, 방 `peer_gone = 1`(그 상대의 새 hello·그 상대에게서 온 봉투를 받으면 받기 쪽이 끔).
 // - 다시 해도 같은 실패(507 `mailbox_full`·`server_full`, 400, 그 밖의 4xx — 413 `too_large` 등): outbox 에서
@@ -203,7 +206,24 @@ class EnvelopeSender implements OutboxFlusher {
     await _s.db.transaction((txn) async {
       await _s.outbox.delete(item.id, ex: txn);
       final m = await _s.messages.sentByMsgId(item.roomId, item.msgId, ex: txn);
-      if (m == null) return;
+      if (m == null) {
+        // 시간 바꾸기 요청이면 서버가 받은 때로 내 요청 만료를 늘린다(받는 쪽과 같은 규칙, S8 넓은 검정 1번).
+        if (isPlausibleServerNow(info.serverTs)) {
+          final ttlMs = item.ttl * 1000;
+          final now = _s.nowMs();
+          var exp = info.serverTs - _offsetMs() + ttlMs;
+          if (exp > now + ttlMs) exp = now + ttlMs;
+          if (await _s.rooms.extendMyPending(
+            item.roomId,
+            item.msgId,
+            exp,
+            ex: txn,
+          )) {
+            changed = true;
+          }
+        }
+        return;
+      }
       if (m.status == 'sending') {
         await _s.messages.setStatus(m.id, 'sent', ex: txn);
         changed = true;

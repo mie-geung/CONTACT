@@ -27,6 +27,7 @@ import '../../data/envelope_store.dart';
 import '../../data/repos/contact_repo.dart';
 import '../../data/repos/identity_repo.dart';
 import '../../data/repos/opk_repo.dart';
+import '../../data/repos/settings_repo.dart';
 import '../../data/storage.dart';
 import '../../net/api_client.dart';
 import '../../net/envelope_receiver.dart';
@@ -258,8 +259,17 @@ class StoragePairingBackend implements PairingBackend {
   final String _webBase;
   final EnvelopeStore _store;
 
-  /// 새 대화 기본 시간(초) — 내 카드에 넣는 ttl.
+  /// 새 대화 기본 시간을 읽지 못할 때 쓰는 값(초). 평소에는 설정 `default_ttl`(S8)을 카드마다 읽는다.
   final int defaultTtl;
+
+  // 내 카드에 넣을 ttl: 설정 "새 대화 기본 시간"(S8). 없거나 이상하거나 읽지 못하면 [defaultTtl].
+  Future<int> _cardTtl() async {
+    try {
+      final v = await _s.settings.getInt(SettingKeys.defaultTtl);
+      if (v != null && allowedTtls.contains(v)) return v;
+    } catch (_) {}
+    return defaultTtl;
+  }
 
   late final EnvelopeSender _sender;
   late final EnvelopeReceiver _receiver;
@@ -325,6 +335,7 @@ class StoragePairingBackend implements PairingBackend {
 
   @override
   Future<MyQr> createQr() async {
+    final ttl = await _cardTtl();
     final (keys, me) = await _me();
     final token = SecretBytes.adopt(me.deliveryToken!);
     final opk = await x25519NewKeyPair();
@@ -337,7 +348,7 @@ class StoragePairingBackend implements PairingBackend {
         opkId: opkId,
         keyPair: opk,
         kind: OpkKind.qr,
-        cardTtl: defaultTtl,
+        cardTtl: ttl,
         validUntil: validUntil,
       );
       final card = await buildCard(
@@ -346,7 +357,7 @@ class StoragePairingBackend implements PairingBackend {
         opkId: opkId,
         opkPub: opk.publicKey,
         token: token,
-        ttl: defaultTtl,
+        ttl: ttl,
         issuedMs: now,
         name: me.name,
       );
@@ -365,6 +376,7 @@ class StoragePairingBackend implements PairingBackend {
 
   @override
   Future<String> createInviteLink() async {
+    final ttl = await _cardTtl();
     final (keys, me) = await _me();
     final token = SecretBytes.adopt(me.deliveryToken!);
     final auth = await DeviceAuth.fromToken(keys, token);
@@ -381,7 +393,7 @@ class StoragePairingBackend implements PairingBackend {
           opkId: opkId,
           opkPub: opk.publicKey,
           token: token,
-          ttl: defaultTtl,
+          ttl: ttl,
           issuedMs: _s.nowMs(),
           name: me.name,
         );
@@ -399,7 +411,7 @@ class StoragePairingBackend implements PairingBackend {
             opkId: opkId,
             keyPair: opk,
             kind: OpkKind.invite,
-            cardTtl: defaultTtl,
+            cardTtl: ttl,
             validUntil: expiresAt - _time.offsetMs,
           );
         } catch (_) {

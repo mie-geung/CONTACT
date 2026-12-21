@@ -45,6 +45,22 @@ class FakeChatService implements ChatService {
   /// 지우기 결과.
   DeleteResult deleteResult = DeleteResult.everyone;
 
+  /// 시간 바꾸기 부른 기록(S8): "request:3600", "accept", "decline", "cancel".
+  final List<String> timerCalls = [];
+
+  /// 시간 바꾸기 결과(S8).
+  TimerResult timerResult = TimerResult.queued;
+
+  /// 시간 바꾸기를 붙잡는 문(열릴 때까지 기다림, S8 넓은 검정 6번 시험).
+  Completer<void>? timerGate;
+
+  Future<TimerResult> _timer(String call) async {
+    timerCalls.add(call);
+    final gate = timerGate;
+    if (gate != null) await gate.future;
+    return timerResult;
+  }
+
   /// 이 값이 있으면 `chats()` 가 이것을 던진다(목록 읽기 실패 시험).
   Object? chatsError;
 
@@ -95,6 +111,26 @@ class FakeChatService implements ChatService {
       for (final m in roomMessages[roomId] ?? const <ChatMessage>[])
         if (m.expiresAt > now) m,
     ];
+  }
+
+  @override
+  Future<TimerResult> requestTimer(String roomId, int to) async {
+    return _timer('request:$to');
+  }
+
+  @override
+  Future<TimerResult> acceptTimer(String roomId) async {
+    return _timer('accept');
+  }
+
+  @override
+  Future<TimerResult> declineTimer(String roomId) async {
+    return _timer('decline');
+  }
+
+  @override
+  Future<TimerResult> cancelTimer(String roomId) async {
+    return _timer('cancel');
   }
 
   @override
@@ -179,6 +215,9 @@ ChatSummary summary(
   int? lastSortAt,
   int? earliestExpiresAt,
   int? earliestTtl,
+  int? pendingTo,
+  bool pendingFromMe = false,
+  int? pendingExpiresAt,
 }) => ChatSummary(
   roomId: id,
   name: name,
@@ -190,6 +229,9 @@ ChatSummary summary(
   lastSortAt: lastSortAt,
   earliestExpiresAt: earliestExpiresAt,
   earliestTtl: earliestTtl,
+  pendingTo: pendingTo,
+  pendingFromMe: pendingFromMe,
+  pendingExpiresAt: pendingExpiresAt,
 );
 
 /// 화면 시험 묶음: 가짜 시계·엔진·백엔드.

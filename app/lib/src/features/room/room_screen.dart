@@ -7,6 +7,7 @@
 // ("보내지 못했어요. 눌러서 다시"), 내 말풍선을 길게 누르면 (제안) 지우기 메뉴.
 // 메시지가 하나도 없으면 S5 의 빈 방 두 줄("○○님과 연결됐어요" + 회색 한 줄). 이 두 줄은 저장하지 않는 표시다.
 // 아래: 입력 줄(입력 칸 + 보내기 원). 상대가 서버에서 사라졌으면 입력 줄 대신 "더 보낼 수 없어요" 한 줄.
+// 머리 링을 누르면 시간 바꾸기 시트(S8, (제안) 여는 위치), 입력 줄 바로 위에 시간 바꾸기 요청 작은 한 줄(S8).
 // 대화 기능([PairingScope.chat])이 없으면(친구 연결 화면 시험의 가짜) 머리와 빈 방 두 줄만 보인다.
 
 import 'dart:async';
@@ -18,6 +19,9 @@ import '../../ui/tokens.dart';
 import '../../ui/widgets/back_button_plain.dart';
 import '../../ui/widgets/remaining_ring.dart';
 import '../pairing/pairing_scope.dart';
+import '../timer/timer_request_line.dart';
+import '../timer/timer_sheet.dart';
+import '../timer/timer_state.dart' show ttlKey;
 import 'chat_service.dart';
 import 'composer.dart';
 import 'delete_menu.dart';
@@ -26,15 +30,10 @@ import 'room_controller.dart';
 import 'system_line.dart';
 import 'time_label.dart';
 
-/// 방 시간(초) → arb select 값.
-String ttlKey(int ttl) => switch (ttl) {
-  3600 => 'hour',
-  604800 => 'week',
-  _ => 'day',
-};
+export '../timer/timer_state.dart' show ttlKey;
 
 /// 입력 줄 위 안내 한 줄의 종류.
-enum _Notice { tooLong, unavailable }
+enum _Notice { tooLong, unavailable, timerFailed }
 
 class RoomScreen extends StatefulWidget {
   const RoomScreen({super.key, required this.roomId});
@@ -405,8 +404,8 @@ class _RoomScreenState extends State<RoomScreen> with WidgetsBindingObserver {
                       ],
                     ),
                   ),
-                  SizedBox.square(
-                    dimension: AppShape.minTap,
+                  _ringButton(
+                    l10n,
                     child: Center(
                       child: RemainingRing(
                         key: const Key('room.ring'),
@@ -429,6 +428,66 @@ class _RoomScreenState extends State<RoomScreen> with WidgetsBindingObserver {
         ),
       ),
     );
+  }
+
+  // 머리 링: 누르면 시간 바꾸기 시트(S8). 대화 기능이 없거나 더 보낼 수 없는 방이면 누를 수 없다.
+  Widget _ringButton(AppLocalizations l10n, {required Widget child}) {
+    final c = _c;
+    final can = c != null && c.loaded && c.room != null && !c.peerGone;
+    // 화면 읽기: 누를 수 있으면 "버튼, 사라지는 시간 바꾸기"(링 남은 시간이 있으면 함께, S8 넓은 검정 11번).
+    return Semantics(
+      button: can,
+      label: can ? l10n.timerSheetTitle : null,
+      onTapHint: can ? l10n.timerSheetTitle : null,
+      child: GestureDetector(
+        key: const Key('room.timer'),
+        behavior: HitTestBehavior.opaque,
+        onTap: can ? () => unawaited(_openTimerSheet(c)) : null,
+        child: SizedBox.square(dimension: AppShape.minTap, child: child),
+      ),
+    );
+  }
+
+  Future<void> _openTimerSheet(RoomController c) async {
+    final room = c.room;
+    if (room == null) return;
+    // 시트는 방 상태를 따라간다: 열어 둔 사이 상대 수락·요청이 오면 "지금"·막힘이 바로 바뀐다(S8 넓은 검정 7번).
+    // 더 보낼 수 없게 되면 시트를 닫는다(방에 "더 보낼 수 없어요" 한 줄이 보임).
+    await showTimerSheet(
+      context,
+      peerName: room.name,
+      watch: c,
+      currentTtl: () => c.roomTtl,
+      busy: () => c.pendingTo != null,
+      closed: () => !c.loaded || c.room == null || c.peerGone,
+      onRequest: c.requestTimer,
+    );
+  }
+
+  // 요청 줄의 [수락]·[거절]·[취소]: 보내는 동안 버튼을 끄고, 보내지 못했으면(세션 없음·저장 실패) 입력 줄 위에
+  // 안내 한 줄(S8 넓은 검정 6번). 그사이 요청이 사라졌거나(noRequest) 더 보낼 수 없게 됐으면 다시 읽은 화면이
+  // 그대로 알려 주므로 따로 쓰지 않는다.
+  bool _timerActing = false;
+
+  Future<void> _timerLineAction(Future<TimerResult> Function() action) async {
+    if (_timerActing) return;
+    setState(() => _timerActing = true);
+    TimerResult r;
+    try {
+      r = await action();
+    } catch (_) {
+      r = TimerResult.unavailable;
+    }
+    if (!mounted) return;
+    setState(() {
+      _timerActing = false;
+      if (r == TimerResult.unavailable) {
+        _notice = _Notice.timerFailed;
+        _noticeFor = _text.text;
+      } else if (_notice == _Notice.timerFailed) {
+        _notice = null;
+      }
+    });
   }
 
   Widget _body(
@@ -595,14 +654,33 @@ class _RoomScreenState extends State<RoomScreen> with WidgetsBindingObserver {
       ];
     }
     final notice = _notice;
+    final pendingTo = c.pendingTo;
     return [
+      if (pendingTo != null)
+        TimerRequestLine(
+          key: const Key('room.timerLine'),
+          to: pendingTo,
+          fromMe: c.pendingFromMe,
+          peerName: c.room?.name ?? '',
+          onAccept: _timerActing
+              ? null
+              : () => unawaited(_timerLineAction(c.acceptTimer)),
+          onDecline: _timerActing
+              ? null
+              : () => unawaited(_timerLineAction(c.declineTimer)),
+          onCancel: _timerActing
+              ? null
+              : () => unawaited(_timerLineAction(c.cancelTimer)),
+        ),
       if (notice != null)
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: AppSpace.screenH),
           child: SystemLine(
-            notice == _Notice.tooLong
-                ? l10n.roomTooLong
-                : l10n.roomSendUnavailable,
+            switch (notice) {
+              _Notice.tooLong => l10n.roomTooLong,
+              _Notice.unavailable => l10n.roomSendUnavailable,
+              _Notice.timerFailed => l10n.timerFailed,
+            },
             key: const Key('room.notice'),
             style: AppText.error,
             vertical: AppSpace.s4,
