@@ -81,7 +81,9 @@ func newServer(handler http.Handler, errorLog *log.Logger) *http.Server {
 		ReadTimeout:       30 * time.Second,
 		WriteTimeout:      60 * time.Second,
 		IdleTimeout:       120 * time.Second,
-		MaxHeaderBytes:    16 << 10, // 16KiB
+		// 16KiB. Go 가 4KiB 여유를 더해 실제 한도는 약 20KiB 이고, 넘으면 Go 가 직접 431 을 보낸다
+		// (이처럼 처리 함수까지 오지 않는 응답에는 공통 헤더가 없다 — PROTOCOL 3.1 예외).
+		MaxHeaderBytes: 16 << 10,
 		// Go 가 내부 오류를 찍는 곳. 요청 처리 중 panic 은 api 쪽에서 먼저 받아
 		// 상대 IP 가 찍히지 않게 한다.
 		ErrorLog: errorLog,
