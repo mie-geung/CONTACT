@@ -325,7 +325,7 @@ class AppLocalizationsKo extends AppLocalizations {
   String get defaultTimerTitle => '새 대화 기본 시간';
 
   @override
-  String get defaultTimerNote => '앞으로 새로 연결하는 대화에 적용돼요.';
+  String get defaultTimerNote => '내 QR·초대 링크로 새로 연결하는 대화에 적용돼요.';
 
   @override
   String get defaultTimerSaveFailed => '저장하지 못했어요. 다시 시도해 주세요.';

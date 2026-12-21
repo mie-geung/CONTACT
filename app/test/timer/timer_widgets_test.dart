@@ -1,5 +1,7 @@
 // 시간 바꾸기 화면(S8) 위젯 시험: 시트(화면 8), 요청 작은 한 줄, 방 머리 링 누르기, 새 대화 기본 시간 화면.
 
+import 'dart:async';
+
 import 'package:contact/src/features/room/chat_service.dart';
 import 'package:contact/src/features/room/room_screen.dart';
 import 'package:contact/src/features/settings/default_timer_screen.dart';
@@ -34,6 +36,23 @@ class _MemStore implements DefaultTimerStore {
   Future<void> save(int ttl) async {
     if (fail) throw StateError('x');
     saved.add(ttl);
+    value = ttl;
+  }
+}
+
+// 저장마다 문을 열어야 끝나는 저장소(빠르게 두 번 고르기 시험).
+class _GatedStore implements DefaultTimerStore {
+  int value = 86400;
+  final List<Completer<void>> gates = [];
+
+  @override
+  Future<int> load() async => value;
+
+  @override
+  Future<void> save(int ttl) async {
+    final g = Completer<void>();
+    gates.add(g);
+    await g.future;
     value = ttl;
   }
 }
@@ -294,6 +313,125 @@ void main() {
       expect(_k('room.timerLine'), findsNothing);
     });
 
+    testWidgets('ring_has_screen_reader_label', (tester) async {
+      final handle = tester.ensureSemantics();
+      h.chat.addRoom(summary('r', 'Mia'));
+      await open(tester);
+      expect(
+        find.bySemanticsLabel(RegExp('Change disappearing time')),
+        findsOneWidget,
+      );
+      handle.dispose();
+    });
+
+    testWidgets('request_line_failure_shows_notice', (tester) async {
+      final exp = h.chat.nowMs + 3600 * 1000;
+      h.chat.addRoom(
+        summary('r', 'Mia', pendingTo: 3600, pendingExpiresAt: exp),
+      );
+      h.chat.timerResult = TimerResult.unavailable;
+      await open(tester);
+      await tester.tap(_k('timer.line.accept'));
+      await tester.pump();
+      await tester.pump();
+      expect(find.text("Couldn't send. Try again."), findsOneWidget);
+      // 다시 눌러 보내지면 한 줄이 사라진다.
+      h.chat.timerResult = TimerResult.queued;
+      await tester.tap(_k('timer.line.decline'));
+      await tester.pump();
+      await tester.pump();
+      expect(find.text("Couldn't send. Try again."), findsNothing);
+      expect(h.chat.timerCalls, ['accept', 'decline']);
+    });
+
+    testWidgets('request_line_buttons_off_while_sending', (tester) async {
+      final exp = h.chat.nowMs + 3600 * 1000;
+      h.chat.addRoom(
+        summary('r', 'Mia', pendingTo: 3600, pendingExpiresAt: exp),
+      );
+      final gate = Completer<void>();
+      h.chat.timerGate = gate;
+      await open(tester);
+      await tester.tap(_k('timer.line.accept'));
+      await tester.pump();
+      await tester.tap(_k('timer.line.accept'));
+      await tester.tap(_k('timer.line.decline'));
+      await tester.pump();
+      expect(h.chat.timerCalls, ['accept'], reason: '보내는 동안 버튼이 꺼짐');
+      gate.complete();
+      await tester.pumpAndSettle();
+    });
+
+    testWidgets('sheet_follows_room_changes', (tester) async {
+      h.chat.addRoom(summary('r', 'Mia'));
+      await open(tester);
+      await tester.tap(_k('room.timer'));
+      await tester.pumpAndSettle();
+      await tester.tap(_k('timer.option.3600'));
+      await tester.pump();
+      // 열어 둔 사이 상대가 1시간 요청을 보내고, 그다음 수락으로 방 시간이 1시간이 됨.
+      h.chat.replaceRoom(
+        summary(
+          'r',
+          'Mia',
+          pendingTo: 604800,
+          pendingExpiresAt: h.chat.nowMs + 86400 * 1000,
+        ),
+      );
+      h.chat.emit('r');
+      await tester.pumpAndSettle();
+      expect(
+        find.text('A change is already waiting for an answer.'),
+        findsOneWidget,
+      );
+      h.chat.replaceRoom(summary('r', 'Mia', roomTtl: 3600));
+      h.chat.emit('r');
+      await tester.pumpAndSettle();
+      expect(_k('timer.current.3600'), findsOneWidget, reason: '"지금"이 따라감');
+      expect(
+        find.text('A change is already waiting for an answer.'),
+        findsNothing,
+      );
+      expect(
+        tester.widget<PrimaryButton>(_k('timer.send')).enabled,
+        isFalse,
+        reason: '고른 값이 새 "지금"이 되어 고른 것을 지움',
+      );
+      // 더 보낼 수 없게 되면 시트가 닫힌다.
+      h.chat.replaceRoom(summary('r', 'Mia', roomTtl: 3600, peerGone: true));
+      h.chat.emit('r');
+      await tester.pumpAndSettle();
+      expect(find.byType(TimerSheet), findsNothing);
+    });
+
+    testWidgets('sheet_same_result_clears_pick', (tester) async {
+      h.chat.addRoom(summary('r', 'Mia'));
+      h.chat.timerResult = TimerResult.same;
+      await open(tester);
+      await tester.tap(_k('room.timer'));
+      await tester.pumpAndSettle();
+      await tester.tap(_k('timer.option.3600'));
+      await tester.pump();
+      await tester.tap(_k('timer.send'));
+      await tester.pumpAndSettle();
+      expect(find.byType(TimerSheet), findsOneWidget);
+      expect(find.text("Couldn't send. Try again."), findsNothing);
+      expect(tester.widget<PrimaryButton>(_k('timer.send')).enabled, isFalse);
+    });
+
+    testWidgets('sheet_closes_on_recipient_gone', (tester) async {
+      h.chat.addRoom(summary('r', 'Mia'));
+      h.chat.timerResult = TimerResult.recipientGone;
+      await open(tester);
+      await tester.tap(_k('room.timer'));
+      await tester.pumpAndSettle();
+      await tester.tap(_k('timer.option.3600'));
+      await tester.pump();
+      await tester.tap(_k('timer.send'));
+      await tester.pumpAndSettle();
+      expect(find.byType(TimerSheet), findsNothing);
+    });
+
     testWidgets('pending_line_disappears_at_expiry', (tester) async {
       final exp = h.chat.nowMs + 90 * 1000;
       h.chat.addRoom(
@@ -335,6 +473,49 @@ void main() {
   });
 
   group('새 대화 기본 시간', () {
+    testWidgets('default_timer_rapid_picks_failure_shows_stored', (
+      tester,
+    ) async {
+      final store = _GatedStore();
+      await tester.pumpWidget(
+        _app(DefaultTimerScreen(store: store), locale: const Locale('ko')),
+      );
+      await tester.pumpAndSettle();
+      // 가(7일) → 나(1시간)를 빠르게. 가의 저장이 늦게 실패하고 나는 성공.
+      await tester.tap(_k('defaultTimer.option.604800'));
+      await tester.pump();
+      await tester.tap(_k('defaultTimer.option.3600'));
+      await tester.pump();
+      store.gates.first.completeError(StateError('x'));
+      await tester.pump();
+      await tester.pump();
+      store.gates.last.complete();
+      await tester.pumpAndSettle();
+      expect(store.value, 3600);
+      expect(
+        find.descendant(
+          of: _k('defaultTimer.option.3600'),
+          matching: _k('defaultTimer.check'),
+        ),
+        findsOneWidget,
+        reason: '늦게 실패한 앞 저장이 화면을 되돌리지 않음',
+      );
+      expect(find.text('저장하지 못했어요. 다시 시도해 주세요.'), findsNothing);
+      // 마지막 저장이 실패하면 실제로 저장된 값(1시간)을 다시 읽어 보인다.
+      await tester.tap(_k('defaultTimer.option.86400'));
+      await tester.pump();
+      store.gates.last.completeError(StateError('x'));
+      await tester.pumpAndSettle();
+      expect(find.text('저장하지 못했어요. 다시 시도해 주세요.'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: _k('defaultTimer.option.3600'),
+          matching: _k('defaultTimer.check'),
+        ),
+        findsOneWidget,
+      );
+    });
+
     testWidgets('default_timer_screen_saves', (tester) async {
       final store = _MemStore();
       await tester.pumpWidget(
@@ -342,7 +523,7 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(find.text('새 대화 기본 시간'), findsOneWidget);
-      expect(find.text('앞으로 새로 연결하는 대화에 적용돼요.'), findsOneWidget);
+      expect(find.text('내 QR·초대 링크로 새로 연결하는 대화에 적용돼요.'), findsOneWidget);
       expect(
         find.descendant(
           of: _k('defaultTimer.option.86400'),

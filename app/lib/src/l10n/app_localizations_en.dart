@@ -332,7 +332,8 @@ class AppLocalizationsEn extends AppLocalizations {
   String get defaultTimerTitle => 'Default time for new chats';
 
   @override
-  String get defaultTimerNote => 'Applies to chats you start from now on.';
+  String get defaultTimerNote =>
+      'Applies to new chats started from your QR or invite link.';
 
   @override
   String get defaultTimerSaveFailed => 'Couldn\'t save. Try again.';

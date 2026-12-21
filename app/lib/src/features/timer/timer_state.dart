@@ -321,7 +321,9 @@ TimerStep receiveRequest(
   return TimerStep(r.withPending(theirs), changed: true);
 }
 
-/// 수락 받기: `req`·`to` 가 내 요청(보이는 것 또는 숨은 것)과 같을 때만 `ttl = to`, `ep = max(지금, 받은 ep)`.
+/// 수락 받기: `req`·`to` 가 내 요청(보이는 것 또는 숨은 것)과 같을 때만 `ttl = to`. 판(`ep`)은
+/// `max(지금, min(받은 ep, 지금 + 1))` — 한 번의 수락으로 판은 많아야 1 오른다. 상대가 아주 큰 `ep`(예: u32
+/// 끝값)를 보내 내 다음 수락의 `ep + 1` 이 넘쳐 그 방에서 더는 수락할 수 없게 되는 일을 막는다(S8 넓은 검정 10번).
 TimerStep receiveAccept(
   TimerRoom room, {
   required String req,
@@ -334,8 +336,9 @@ TimerStep receiveAccept(
   if (p == null || !p.fromMe || p.req != req || p.to != to) {
     return TimerStep(r);
   }
+  final capped = ep > r.ep + 1 ? r.ep + 1 : ep;
   return TimerStep(
-    TimerRoom(ttl: to, ep: ep > r.ep ? ep : r.ep),
+    TimerRoom(ttl: to, ep: capped > r.ep ? capped : r.ep),
     changed: true,
   );
 }
@@ -364,11 +367,17 @@ TimerStep receiveCancel(
   return TimerStep(r.withPending(null), changed: true);
 }
 
-/// 지우기 신호(`delete`)의 ttl(초): 허용 값 중 대상의 남은 시간([remainingMs]) 이상인 가장 작은 것, 최대 7일
-/// (S6a 넓은 검정 13번 → S8). 방 시간이 줄어든 뒤에도 지우기 신호가 대상보다 먼저 서버에서 사라지지 않게.
-int deleteTtlFor(int remainingMs) {
-  for (final t in timerTtls) {
-    if (t * 1000 >= remainingMs) return t;
-  }
-  return timerTtls.last;
-}
+/// 방 시간(초) → 화면 글(arb select)의 값. 시트·요청 줄·방 머리·설정이 함께 쓴다(S8 넓은 검정 13번).
+String ttlKey(int ttl) => switch (ttl) {
+  3600 => 'hour',
+  604800 => 'week',
+  _ => 'day',
+};
+
+/// 지우기 신호(`delete`)의 ttl(초) = **대상 메시지의 ttl**([targetTtl]). 모르거나 이상한 값이면 가장 긴 7일.
+/// 지우기는 같은 방 순서상 대상보다 늦게 서버에 올라가므로, 같은 ttl 이면 서버에서 늘 대상보다 늦게(또는 같이)
+/// 사라진다 — 대상이 늦게 올라갔어도, 방 시간을 줄인 뒤에도(S6a 넓은 검정 13번 → S8 넓은 검정 2번).
+int deleteTtlFor(int? targetTtl) =>
+    targetTtl != null && timerTtls.contains(targetTtl)
+    ? targetTtl
+    : timerTtls.last;

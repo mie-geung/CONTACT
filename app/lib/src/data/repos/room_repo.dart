@@ -176,6 +176,26 @@ class RoomRepo {
     );
   }
 
+  /// 내 요청(보이는 것·숨은 것, 요청 ID [req])이 아직 살아 있으면 만료를 [expiresAt] 으로 **늘린다**(줄이지 않음).
+  /// 요청 봉투가 서버에 늦게 올라갔을 때 받는 쪽 요청 줄과 만료를 맞추려고 보내기 담당이 부른다(S8 넓은 검정 1번).
+  /// 바꿨으면 true.
+  Future<bool> extendMyPending(
+    String id,
+    String req,
+    int expiresAt, {
+    DatabaseExecutor? ex,
+  }) async {
+    final n = await (ex ?? _s.db).update(
+      'rooms',
+      {'pending_expires_at': expiresAt},
+      where:
+          'id = ? AND pending_req = ? AND pending_from_me IN (1, 2) '
+          'AND pending_expires_at > ? AND pending_expires_at < ?',
+      whereArgs: [id, req, _s.nowMs(), expiresAt],
+    );
+    return n > 0;
+  }
+
   Future<void> clearPending(String id, {DatabaseExecutor? ex}) async {
     await (ex ?? _s.db).update(
       'rooms',

@@ -21,6 +21,7 @@ import '../../ui/widgets/remaining_ring.dart';
 import '../pairing/pairing_scope.dart';
 import '../timer/timer_request_line.dart';
 import '../timer/timer_sheet.dart';
+import '../timer/timer_state.dart' show ttlKey;
 import 'chat_service.dart';
 import 'composer.dart';
 import 'delete_menu.dart';
@@ -29,15 +30,10 @@ import 'room_controller.dart';
 import 'system_line.dart';
 import 'time_label.dart';
 
-/// 방 시간(초) → arb select 값.
-String ttlKey(int ttl) => switch (ttl) {
-  3600 => 'hour',
-  604800 => 'week',
-  _ => 'day',
-};
+export '../timer/timer_state.dart' show ttlKey;
 
 /// 입력 줄 위 안내 한 줄의 종류.
-enum _Notice { tooLong, unavailable }
+enum _Notice { tooLong, unavailable, timerFailed }
 
 class RoomScreen extends StatefulWidget {
   const RoomScreen({super.key, required this.roomId});
@@ -438,8 +434,10 @@ class _RoomScreenState extends State<RoomScreen> with WidgetsBindingObserver {
   Widget _ringButton(AppLocalizations l10n, {required Widget child}) {
     final c = _c;
     final can = c != null && c.loaded && c.room != null && !c.peerGone;
+    // 화면 읽기: 누를 수 있으면 "버튼, 사라지는 시간 바꾸기"(링 남은 시간이 있으면 함께, S8 넓은 검정 11번).
     return Semantics(
       button: can,
+      label: can ? l10n.timerSheetTitle : null,
       onTapHint: can ? l10n.timerSheetTitle : null,
       child: GestureDetector(
         key: const Key('room.timer'),
@@ -453,13 +451,43 @@ class _RoomScreenState extends State<RoomScreen> with WidgetsBindingObserver {
   Future<void> _openTimerSheet(RoomController c) async {
     final room = c.room;
     if (room == null) return;
+    // 시트는 방 상태를 따라간다: 열어 둔 사이 상대 수락·요청이 오면 "지금"·막힘이 바로 바뀐다(S8 넓은 검정 7번).
+    // 더 보낼 수 없게 되면 시트를 닫는다(방에 "더 보낼 수 없어요" 한 줄이 보임).
     await showTimerSheet(
       context,
       peerName: room.name,
-      currentTtl: c.roomTtl,
-      busy: c.pendingTo != null,
+      watch: c,
+      currentTtl: () => c.roomTtl,
+      busy: () => c.pendingTo != null,
+      closed: () => !c.loaded || c.room == null || c.peerGone,
       onRequest: c.requestTimer,
     );
+  }
+
+  // 요청 줄의 [수락]·[거절]·[취소]: 보내는 동안 버튼을 끄고, 보내지 못했으면(세션 없음·저장 실패) 입력 줄 위에
+  // 안내 한 줄(S8 넓은 검정 6번). 그사이 요청이 사라졌거나(noRequest) 더 보낼 수 없게 됐으면 다시 읽은 화면이
+  // 그대로 알려 주므로 따로 쓰지 않는다.
+  bool _timerActing = false;
+
+  Future<void> _timerLineAction(Future<TimerResult> Function() action) async {
+    if (_timerActing) return;
+    setState(() => _timerActing = true);
+    TimerResult r;
+    try {
+      r = await action();
+    } catch (_) {
+      r = TimerResult.unavailable;
+    }
+    if (!mounted) return;
+    setState(() {
+      _timerActing = false;
+      if (r == TimerResult.unavailable) {
+        _notice = _Notice.timerFailed;
+        _noticeFor = _text.text;
+      } else if (_notice == _Notice.timerFailed) {
+        _notice = null;
+      }
+    });
   }
 
   Widget _body(
@@ -634,17 +662,25 @@ class _RoomScreenState extends State<RoomScreen> with WidgetsBindingObserver {
           to: pendingTo,
           fromMe: c.pendingFromMe,
           peerName: c.room?.name ?? '',
-          onAccept: () => unawaited(c.acceptTimer()),
-          onDecline: () => unawaited(c.declineTimer()),
-          onCancel: () => unawaited(c.cancelTimer()),
+          onAccept: _timerActing
+              ? null
+              : () => unawaited(_timerLineAction(c.acceptTimer)),
+          onDecline: _timerActing
+              ? null
+              : () => unawaited(_timerLineAction(c.declineTimer)),
+          onCancel: _timerActing
+              ? null
+              : () => unawaited(_timerLineAction(c.cancelTimer)),
         ),
       if (notice != null)
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: AppSpace.screenH),
           child: SystemLine(
-            notice == _Notice.tooLong
-                ? l10n.roomTooLong
-                : l10n.roomSendUnavailable,
+            switch (notice) {
+              _Notice.tooLong => l10n.roomTooLong,
+              _Notice.unavailable => l10n.roomSendUnavailable,
+              _Notice.timerFailed => l10n.timerFailed,
+            },
             key: const Key('room.notice'),
             style: AppText.error,
             vertical: AppSpace.s4,

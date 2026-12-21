@@ -405,7 +405,7 @@
   "@defaultTimerTitle": {
     "description": "새 대화 기본 시간 화면 제목(설정 행 이름과 같음, 화면은 제안)."
   },
-  "defaultTimerNote": "Applies to chats you start from now on.",
+  "defaultTimerNote": "Applies to new chats started from your QR or invite link.",
   "@defaultTimerNote": {
     "description": "새 대화 기본 시간 화면 아래 회색 한 줄(제안)."
   },

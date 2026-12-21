@@ -337,6 +337,176 @@ void main() {
     );
   });
 
+  // S8 넓은 검정 1번(R1): 요청 봉투가 늦게 올라가도 요청한 쪽 요청 만료가 서버가 받은 때 + ttl 로 늘어나,
+  // 받는 쪽 줄과 같은 때 사라진다. 그 사이 수락하면 두 기기가 같은 시간.
+  test('request_expiry_extends_from_upload_time', () async {
+    final p = await pair(net, ttl: hour);
+    for (var i = 0; i < 200; i++) {
+      net.server.sendFailures.add((503, 'internal'));
+    }
+    final pressed = p.a.boot.storage.nowMs();
+    expect(await p.chatA.requestTimer(p.roomA, day), TimerResult.queued);
+    await settle(p.a);
+    expect(
+      (await roomOf(p.a, p.roomA)).pending!.expiresAt,
+      pressed + hour * 1000,
+    );
+    net.advance(const Duration(minutes: 50));
+    net.server.sendFailures.clear();
+    await settle(p.a); // 50분 늦게 올라감
+    final uploaded = net.server.inboxOf(p.b.id).single.serverTs;
+    final mine = (await roomOf(p.a, p.roomA)).pending!;
+    expect(mine.expiresAt, uploaded + hour * 1000, reason: '서버가 받은 때 + ttl');
+    await fetchAll(p.b);
+    final theirs = (await roomOf(p.b, p.roomB)).pending!;
+    expect(theirs.expiresAt, mine.expiresAt, reason: '두 기기 요청 만료가 같음');
+    net.advance(const Duration(minutes: 20)); // 누른 때부터는 70분, 올라간 때부터는 20분
+    expect(
+      (await p.chatA.chat(p.roomA))!.pendingTo,
+      day,
+      reason: 'A 에도 아직 살아 있음',
+    );
+    expect(await p.chatB.acceptTimer(p.roomB), TimerResult.queued);
+    await settle(p.b);
+    await fetchAll(p.a);
+    final ra = await roomOf(p.a, p.roomA);
+    final rb = await roomOf(p.b, p.roomB);
+    expect(rb.ttl, day);
+    expect(ra.ttl, day, reason: '두 기기 같은 시간');
+    expect(ra.ep, rb.ep);
+  });
+
+  test('request_expiry_extends_hidden_too', () async {
+    // 늦게 올라가는 동안 취소해 숨은 요청이 되어도, 올라간 때로 늘어나 늦게 온 수락을 받는다.
+    final p = await pair(net, ttl: hour);
+    for (var i = 0; i < 200; i++) {
+      net.server.sendFailures.add((503, 'internal'));
+    }
+    await p.chatA.requestTimer(p.roomA, day);
+    await settle(p.a);
+    net.advance(const Duration(minutes: 50));
+    net.server.sendFailures.clear();
+    await settle(p.a);
+    await fetchAll(p.b);
+    expect(await p.chatB.acceptTimer(p.roomB), TimerResult.queued);
+    await settle(p.b);
+    expect(await p.chatA.cancelTimer(p.roomA), TimerResult.queued);
+    await settle(p.a);
+    net.advance(const Duration(minutes: 20));
+    expect((await roomOf(p.a, p.roomA)).hiddenPending, isNotNull);
+    await fetchAll(p.a);
+    await fetchAll(p.b);
+    expect((await roomOf(p.a, p.roomA)).ttl, day);
+    expect((await roomOf(p.b, p.roomB)).ttl, day);
+  });
+
+  // S8 넓은 검정 2번(R3): 대상 글이 늦게 올라간 뒤 지워도 지우기 봉투가 서버에서 대상보다 먼저 사라지지 않는다.
+  test('delete_ttl_covers_late_uploaded_target', () async {
+    final p = await pair(net, ttl: week);
+    for (var i = 0; i < 400; i++) {
+      net.server.sendFailures.add((503, 'internal'));
+    }
+    await p.chatB.sendText(p.roomB, '늦게 올라가는 글');
+    await settle(p.b);
+    net.advance(const Duration(hours: 3));
+    net.server.sendFailures.clear();
+    await settle(p.b);
+    final target = (await p.chatB.messages(p.roomB)).single;
+    final targetEnv = net.server.inboxOf(p.a.id).single;
+    net.advance(const Duration(days: 5, hours: 21, minutes: 30));
+    expect(await p.chatB.deleteForEveryone(target.id), DeleteResult.everyone);
+    await settle(p.b);
+    final delEnv = net.server.inboxOf(p.a.id).last;
+    expect(delEnv.expiresAt, greaterThanOrEqualTo(targetEnv.expiresAt));
+    // A 가 대상 만료 직전에 받아도 글이 지워진다.
+    net.advance(const Duration(hours: 1));
+    await fetchAll(p.a);
+    expect(await p.chatA.messages(p.roomA), isEmpty);
+  });
+
+  // S8 넓은 검정 3번: 수락을 누른 뒤 저장 전에 상대 취소가 도착하면(트랜잭션 안 다시 읽기) 아무것도 바꾸지 않는다.
+  test('accept_after_cancel_arrived_does_nothing', () async {
+    final p = await pair(net);
+    await p.chatA.requestTimer(p.roomA, hour);
+    await settle(p.a);
+    await fetchAll(p.b);
+    await p.chatA.cancelTimer(p.roomA);
+    await settle(p.a);
+    final svcB = p.chatB as StorageChatService;
+    var hooked = 0;
+    svcB.debugBeforeTimerSave = () async {
+      hooked++;
+      await p.b.fetch(); // 첫 판단 뒤, 저장 전에 취소가 도착
+    };
+    final before = await roomOf(p.b, p.roomB);
+    expect(before.pending, isNotNull);
+    final outboxBefore = (await p.b.boot.storage.outbox.all()).length;
+    expect(await p.chatB.acceptTimer(p.roomB), TimerResult.noRequest);
+    expect(hooked, 1);
+    svcB.debugBeforeTimerSave = null;
+    final after = await roomOf(p.b, p.roomB);
+    expect(after.ttl, day);
+    expect(after.ep, 0);
+    expect(after.pending, isNull);
+    expect(
+      (await p.b.boot.storage.outbox.all()).length,
+      outboxBefore,
+      reason: '수락 신호를 넣지 않음',
+    );
+    await settle(p.b);
+    await fetchAll(p.a);
+    final ra = await roomOf(p.a, p.roomA);
+    expect(ra.ttl, day);
+    expect(ra.ep, 0);
+  });
+
+  test('request_raced_by_incoming_request_busy', () async {
+    final p = await pair(net);
+    await p.chatA.sendText(p.roomA, '안녕');
+    await settle(p.a);
+    await fetchAll(p.b);
+    await p.chatA.requestTimer(p.roomA, hour);
+    await settle(p.a);
+    final svcB = p.chatB as StorageChatService;
+    svcB.debugBeforeTimerSave = () => p.b.fetch();
+    expect(await p.chatB.requestTimer(p.roomB, week), TimerResult.busy);
+    svcB.debugBeforeTimerSave = null;
+    final rb = await roomOf(p.b, p.roomB);
+    expect(rb.pending!.fromMe, isFalse, reason: '받은 요청만 남음');
+    expect(rb.pending!.to, hour);
+  });
+
+  test('decline_raced_by_cancel_no_request', () async {
+    final p = await pair(net);
+    await p.chatA.requestTimer(p.roomA, hour);
+    await settle(p.a);
+    await fetchAll(p.b);
+    await p.chatA.cancelTimer(p.roomA);
+    await settle(p.a);
+    final svcB = p.chatB as StorageChatService;
+    svcB.debugBeforeTimerSave = () => p.b.fetch();
+    expect(await p.chatB.declineTimer(p.roomB), TimerResult.noRequest);
+    svcB.debugBeforeTimerSave = null;
+    expect((await roomOf(p.b, p.roomB)).pending, isNull);
+  });
+
+  test('cancel_raced_by_accept_no_request', () async {
+    final p = await pair(net);
+    await p.chatA.requestTimer(p.roomA, hour);
+    await settle(p.a);
+    await fetchAll(p.b);
+    await p.chatB.acceptTimer(p.roomB);
+    await settle(p.b);
+    final svcA = p.chatA as StorageChatService;
+    svcA.debugBeforeTimerSave = () => p.a.fetch();
+    expect(await p.chatA.cancelTimer(p.roomA), TimerResult.noRequest);
+    svcA.debugBeforeTimerSave = null;
+    final ra = await roomOf(p.a, p.roomA);
+    expect(ra.ttl, hour, reason: '수락이 먼저 적용됨');
+    expect(ra.pending, isNull);
+    expect(ra.hiddenPending, isNull);
+  });
+
   test('timer_signals_not_logged_as_messages', () async {
     final p = await pair(net);
     await p.chatA.requestTimer(p.roomA, hour);

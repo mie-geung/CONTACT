@@ -5,6 +5,8 @@
 // 지금 것은 아래 "지금", 누를 수 없음) · 강조 버튼 "변경 요청 보내기".
 // 처음에는 아무것도 고르지 않아 버튼이 꺼져 있다(제안). 답을 기다리는 요청이 있으면 버튼이 꺼지고 그 위에 이유
 // 한 줄(제안). 보내기에 성공하면 시트가 닫히고, 방에는 보낸 요청 작은 한 줄이 보인다.
+// 열어 둔 사이 방 상태가 바뀌면(상대 수락·요청, 더 보낼 수 없음) 시트가 따라 바뀐다(S8 넓은 검정 7번): "지금"이
+// 옮겨 가고, 고른 값이 새 "지금"이 되면 고른 것을 지우며, 더 보낼 수 없게 되면 닫힌다.
 
 import 'dart:async';
 
@@ -16,19 +18,15 @@ import '../../ui/widgets/primary_button.dart';
 import '../room/chat_service.dart';
 import 'timer_state.dart';
 
-/// 방 시간(초) → arb select 값.
-String timerKey(int ttl) => switch (ttl) {
-  3600 => 'hour',
-  604800 => 'week',
-  _ => 'day',
-};
-
-/// 시트를 띄운다. [onRequest] 는 고른 시간으로 요청을 보낸다.
+/// 시트를 띄운다. [watch] 가 바뀔 때마다 [currentTtl]·[busy]·[closed] 를 다시 읽는다. [onRequest] 는 고른 시간으로
+/// 요청을 보낸다.
 Future<void> showTimerSheet(
   BuildContext context, {
   required String peerName,
-  required int currentTtl,
-  required bool busy,
+  required Listenable watch,
+  required ValueGetter<int> currentTtl,
+  required ValueGetter<bool> busy,
+  required ValueGetter<bool> closed,
   required Future<TimerResult> Function(int to) onRequest,
 }) {
   return showModalBottomSheet<void>(
@@ -41,11 +39,15 @@ Future<void> showTimerSheet(
         top: Radius.circular(AppShape.sheetTopRadius),
       ),
     ),
-    builder: (_) => TimerSheet(
-      peerName: peerName,
-      currentTtl: currentTtl,
-      busy: busy,
-      onRequest: onRequest,
+    builder: (_) => ListenableBuilder(
+      listenable: watch,
+      builder: (_, _) => TimerSheet(
+        peerName: peerName,
+        currentTtl: currentTtl(),
+        busy: busy(),
+        closed: closed(),
+        onRequest: onRequest,
+      ),
     ),
   );
 }
@@ -57,6 +59,7 @@ class TimerSheet extends StatefulWidget {
     required this.currentTtl,
     required this.busy,
     required this.onRequest,
+    this.closed = false,
   });
 
   final String peerName;
@@ -65,6 +68,9 @@ class TimerSheet extends StatefulWidget {
   /// 답을 기다리는 요청이 있음(버튼 꺼짐 + 이유 한 줄).
   final bool busy;
   final Future<TimerResult> Function(int to) onRequest;
+
+  /// 더 보낼 수 없게 됨(방이 사라짐·상대가 서버에서 사라짐) — 시트를 닫는다.
+  final bool closed;
 
   @override
   State<TimerSheet> createState() => _TimerSheetState();
@@ -79,6 +85,32 @@ class _TimerSheetState extends State<TimerSheet> {
 
   bool get _busy => widget.busy || _line == _Line.busy;
 
+  @override
+  void initState() {
+    super.initState();
+    if (widget.closed) _closeLater();
+  }
+
+  @override
+  void didUpdateWidget(TimerSheet old) {
+    super.didUpdateWidget(old);
+    // 고른 값이 새 "지금"이 됐으면 고른 것을 지운다(보내도 "같음"이라 안 되므로).
+    if (_picked == widget.currentTtl) _picked = null;
+    // 막힘이 풀렸으면(상대가 요청을 거두거나 답함) "기다리는 요청" 한 줄도 지운다.
+    if (!widget.busy && old.busy && _line == _Line.busy) _line = null;
+    if (widget.closed && !old.closed) _closeLater();
+  }
+
+  bool _closing = false;
+
+  void _closeLater() {
+    if (_closing) return;
+    _closing = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) Navigator.of(context).pop();
+    });
+  }
+
   Future<void> _send() async {
     final to = _picked;
     if (to == null || _sending || _busy) return;
@@ -89,15 +121,35 @@ class _TimerSheetState extends State<TimerSheet> {
     } catch (_) {
       r = TimerResult.unavailable;
     }
-    if (!mounted) return;
-    if (r == TimerResult.queued) {
-      Navigator.of(context).pop();
-      return;
+    if (!mounted || _closing) return;
+    switch (r) {
+      case TimerResult.queued:
+        _closing = true;
+        Navigator.of(context).pop();
+        return;
+      case TimerResult.recipientGone:
+        // 방에 "더 보낼 수 없어요" 한 줄이 보인다: 시트를 닫는다("다시 시도"는 소용없음).
+        _closing = true;
+        Navigator.of(context).pop();
+        return;
+      case TimerResult.same:
+        // 그사이 방 시간이 고른 값으로 바뀜: 고른 것을 지운다(곧 "지금" 표시가 옮겨 감).
+        setState(() {
+          _sending = false;
+          _picked = null;
+          _line = null;
+        });
+      case TimerResult.busy:
+        setState(() {
+          _sending = false;
+          _line = _Line.busy;
+        });
+      case TimerResult.noRequest || TimerResult.unavailable:
+        setState(() {
+          _sending = false;
+          _line = _Line.failed;
+        });
     }
-    setState(() {
-      _sending = false;
-      _line = r == TimerResult.busy ? _Line.busy : _Line.failed;
-    });
   }
 
   @override
@@ -197,7 +249,7 @@ class _TimerSheetState extends State<TimerSheet> {
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
               Text(
-                l10n.timerOption(timerKey(ttl)),
+                l10n.timerOption(ttlKey(ttl)),
                 textAlign: TextAlign.center,
                 style: AppText.bodyStrong.copyWith(color: color),
               ),

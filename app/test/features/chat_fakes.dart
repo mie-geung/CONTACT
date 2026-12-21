@@ -51,6 +51,16 @@ class FakeChatService implements ChatService {
   /// 시간 바꾸기 결과(S8).
   TimerResult timerResult = TimerResult.queued;
 
+  /// 시간 바꾸기를 붙잡는 문(열릴 때까지 기다림, S8 넓은 검정 6번 시험).
+  Completer<void>? timerGate;
+
+  Future<TimerResult> _timer(String call) async {
+    timerCalls.add(call);
+    final gate = timerGate;
+    if (gate != null) await gate.future;
+    return timerResult;
+  }
+
   /// 이 값이 있으면 `chats()` 가 이것을 던진다(목록 읽기 실패 시험).
   Object? chatsError;
 
@@ -105,26 +115,22 @@ class FakeChatService implements ChatService {
 
   @override
   Future<TimerResult> requestTimer(String roomId, int to) async {
-    timerCalls.add('request:$to');
-    return timerResult;
+    return _timer('request:$to');
   }
 
   @override
   Future<TimerResult> acceptTimer(String roomId) async {
-    timerCalls.add('accept');
-    return timerResult;
+    return _timer('accept');
   }
 
   @override
   Future<TimerResult> declineTimer(String roomId) async {
-    timerCalls.add('decline');
-    return timerResult;
+    return _timer('decline');
   }
 
   @override
   Future<TimerResult> cancelTimer(String roomId) async {
-    timerCalls.add('cancel');
-    return timerResult;
+    return _timer('cancel');
   }
 
   @override

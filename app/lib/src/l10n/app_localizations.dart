@@ -587,7 +587,7 @@ abstract class AppLocalizations {
   /// 새 대화 기본 시간 화면 아래 회색 한 줄(제안).
   ///
   /// In en, this message translates to:
-  /// **'Applies to chats you start from now on.'**
+  /// **'Applies to new chats started from your QR or invite link.'**
   String get defaultTimerNote;
 
   /// 새 대화 기본 시간을 저장하지 못했을 때 한 줄(제안).

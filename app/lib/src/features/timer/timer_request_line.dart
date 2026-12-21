@@ -9,7 +9,7 @@ import 'package:flutter/material.dart';
 
 import '../../l10n/app_localizations.dart';
 import '../../ui/tokens.dart';
-import 'timer_sheet.dart' show timerKey;
+import 'timer_state.dart' show ttlKey;
 
 /// 알약 바탕을 줄 높이에서 위아래로 덜어 내는 양(줄 48 → 알약 30).
 const double _pillInset = 9;
@@ -38,7 +38,7 @@ class TimerRequestLine extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
-    final key = timerKey(to);
+    final key = ttlKey(to);
     final text = fromMe
         ? l10n.timerSent(key)
         : l10n.timerReceived(peerName, key);

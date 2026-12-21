@@ -17,7 +17,8 @@
 // - 방 시간 바꾸기(S8, PROTOCOL 10장): 요청·수락·거절·취소는 상태 기계(`timer/timer_state.dart`)로 정하고, 신호
 //   암호화·저장과 **같은 트랜잭션**에서 방을 다시 읽어 같은 결론일 때만 새 상태를 쓴다(그사이 상대 신호가 오면
 //   아무것도 바꾸지 않음). 동시 요청에서 진 쪽 취소 신호는 받기 저장이 끝난 뒤([RoomChange.lostTimerReq]) 보낸다.
-//   지우기 신호 ttl = 대상의 남은 시간을 덮는 가장 작은 허용 값(S6a 넓은 검정 13번).
+//   요청 봉투의 payload `id` 는 요청 ID(`req`)와 같게 둔다 — 보내기 담당이 서버가 받은 때로 내 요청 만료를 늘릴 때
+//   봉투와 요청을 잇는 데 쓴다(S8 넓은 검정 1번). 지우기 신호 ttl = 대상 메시지의 ttl(S8 넓은 검정 2번).
 // - 목록·메시지는 살아 있는 것만(`expires_at > now`, SQL·Dart 양쪽). 모든 시각은 저장소의 Clock(되감기 막기).
 // - 글·열쇠·토큰은 로그에 찍지 않는다. 쓰고 난 비밀 바이트는 0으로 덮는다(최선 노력).
 
@@ -298,8 +299,13 @@ class StorageChatService implements ChatService {
   final Future<void> Function() _flush;
   final List<StreamSubscription<Object?>> _subs = [];
 
-  // 보내는 중인 "진 쪽 취소 신호"(시험이 끝나기를 기다릴 때 씀).
+  // 보내는 중인 "진 쪽 취소 신호"(시험이 끝나기를 기다릴 때·끝낼 때 기다림).
   final Set<Future<void>> _lostCancels = {};
+
+  /// 시험용 걸쇠: 시간 바꾸기에서 첫 판단 뒤, 저장 트랜잭션을 시작하기 전에 부른다. 그 사이에 상대 신호를
+  /// 받게 해 트랜잭션 안 다시 읽기(그사이 바뀌었으면 아무것도 바꾸지 않음)를 시험한다(S8 넓은 검정 3번).
+  @visibleForTesting
+  Future<void> Function()? debugBeforeTimerSave;
 
   /// 시험용: 보내는 중인 진 쪽 취소 신호가 모두 저장될 때까지 기다린다.
   @visibleForTesting
@@ -613,9 +619,9 @@ class StorageChatService implements ChatService {
     final sent = !room.peerGone;
     if (sent) {
       final now = _s.nowMs();
-      // 지우기 신호는 대상보다 먼저 서버에서 사라지면 안 된다: 방 시간이 줄어든 뒤에도 대상의 남은 시간을 덮는
-      // 가장 작은 허용 값(S6a 넓은 검정 13번 → S8).
-      final ttl = deleteTtlFor(m.expiresAt - now);
+      // 지우기 신호는 대상보다 먼저 서버에서 사라지면 안 된다: 대상 메시지의 ttl 을 그대로 쓴다. 지우기는 대상보다
+      // 늦게 올라가므로 대상이 늦게 올라갔어도, 방 시간이 줄어든 뒤에도 늘 대상을 덮는다(S8 넓은 검정 2번).
+      final ttl = deleteTtlFor(m.ttl);
       final payload = DeletePayload(
         id: _newId(),
         at: now,
@@ -699,7 +705,14 @@ class StorageChatService implements ChatService {
     if (!first.ok) return _refused(first.refusal!);
     if (room.peerGone) return TimerResult.recipientGone;
     final out = first.out!;
-    final payload = timerPayload(out, id: _newId(), at: now);
+    // 요청 봉투의 id = 요청 ID: 서버에 올라간 때 보내기 담당이 이 id 로 내 요청을 찾아 만료를 늘린다(S8 넓은 검정 1번).
+    final payload = timerPayload(
+      out,
+      id: out.signal == TimerSignal.request ? out.req : _newId(),
+      at: now,
+    );
+    final hook = debugBeforeTimerSave;
+    if (hook != null) await hook();
     TimerResult? raced;
     final ok = await _encryptAndSave(
       room.contactId,
@@ -720,7 +733,9 @@ class StorageChatService implements ChatService {
             throw const StorageException('timer_raced');
           }
           final before = timerRoomOf(cur);
-          final again = step(before, now);
+          // 잠금을 기다린 사이 시간이 흘렀을 수 있으므로 새 시각으로 다시 판단한다(S8 넓은 검정 9번). 보낼 신호는
+          // 같아야 한다(요청 ID·값·판).
+          final again = step(before, _s.nowMs());
           if (!again.ok || again.out != out) {
             raced = again.ok ? TimerResult.noRequest : _refused(again.refusal!);
             throw const StorageException('timer_raced');
@@ -806,12 +821,16 @@ class StorageChatService implements ChatService {
     if (k != null) wipe(k);
   }
 
-  /// 끝내기.
+  /// 끝내기. 보내는 중인 진 쪽 취소 신호는 저장이 끝날 때까지 기다린다(S8 넓은 검정 5번 — 앱을 끝낼 때 버리지
+  /// 않게).
   Future<void> dispose() async {
     for (final s in _subs) {
       await s.cancel();
     }
     _subs.clear();
+    try {
+      await timerIdle();
+    } catch (_) {}
     await _changes.close();
   }
 }

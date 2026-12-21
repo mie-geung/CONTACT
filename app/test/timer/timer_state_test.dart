@@ -151,6 +151,27 @@ void main() {
     expect(s.room, a, reason: '상대가 다른 값을 정할 수 없게');
   });
 
+  test('accept_huge_ep_capped', () {
+    // 악의적 상대가 u32 끝값 ep 로 수락해도 판은 한 칸만 오른다(내 다음 수락 ep + 1 이 넘치지 않게).
+    final a = requestChange(start, to: week, req: 'r1', nowMs: t0).room;
+    final s = receiveAccept(
+      a,
+      req: 'r1',
+      to: week,
+      ep: 0xFFFFFFFF,
+      nowMs: t0 + 10,
+    );
+    expect(s.room.ttl, week);
+    expect(s.room.ep, 1);
+    // 받은 ep 가 지금보다 작으면 지금 그대로.
+    const high = TimerRoom(ttl: day, ep: 5);
+    final b = requestChange(high, to: week, req: 'r2', nowMs: t0).room;
+    expect(
+      receiveAccept(b, req: 'r2', to: week, ep: 2, nowMs: t0 + 10).room.ep,
+      5,
+    );
+  });
+
   test('decline_clears', () {
     final a = requestChange(start, to: hour, req: 'r1', nowMs: t0);
     final bGot = deliver(start, a.out!, now: t0 + 1, senderSmaller: true);
@@ -356,12 +377,17 @@ void main() {
     expect(acceptChange(got, nowMs: t0 + 10).refusal, TimerRefusal.noRequest);
   });
 
-  test('delete_ttl_for_remaining', () {
-    expect(deleteTtlFor(0), hour);
-    expect(deleteTtlFor(hour * 1000), hour);
-    expect(deleteTtlFor(hour * 1000 + 1), day);
-    expect(deleteTtlFor(day * 1000), day);
-    expect(deleteTtlFor(day * 1000 + 1), week);
-    expect(deleteTtlFor(week * 1000 * 2), week);
+  test('delete_ttl_is_target_ttl', () {
+    expect(deleteTtlFor(hour), hour);
+    expect(deleteTtlFor(day), day);
+    expect(deleteTtlFor(week), week);
+    expect(deleteTtlFor(null), week, reason: '모르면 가장 긴 값');
+    expect(deleteTtlFor(5), week, reason: '이상한 값이면 가장 긴 값');
+  });
+
+  test('ttl_key_values', () {
+    expect(ttlKey(hour), 'hour');
+    expect(ttlKey(day), 'day');
+    expect(ttlKey(week), 'week');
   });
 }
