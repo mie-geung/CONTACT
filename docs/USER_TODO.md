@@ -19,7 +19,8 @@
   - 보내기 실패 표시, "더 보낼 수 없어요" 줄, 모두에게서 지우기 메뉴(S6)
   - 받기 전 사진 회색 상자(S7)
   - 시간 시트 여는 위치(방 머리 링), 요청 중일 때 버튼 비활성 이유(S8)
-  - 녹화 중 가림 화면(S9)
+  - 녹화 중 가림 화면(S9a): 흰 화면 + "Hidden while recording"/"녹화 중에는 가려져요"
+  - 캡처 알림 문구(S9b): 디자인 "민지가 화면을 캡처했어요" 대신 "민지님이 화면을 캡처했어요"/"Minji took a screenshot"(이름 받침에 따른 이/가 오류를 피함)
   - 차단 목록, 상대 메뉴(안전 번호·차단·신고), 신고 고르기, 앱 잠금, 알림 안내, 사용법, 모두 지우기(S11)
   - 사라지기 직전 말풍선 흐림 규칙(마지막 10%)
   - 앱 아이콘(S12)
@@ -45,6 +46,7 @@
 - ☐ 번들 ID `app.mie.contact` 등록, Associated Domains·Push Notifications capability.
 - ☐ APNs 인증 키(.p8)·Key ID·Team ID → 라즈베리파이 서버 설정(파일 권한 600).
 - ☐ 서명·아카이브·TestFlight·심사 제출(`docs/release.md`).
+- ☐ (S9) iPhone 캡처 막기의 보안 입력 칸 방식은 Apple이 지원하지 않는 비공식 방법이다. 심사에서 2.5.1(API 목적 외 사용)로 거절되면 `app/ios/Runner/Info.plist`의 `ContactSecureLayer`를 false로 바꿔 다시 제출할지 결정(그때도 캡처 알림·녹화 가림·앱 전환 가림은 남음).
 
 ## 5. Google
 - ☐ Firebase 프로젝트, Android 앱(app.mie.contact) 등록 → API 키·앱 ID·프로젝트 ID·발신자 ID를 gradle 속성으로(`docs/release.md`에 방법).
@@ -52,7 +54,7 @@
 - ☐ Play Console 등록, 업로드 키·앱 서명, 내부 테스트.
 
 ## 6. 기기 확인
-- ☐ `docs/device_checklist.md`(S12) 전체, 특히 iPhone 캡처 알림·녹화 가림·보안 칸 가림, 재설치 후 이전 친구가 남지 않는지.
+- ☐ `docs/device_checklist.md`(S12) 전체, 특히 iPhone 캡처 알림·녹화 가림·보안 칸 가림(캡처가 빈 화면인지, 켠 상태에서 터치·키보드·QR 카메라·VoiceOver·iPad 화면 나누기가 정상인지), iPhone 미러링(macOS)에서 가려지는지, 재설치 후 이전 친구가 남지 않는지. Mac이 없어 개발 중에는 iOS를 빌드만 확인했다.
 
 ## 7. 그 밖
 - ☐ 지원·신고 메일 주소 정하기.
