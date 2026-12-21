@@ -17,6 +17,15 @@ abstract final class SettingKeys {
 
   /// 세션을 DB 에서 되살리지 못한 횟수(내용 없이 개수만).
   static const String sessionRestoreFailures = 'session_restore_failures';
+
+  /// 마지막으로 서버에 넣은 알림 (kind, token) 의 해시 b64u(S10b, 토큰 원문은 저장하지 않음).
+  static const String pushLastHash = 'push_last_hash';
+
+  /// 알림 토큰을 마지막으로 넣은 시각(기기 시계 ms, S10b).
+  static const String pushLastOkMs = 'push_last_ok_ms';
+
+  /// 알림 권한을 OS 창으로 물었는지("1", S10b).
+  static const String pushAsked = 'push_asked';
 }
 
 class SettingsRepo {

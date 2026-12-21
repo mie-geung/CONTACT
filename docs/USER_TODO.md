@@ -14,6 +14,7 @@
   - 사라지는 시간 3가지(1시간/24시간/7일), 기본 24시간
   - 봉투 크기 칸 누출을 받아들임(S2 최종 검정 제안, **S4 전에** 확인 권장 — 출시 뒤 바꾸면 옛 앱과 호환이 깨짐): 패딩 규칙(PROTOCOL 7장, 봉투 안쪽 길이를 256바이트 단위로 맞춤)은 그대로 두고, 서버가 "가장 작은 크기(329바이트) 봉투 = 새 연결이 아님"만은 알 수 있는 것을 받아들임. 막으려면 모든 짧은 글 봉투가 두 배(585바이트 이상)로 커지고 패딩 규칙을 바꿔야 함. 내용·보낸 사람은 어느 쪽이든 드러나지 않음.
 - ☐ Figma에 없는 (제안) 화면·문구 확인:
+  - 알림(S10b, (제안)): Android 알림 작은 아이콘(`app/android/app/src/main/res/drawable/ic_stat_message.xml` — 흰 단색 말풍선, 장식 없음), 알림 글 "New message"/"새 메시지"(제목 없음), 알림 채널 이름 "Messages"/"메시지". 권한은 첫 친구 연결 직후 앱이 앞에 있을 때 한 번만 물음(시작하자마자 묻지 않음, 거절하면 다시 묻지 않음 — 다시 켜기는 S11 설정 "알림" 행에서 OS 설정으로). 그리고 권한 창 없이 이미 허락된 기기(Android 12 이하, 이미 허락해 둔 iOS)도 첫 친구 연결 전에는 Apple·Google 에 알림 등록을 하지 않음(S10b 넓은 검정 3번, 제안)
   - 빈 대화 목록 문구(S4): "Add a friend with +" / "+ 를 눌러 친구를 연결하세요". S5부터 + 버튼이 보임 — 함께 확인
   - 친구 연결(S5):
     - 화면 4 영어 문구(디자인은 한국어만): "Add a friend", "Your friend scans this code to connect.", "Scan friend's QR", "Send invite link"
@@ -97,10 +98,15 @@
 - ☐ Firebase 프로젝트, Android 앱(app.mie.contact) 등록 → API 키·앱 ID·프로젝트 ID·발신자 ID를 gradle 속성으로(아래 S10b 줄).
 - ☐ FCM 서비스 계정 JSON(Firebase 콘솔 → 프로젝트 설정 → 서비스 계정 → 새 비공개 키) → 위 Apple 절의 LoadCredential 방법으로 서버에. 이 파일은 비밀번호와 같다(저장소·메신저에 올리지 않음).
 - ☐ (S10b) Android 값 네 개를 내 컴퓨터 `~/.gradle/gradle.properties`(또는 CI 비밀 `ORG_GRADLE_PROJECT_…`)에: `contactFirebaseAppId`(1:…:android:…), `contactFirebaseApiKey`, `contactFirebaseProjectId`, `contactFirebaseSenderId`. Firebase 콘솔의 Android 앱 설정에서 `google-services.json`을 받아 그 안의 값을 옮겨 적으면 된다(파일 자체는 저장소에 넣지 않음). 없으면 Android 알림만 꺼진 채 앱은 정상.
+  - JSON 안의 자리: `contactFirebaseAppId` = `client[0].client_info.mobilesdk_app_id`, `contactFirebaseApiKey` = `client[0].api_key[0].current_key`, `contactFirebaseProjectId` = `project_info.project_id`, `contactFirebaseSenderId` = `project_info.project_number`. 넷 중 일부만 넣으면 빌드가 일부러 실패한다(빠진 이름만 알려 줌).
+- ☐ (S10b 뒤, 나중에) FCM 토큰 API(`getToken`)는 firebase-messaging 25.1 부터 "권장 안 함"이 됐다. 지금은 그대로 동작하고 없앨 날짜도 정해지지 않았지만, 언젠가 새 방식(Firebase 설치 ID 등록 `register()` + 서버 발송 필드 `fid`)으로 앱·서버를 함께 바꿔야 한다. Firebase 출시 노트에서 "token 필드 제거" 소식이 나오면 할 일.
 - ☐ Play Console 등록, 업로드 키·앱 서명, 내부 테스트.
 
 ## 6. 기기 확인
 - ☐ `docs/device_checklist.md`(S12) 전체, 특히 iPhone 캡처 알림·녹화 가림·보안 칸 가림(캡처가 빈 화면인지, 켠 상태에서 터치·키보드·QR 카메라·VoiceOver·iPad 화면 나누기가 정상인지), iPhone 미러링(macOS)에서 가려지는지, 재설치 후 이전 친구가 남지 않는지. Mac이 없어 개발 중에는 iOS를 빌드만 확인했다.
+- ☐ (S10b 알림) Firebase 속성 **없이** 빌드한 Android 앱이 정상(알림만 꺼짐, 권한 창은 첫 친구 연결 뒤 뜸). 속성을 넣은 Android(13 이상): 첫 친구 연결 뒤 권한 창 한 번 → 앱을 뒤로 보내고 상대가 보냄 → 제목 없는 "New message"/"새 메시지" 알림 → 1시간 방이면 1시간 뒤 알림이 스스로 사라짐 → 앱을 열면 남은 알림이 지워짐 → 앱이 앞일 때는 알림 없음 → 알림을 누르면 앱이 열림. Android 7.x 기기가 있으면 만료 때 알림이 남고 앱을 열면 지워지는지(한계). Android 12 이하는 권한 창 없이 알림이 오는지.
+- ☐ (S10b 알림) iOS(개발 서명): 같은 흐름 + 서버 로그에 `apns_sandbox` 로 발송, 앱이 앞일 때 알림이 뜨지 않음, 앱을 지우고 다시 깔면 옛 친구의 알림이 오지 않음(S10a 같은 토큰 지우기). TestFlight 빌드는 `apns`(운영)로 등록되는지. 잠금 화면에도 "새 메시지"만 보이는지.
+- ☐ (S10b 알림) 합쳐진 매니페스트를 보고 firebase-messaging 이 ML Kit 의 `cct` 말고 다른 이름의 datatransport 전송 통로(backend:…)를 넣지 않는지, 그리고 통로를 빼도 알림 받기가 정상인지(FCM 전송 통계만 버려짐). 이 환경에서는 Google Maven 에 접속이 막혀 AAR 매니페스트를 직접 보지 못했다.
 
 ## 7. 그 밖
 - ☐ 지원·신고 메일 주소 정하기.
@@ -112,3 +118,4 @@
 GitHub Actions가 결제 문제로 멈춘 동안(2026-12-21~) 로컬에서 할 수 없는 확인을 모아 둔다. CI가 돌아오면 해당 PR(또는 그 뒤 main)의 CI 결과로 확인한다.
 - ☐ PR #8(S5 친구 연결) Android/iOS 빌드 미확인: 매니페스트(앱 링크 `contactLinkHost`·miecontact·CAMERA·ML Kit 통계 통로 빼기)·`build.gradle.kts`(dart-defines 해석, 호스트 소문자 — 넓은 검정 4번)·앱 링크 경로 `android:path="/contact/i/"`(넓은 검정 5번), iOS entitlements·Info.plist·InfoPlist.strings·pbxproj 변경. CI `android-build`(합쳐진 매니페스트 검사 포함)·`ios-build` 초록인지.
 - ☐ PR #7(S9a 캡처 막기) Android/iOS 빌드 미확인. Android 빌드(android-build)는 한 번도 못 돌았고, iOS 빌드는 cbdebb5 에서 통과했으나 넓은 검정 고침(dd948f4)으로 `ScreenGuard.swift` 가 바뀌었고 S5(PR #8)와 합치며 Info.plist·pbxproj·매니페스트가 함께 바뀌어 iOS 빌드(ios-build)도 다시 확인 필요.
+- ☐ PR #12(S10b 앱 알림) Android/iOS 빌드 미확인 — firebase-messaging BoM 35.3.0(26.0.3)·`androidx.core:core-ktx:1.16.0`, resValue(AGP 9.1 `buildFeatures.resValues`)·일부 속성이면 빌드 실패, `res/raw/keep.xml`, cct 제거 매니페스트 검사(새 CI 단계 "알림 매니페스트·자원 검사"·"가짜 Firebase 속성으로 빌드"), `PushService.kt`·`PushChannel.kt`·`MainActivity.kt`(권한 결과 넘김), `Push.swift`·`AppDelegate.swift`·`Runner.entitlements`(aps-environment)·pbxproj(Push.swift·Localizable.strings). CI `android-build`·`ios-build` 초록인지, Kotlin/Swift 경고(토큰 API deprecated 외) 없는지.

@@ -3,6 +3,7 @@ package app.mie.contact
 import android.os.Bundle
 import android.view.WindowManager
 import io.flutter.embedding.android.FlutterActivity
+import io.flutter.embedding.engine.FlutterEngine
 
 // 앱의 유일한 화면(Activity).
 //
@@ -15,12 +16,37 @@ import io.flutter.embedding.android.FlutterActivity
 //
 // 주의: S11 에서 앱 잠금(local_auth) 때문에 FlutterFragmentActivity 로 바꾸더라도
 // 이 onCreate(특히 setFlags 를 super.onCreate 앞에 두는 것)를 그대로 옮길 것.
+//
+// 알림(S10b): 알림 채널(PushChannel.kt)을 엔진에 붙이고, Android 13+ 알림 권한 창의 결과를 넘겨준다
+// (Flutter 알림 플러그인 없이 — PLAN 2.8).
 class MainActivity : FlutterActivity() {
+    private var push: PushChannel? = null
+
     override fun onCreate(savedInstanceState: Bundle?) {
         window.setFlags(
             WindowManager.LayoutParams.FLAG_SECURE,
             WindowManager.LayoutParams.FLAG_SECURE,
         )
         super.onCreate(savedInstanceState)
+    }
+
+    override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
+        super.configureFlutterEngine(flutterEngine)
+        push = PushChannel(this).also { it.register(flutterEngine.dartExecutor.binaryMessenger) }
+    }
+
+    override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        push?.unregister()
+        push = null
+        super.cleanUpFlutterEngine(flutterEngine)
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray,
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        push?.onRequestPermissionsResult(requestCode, grantResults)
     }
 }

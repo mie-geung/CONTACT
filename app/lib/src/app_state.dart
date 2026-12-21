@@ -32,7 +32,9 @@ import 'features/pairing/pairing_service.dart';
 import 'data/repos/identity_repo.dart';
 import 'data/repos/settings_repo.dart';
 import 'net/api_client.dart';
+import 'net/push_registrar.dart';
 import 'net/server_time.dart';
+import 'platform/push.dart';
 
 /// 시작 실패의 종류.
 enum BootFailureKind {
@@ -256,6 +258,9 @@ typedef BackendFactory =
       AppConfig config,
     );
 
+/// 알림 등록기가 쓸 저장소를 만드는 함수(S10b). 실제: 기기 DB settings.
+typedef PushStoreFactory = PushStateStore Function(AppSession session);
+
 /// 시작 상태 기계.
 class AppController extends ChangeNotifier with WidgetsBindingObserver {
   AppController({
@@ -264,16 +269,26 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
     required ApiFactory api,
     required WipeFn wipe,
     BackendFactory? backend,
+    Push? push,
+    PushStoreFactory? pushStore,
   }) : _bootFn = boot,
        _apiFactory = api,
        _wipe = wipe,
-       _backendFactory = backend;
+       _backendFactory = backend,
+       _push = push,
+       _pushStoreFactory = pushStore;
 
   final ConfigResult config;
   final BootFn _bootFn;
   final ApiFactory _apiFactory;
   final WipeFn _wipe;
   final BackendFactory? _backendFactory;
+
+  // 알림(S10b). [_push] 가 null 이면(기존 시험) 알림 일은 아무것도 하지 않는다.
+  final Push? _push;
+  final PushStoreFactory? _pushStoreFactory;
+  PushRegistrar? _pushRegistrar;
+  StreamSubscription<RoomChange>? _roomChangesSub;
 
   AppPhase _phase = const Booting();
   PairingBackend? _backend;
@@ -321,11 +336,104 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
   /// 친구 연결·받기·보내기(준비가 끝난 뒤, S5). 만드는 함수가 없으면(S4 시험) null.
   PairingBackend? get backend => _backend;
 
+  /// 알림 토큰 등록기(준비가 끝난 뒤, S10b). 알림이 없으면 null.
+  PushRegistrar? get pushRegistrar => _pushRegistrar;
+
   void _set(AppPhase p) {
     if (_disposed) return;
     if (p is Ready) _ensureBackend();
     _phase = p;
+    if (p is Ready) _ensurePush();
     notifyListeners();
+  }
+
+  // ------------------------------------------------------------ 알림(S10b)
+
+  // 준비가 끝나면 한 번 만든다: 토큰 등록기 + 방 바뀜 듣기(첫 친구 연결 뒤 권한 묻기).
+  // 그리고 바로 한 번 돌린다(앱을 켠 것도 "앞으로 옴").
+  void _ensurePush() {
+    final push = _push;
+    final s = _session;
+    final api = _api;
+    if (push == null || _pushRegistrar != null || s == null || api == null) {
+      return;
+    }
+    PushStateStore store;
+    try {
+      store = _pushStoreFactory?.call(s) ?? MemoryPushStateStore();
+    } catch (_) {
+      store = MemoryPushStateStore();
+    }
+    _pushRegistrar = PushRegistrar(
+      push: push,
+      api: api,
+      store: store,
+      clock: s.deviceClock,
+      withAuth: (use) => _withDeviceAuth(s, use),
+    );
+    _roomChangesSub = _backend?.changes.listen((_) => _maybeAskPush());
+    _pushOnForeground();
+  }
+
+  // 내 신분 열쇠·배달 토큰으로 서명 정보를 잠깐 만든다. 다 쓰면 열쇠·토큰을 지운다.
+  static Future<void> _withDeviceAuth(
+    AppSession s,
+    Future<void> Function(DeviceAuth auth) use,
+  ) async {
+    final keys = await s.profile.loadKeys();
+    final me = await s.profile.load();
+    final raw = me?.deliveryToken;
+    if (keys == null || raw == null || raw.length != deliveryTokenLength) {
+      keys?.destroy();
+      if (raw != null) wipe(raw);
+      throw StateError('내 열쇠 없음');
+    }
+    final token = SecretBytes.adopt(raw);
+    try {
+      await use(await DeviceAuth.fromToken(keys, token));
+    } finally {
+      token.destroy();
+      keys.destroy();
+    }
+  }
+
+  // 앱이 앞으로 왔을 때(준비 뒤): 토큰 확인 + (아직이면) 권한 묻기.
+  void _pushOnForeground() {
+    final reg = _pushRegistrar;
+    if (reg == null || _disposed) return;
+    unawaited(reg.sync());
+    _maybeAskPush();
+  }
+
+  // 첫 친구 연결 뒤 한 번 권한을 묻는다: 방이 하나라도 있고 앱이 앞에 있을 때만.
+  // (내가 연결한 쪽뿐 아니라 상대가 내 QR·초대로 연결해 방이 생긴 쪽도 — 방 바뀜을 듣는다.)
+  void _maybeAskPush() {
+    final reg = _pushRegistrar;
+    if (reg == null || reg.askDone || _disposed) return;
+    unawaited(
+      reg.askIfNeeded(() async {
+        final b = _backend;
+        if (!_foreground || _disposed || _phase is! Ready || b == null) {
+          return false;
+        }
+        try {
+          return (await b.rooms()).isNotEmpty;
+        } catch (_) {
+          return false;
+        }
+      }),
+    );
+  }
+
+  // 화면에 떠 있는 알림을 모두 지운다(앞으로 올 때마다, 준비 전에도 — 알림엔 내용이 없음).
+  void _clearNotifications() {
+    final push = _push;
+    if (push == null) return;
+    unawaited(() async {
+      try {
+        await push.clearAll();
+      } catch (_) {}
+    }());
   }
 
   // 준비가 끝나면 한 번 만든다(실시간 연결·폴링 예비·outbox 보내기 시작, S6a).
@@ -354,6 +462,8 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
     if (_started) return;
     _started = true;
     WidgetsBinding.instance.addObserver(this);
+    // 앱을 켠 것도 앞으로 온 것: 남은 알림을 지운다(S10b).
+    _clearNotifications();
     final cfg = config.config;
     if (cfg == null) {
       _set(const BootFailed(BootFailureKind.config));
@@ -442,6 +552,8 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
       return;
     }
     _wiping = false;
+    // 기기 데이터를 지웠다: 떠 있는 알림도 지운다(서버 쪽 토큰은 기기 삭제와 함께 사라짐, S10b).
+    _clearNotifications();
     await _boot(cfg);
   }
 
@@ -556,8 +668,16 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
             state == AppLifecycleState.hidden)) {
       _foreground = fg;
       _backend?.setForeground(fg);
+      if (!fg) {
+        // 앞에 있는 동안 기기가 다시 등록됐으면(서버가 기기를 잊음 → 토큰 없음) 뒤로 가기 전에 토큰을 다시 넣는다.
+        // 재등록이 없으면 아무 호출도 하지 않는다.
+        final reg = _pushRegistrar;
+        if (reg != null && !_disposed) unawaited(reg.syncIfReregistered());
+      }
     }
     if (state == AppLifecycleState.resumed) {
+      _clearNotifications();
+      _pushOnForeground();
       final s = _session;
       if (s != null) {
         unawaited(
@@ -576,6 +696,11 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
     WidgetsBinding.instance.removeObserver(this);
     _retryAfterTimer?.cancel();
     _retryAfterTimer = null;
+    final sub = _roomChangesSub;
+    _roomChangesSub = null;
+    try {
+      await sub?.cancel();
+    } catch (_) {}
     final backend = _backend;
     _backend = null;
     try {

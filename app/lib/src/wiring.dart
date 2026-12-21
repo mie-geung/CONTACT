@@ -1,5 +1,5 @@
 // 실제 앱의 부품 묶기: 기기 시계, 기기 열쇠 보관함, 앱 저장 폴더, HTTPS 클라이언트, 친구 연결(S5),
-// 실시간 연결·대화 주고받기(S6a).
+// 실시간 연결·대화 주고받기(S6a), 알림 토큰 등록·알림 지우기(S10b).
 // main.dart 와 기기에서 도는 통합 테스트(integration_test/)가 함께 쓴다.
 
 import 'app_state.dart';
@@ -10,7 +10,9 @@ import 'data/secret_store.dart';
 import 'data/start_over.dart';
 import 'features/pairing/pairing_service.dart';
 import 'net/api_client.dart';
+import 'net/push_registrar.dart';
 import 'net/realtime.dart';
+import 'platform/push.dart';
 
 /// 실제 기기용 [AppController].
 AppController productionController(Clock deviceClock) {
@@ -43,5 +45,9 @@ AppController productionController(Clock deviceClock) {
       serverOrigin: config.serverOrigin,
       expiryChanges: session.expiryChanges,
     ),
+    // S10b: 네이티브 알림 채널(Android FCM·iOS APNs). 등록기의 마지막 성공 값은 기기 DB settings 에.
+    push: MethodChannelPush(),
+    pushStore: (session) =>
+        SettingsPushStateStore((session as StorageSession).storage.settings),
   );
 }

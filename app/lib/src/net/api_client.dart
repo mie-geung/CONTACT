@@ -30,6 +30,7 @@ import '../crypto/b64u.dart';
 import '../crypto/bytes.dart';
 import '../crypto/delivery_token.dart';
 import '../crypto/identity.dart';
+import '../platform/push.dart' show isValidPushToken, pushKinds;
 import 'server_time.dart';
 import 'signer.dart';
 
@@ -215,6 +216,18 @@ abstract interface class ApiClient {
     required List<int> body,
   });
 
+  /// `PUT /v1/devices/me/push {"kind","token"}`(서명, S10b). 204. [kind] 는 `apns`·`apns_sandbox`·`fcm`,
+  /// [token] 은 1~4,096바이트 출력 가능 ASCII(아니면 [ArgumentError], 보내지 않음).
+  /// `unknown_device` 면 재등록 뒤 한 번 다시 보낸다(다른 서명 요청과 같음).
+  Future<void> setPush(DeviceAuth auth, String kind, String token);
+
+  /// `DELETE /v1/devices/me/push`(서명, S10b). 204.
+  Future<void> clearPush(DeviceAuth auth);
+
+  /// 이 프로세스(앱이 켜진 동안)에서 [deviceId] 의 등록(`POST /v1/devices`)이 성공한 횟수(S10b).
+  /// 커졌으면 서버가 기기를 잊었다가 다시 등록된 것이라 알림 토큰을 다시 넣어야 한다.
+  int registrationCount(String deviceId);
+
   /// 연결을 닫는다(앱이 끝날 때). 그 뒤로는 쓰지 않는다.
   void close();
 }
@@ -346,6 +359,34 @@ class HttpApiClient implements ApiClient {
     );
     if (r.status != 204) throw const ApiException(ApiErrorKind.badResponse);
   }
+
+  @override
+  Future<void> setPush(DeviceAuth auth, String kind, String token) async {
+    if (!pushKinds.contains(kind) || !isValidPushToken(token)) {
+      throw ArgumentError('알림 토큰 모양');
+    }
+    final r = await _signed(
+      auth,
+      'PUT',
+      '/v1/devices/me/push',
+      _json({'kind': kind, 'token': token}),
+    );
+    if (r.status != 204) throw const ApiException(ApiErrorKind.badResponse);
+  }
+
+  @override
+  Future<void> clearPush(DeviceAuth auth) async {
+    final r = await _signed(
+      auth,
+      'DELETE',
+      '/v1/devices/me/push',
+      Uint8List(0),
+    );
+    if (r.status != 204) throw const ApiException(ApiErrorKind.badResponse);
+  }
+
+  @override
+  int registrationCount(String deviceId) => _registrations[deviceId] ?? 0;
 
   @override
   Future<EnvelopePage> fetchPage(

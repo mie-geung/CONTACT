@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- OS 가 직접 띄우는 글자(알림 문구·알림 채널 이름, S10b) — 한국어. 까닭은 values/strings.xml 머리 주석. -->
+<resources>
+    <string name="new_message">새 메시지</string>
+    <string name="channel_messages">메시지</string>
+</resources>
