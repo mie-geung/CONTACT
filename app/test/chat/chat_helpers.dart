@@ -99,6 +99,16 @@ class ProbeApi implements ApiClient {
   Future<void> claimInvite(String id) => inner.claimInvite(id);
 
   @override
+  Future<void> setPush(DeviceAuth auth, String kind, String token) =>
+      inner.setPush(auth, kind, token);
+
+  @override
+  Future<void> clearPush(DeviceAuth auth) => inner.clearPush(auth);
+
+  @override
+  int registrationCount(String deviceId) => inner.registrationCount(deviceId);
+
+  @override
   Future<SentEnvelopeInfo> sendEnvelope({
     required List<int> token,
     required String to,

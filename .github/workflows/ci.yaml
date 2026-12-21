@@ -255,6 +255,38 @@ jobs:
             grep -q 'android:path="/contact/i/"' "$f" || { echo "앱 링크 경로(/contact/i/) 없음: $f"; exit 1; }
           done
 
+      # S10b: 알림 — PushService·Firebase 설정 meta-data 가 합쳐진 매니페스트에 있고, Firebase 속성 없이 빌드하면
+      # Firebase 문자열 자원(google_app_id)이 만들어지지 않는지(알림 꺼짐, 앱은 정상).
+      - name: 알림 매니페스트·자원 검사 (Firebase 속성 없음)
+        run: |
+          files=$(find build/app/intermediates -name AndroidManifest.xml -path '*merged_manifest*' | grep -i debug || true)
+          for f in $files; do
+            grep -q 'app.mie.contact.PushService' "$f" || { echo "PushService 없음: $f"; exit 1; }
+            grep -q 'firebase_messaging_auto_init_enabled' "$f" || { echo "자동 시작 끄기 없음: $f"; exit 1; }
+            grep -q 'android.permission.POST_NOTIFICATIONS' "$f" || { echo "알림 권한 없음: $f"; exit 1; }
+          done
+          if grep -rqs 'name="google_app_id"' build/app/generated build/app/intermediates --include='*.xml'; then
+            echo "Firebase 속성 없이 빌드했는데 google_app_id 자원이 있음"; exit 1
+          fi
+
+      # S10b(선택): 가짜 Firebase 속성으로 한 번 더 빌드해 resValue 자원 네 개가 만들어지는지 본다.
+      # 값은 어디에도 닿지 않는 가짜다(진짜 값은 사용자가 자기 PC 의 ~/.gradle/gradle.properties 에 둔다).
+      - name: 가짜 Firebase 속성으로 빌드 (resValue 확인)
+        env:
+          ORG_GRADLE_PROJECT_contactFirebaseAppId: 'ci-fake-app-id'
+          ORG_GRADLE_PROJECT_contactFirebaseApiKey: 'ci-fake-key'
+          ORG_GRADLE_PROJECT_contactFirebaseProjectId: 'ci-fake-project'
+          ORG_GRADLE_PROJECT_contactFirebaseSenderId: '000000000000'
+        run: |
+          flutter build apk --debug --dart-define=CONTACT_SERVER=https://Links.CI.example
+          for name in google_app_id google_api_key project_id gcm_defaultSenderId; do
+            grep -rqs "name=\"$name\"" build/app/generated build/app/intermediates --include='*.xml' || { echo "자원 없음: $name"; exit 1; }
+          done
+          files=$(find build/app/intermediates -name AndroidManifest.xml -path '*merged_manifest*' | grep -i debug || true)
+          for f in $files; do
+            if grep -q 'CctBackendFactory' "$f"; then echo "통계 통로(cct)가 남아 있음: $f"; exit 1; fi
+          done
+
   # iOS 빌드 확인. 비공개 저장소는 macOS 사용 시간이 10배로 계산되므로
   # PR에서는 iOS 관련 파일이 바뀔 때만 돈다(main push·수동 실행은 항상).
   ios-build:

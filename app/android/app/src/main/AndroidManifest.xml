@@ -8,6 +8,9 @@
          (그런 기기는 초대 링크로 연결). -->
     <uses-permission android:name="android.permission.CAMERA"/>
     <uses-feature android:name="android.hardware.camera" android:required="false"/>
+    <!-- 알림 띄우기(S10b). Android 13 이상은 실행 중에 묻는다: 첫 친구 연결 뒤 한 번(PushChannel.kt).
+         12 이하는 묻지 않고 기본으로 허락돼 있다. -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
     <application
         android:label="CONTACT"
         android:name="${applicationName}"
@@ -77,6 +80,21 @@
                 android:name="backend:com.google.android.datatransport.cct.CctBackendFactory"
                 tools:node="remove"/>
         </service>
+        <!-- 알림(S10b, docs/stages/S10.md): 서버가 Firebase Cloud Messaging 으로 내용 없는 신호({"k":"n"})를
+             보내면 PushService 가 고정 문구 "새 메시지" 알림을 띄운다. 다른 앱이 부르지 못하게 exported=false. -->
+        <service
+            android:name=".PushService"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.google.firebase.MESSAGING_EVENT"/>
+            </intent-filter>
+        </service>
+        <!-- 알림 토큰을 앱이 처음 달라고 할 때(권한 허락 뒤)까지 Google 에 기기 등록을 하지 않는다(자동 시작 끔). -->
+        <meta-data android:name="firebase_messaging_auto_init_enabled" android:value="false"/>
+        <!-- Firebase 사용 통계(Analytics)는 넣지 않았지만, 혹시 다른 라이브러리가 끌어와도 꺼지게. -->
+        <meta-data android:name="firebase_analytics_collection_deactivated" android:value="true"/>
+        <!-- FCM 전송 통계를 BigQuery 로 내보내지 않음(기본값도 꺼짐이지만 적어 둠). -->
+        <meta-data android:name="delivery_metrics_exported_to_big_query_enabled" android:value="false"/>
         <!-- Don't delete the meta-data below.
              This is used by the Flutter tool to generate GeneratedPluginRegistrant.java -->
         <meta-data

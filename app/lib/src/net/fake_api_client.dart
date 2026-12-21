@@ -19,6 +19,7 @@ import '../core/clock.dart';
 import '../crypto/b64u.dart';
 import '../crypto/identity.dart';
 import '../crypto/primitives.dart';
+import '../platform/push.dart' show isValidPushToken, pushKinds;
 import 'api_client.dart';
 import 'signer.dart';
 
@@ -40,6 +41,9 @@ class _Device {
   Uint8List deliveryHash;
   int nextSeq;
   final List<FetchedEnvelope> inbox = [];
+
+  /// 알림 (kind, token)(S10b). 없으면 null.
+  (String, String)? push;
 }
 
 /// HTTP 수준의 메모리 우체통 서버.
@@ -74,6 +78,12 @@ class FakeContactServer extends http.BaseClient {
 
   /// 다음 초대 만들기 요청들이 차례로 받을 (상태, 오류 코드).
   final List<(int, String)> inviteFailures = [];
+
+  /// 다음 알림 토큰 PUT·DELETE 요청들이 차례로 받을 (상태, 오류 코드)(S10b).
+  final List<(int, String)> pushFailures = [];
+
+  /// [deviceId] 에 들어 있는 알림 (kind, token)(S10b). 없으면 null.
+  (String, String)? pushOf(String deviceId) => _devices[deviceId]?.push;
 
   /// 받은 봉투 보내기 요청의 body(b64u 를 푼 것) — 같은 바이트로 다시 보냈는지 확인용.
   final List<Uint8List> sentBodies = [];
@@ -266,6 +276,39 @@ class FakeContactServer extends http.BaseClient {
       _devices.remove(dev);
       return (204, null);
     }
+    if (requestUri == '/v1/devices/me/push' &&
+        (method == 'PUT' || method == 'DELETE')) {
+      if (pushFailures.isNotEmpty) {
+        final f = pushFailures.removeAt(0);
+        return _err(f.$1, f.$2);
+      }
+      if (method == 'DELETE') {
+        d.push = null;
+        return (204, null);
+      }
+      final Object? m;
+      try {
+        m = jsonDecode(utf8.decode(body));
+      } catch (_) {
+        return _err(400, 'bad_request');
+      }
+      if (m is! Map || m.length != 2) return _err(400, 'bad_request');
+      final kind = m['kind'];
+      var token = m['token'];
+      if (kind is! String ||
+          token is! String ||
+          !pushKinds.contains(kind) ||
+          !isValidPushToken(token)) {
+        return _err(400, 'bad_request');
+      }
+      if (kind != 'fcm') token = token.toLowerCase();
+      // 같은 토큰을 가진 다른 기기 것은 지운다(PROTOCOL 3.2).
+      for (final other in _devices.values) {
+        if (other != d && other.push?.$2 == token) other.push = null;
+      }
+      d.push = (kind, token);
+      return (204, null);
+    }
     if (method == 'GET' && requestUri.startsWith('/v1/envelopes?')) {
       final q = Uri.splitQueryString(requestUri.substring(14));
       final after = int.tryParse(q['after'] ?? '0') ?? 0;
@@ -356,6 +399,35 @@ class FakeApiClient implements ApiClient {
   Future<void> deleteMe(DeviceAuth auth) async {
     _known.remove(auth.deviceId);
   }
+
+  /// 받은 알림 토큰 요청: ('put', kind, token) 또는 ('delete', '', '')(S10b).
+  final List<(String, String, String)> pushCalls = [];
+
+  /// 다음 알림 토큰 요청들이 차례로 던질 오류(비면 성공).
+  final List<Object> pushFailures = [];
+
+  /// 알림 토큰 요청이 끝나기 전에 기다릴 것(동시 실행 시험).
+  Completer<void>? pushGate;
+
+  /// [registrationCount] 가 돌려줄 값(기기 ID → 등록 수). 없으면 0.
+  final Map<String, int> registrations = {};
+
+  Future<void> _pushCall((String, String, String) call) async {
+    pushCalls.add(call);
+    final gate = pushGate;
+    if (gate != null) await gate.future;
+    if (pushFailures.isNotEmpty) throw pushFailures.removeAt(0);
+  }
+
+  @override
+  Future<void> setPush(DeviceAuth auth, String kind, String token) =>
+      _pushCall(('put', kind, token));
+
+  @override
+  Future<void> clearPush(DeviceAuth auth) => _pushCall(('delete', '', ''));
+
+  @override
+  int registrationCount(String deviceId) => registrations[deviceId] ?? 0;
 
   @override
   Future<EnvelopePage> fetchPage(
