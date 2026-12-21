@@ -53,4 +53,17 @@ void main() {
     expect(en['tagline'], 'Make talk easy');
     expect(ko['tagline'], 'Make talk easy');
   });
+
+  test('camera_notice_en_ko: 다른 카메라는 못 막는다는 안내(S9a, S11 에서 씀)', () {
+    expect(
+      en['captureCameraNotice'],
+      "Photos taken with another device's camera can't be blocked.",
+    );
+    expect(ko['captureCameraNotice'], '다른 기기 카메라로 찍는 것은 막을 수 없어요.');
+  });
+
+  test('cover_text_en_ko: 녹화 가림 한 줄(S9a)', () {
+    expect(en['captureCoverText'], 'Hidden while recording');
+    expect(ko['captureCoverText'], '녹화 중에는 가려져요');
+  });
 }

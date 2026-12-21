@@ -22,5 +22,7 @@
   "startOverConfirmBody": "이 기기의 모든 대화와 이름이 지워져요. 되돌릴 수 없어요.",
   "startOverConfirmAction": "지우기",
   "startOverFailed": "지우지 못했어요. 다시 시도해 주세요.",
-  "configError": "이 CONTACT 판은 연결할 수 없어요. 앱을 업데이트해 주세요."
+  "configError": "이 CONTACT 판은 연결할 수 없어요. 앱을 업데이트해 주세요.",
+  "captureCoverText": "녹화 중에는 가려져요",
+  "captureCameraNotice": "다른 기기 카메라로 찍는 것은 막을 수 없어요."
 }

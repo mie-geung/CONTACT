@@ -5,6 +5,7 @@ import 'package:flutter/widgets.dart';
 
 import 'src/app.dart';
 import 'src/core/clock.dart';
+import 'src/platform/screen_guard.dart';
 import 'src/wiring.dart';
 import 'src/ui/orientation.dart';
 
@@ -30,5 +31,12 @@ void main() {
   const deviceClock = SystemClock();
   final controller = productionController(deviceClock);
 
-  runApp(ContactApp(controller: controller, clock: deviceClock));
+  // 캡처 막기(S9a): Android 는 MainActivity 의 FLAG_SECURE, iOS 는 ScreenGuard.swift.
+  runApp(
+    ContactApp(
+      controller: controller,
+      clock: deviceClock,
+      screenGuard: MethodChannelScreenGuard(),
+    ),
+  );
 }

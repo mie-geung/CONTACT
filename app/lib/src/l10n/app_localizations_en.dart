@@ -79,4 +79,11 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get configError =>
       'This version of CONTACT can\'t connect. Please update the app.';
+
+  @override
+  String get captureCoverText => 'Hidden while recording';
+
+  @override
+  String get captureCameraNotice =>
+      'Photos taken with another device\'s camera can\'t be blocked.';
 }

@@ -76,4 +76,10 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get configError => '이 CONTACT 판은 연결할 수 없어요. 앱을 업데이트해 주세요.';
+
+  @override
+  String get captureCoverText => '녹화 중에는 가려져요';
+
+  @override
+  String get captureCameraNotice => '다른 기기 카메라로 찍는 것은 막을 수 없어요.';
 }

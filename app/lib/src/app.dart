@@ -12,7 +12,9 @@ import 'features/onboarding/boot_failure_screen.dart';
 import 'features/onboarding/name_screen.dart';
 import 'features/onboarding/splash_screen.dart';
 import 'l10n/app_localizations.dart';
+import 'platform/screen_guard.dart';
 import 'ui/theme.dart';
+import 'ui/widgets/capture_cover.dart';
 
 class ContactApp extends StatefulWidget {
   const ContactApp({
@@ -20,6 +22,7 @@ class ContactApp extends StatefulWidget {
     required this.controller,
     this.clock = const SystemClock(),
     this.locale,
+    this.screenGuard,
   });
 
   /// 시작 상태 기계. 이 위젯이 시작하고, 사라질 때 닫는다.
@@ -31,11 +34,19 @@ class ContactApp extends StatefulWidget {
   /// 언어를 강제로 정할 때만 쓴다(테스트). null 이면 기기 언어를 따른다.
   final Locale? locale;
 
+  /// 캡처·녹화 감시(S9a). null 이면 실제 채널 구현(iOS 에서만 채널을 씀, 그 밖은 아무것도 안 함).
+  /// 테스트는 FakeScreenGuard 를 넣는다.
+  final ScreenGuard? screenGuard;
+
   @override
   State<ContactApp> createState() => _ContactAppState();
 }
 
 class _ContactAppState extends State<ContactApp> {
+  late final ScreenGuard _defaultGuard = MethodChannelScreenGuard();
+
+  ScreenGuard get _guard => widget.screenGuard ?? _defaultGuard;
+
   @override
   void initState() {
     super.initState();
@@ -62,6 +73,11 @@ class _ContactAppState extends State<ContactApp> {
         locale: widget.locale,
         localizationsDelegates: AppLocalizations.localizationsDelegates,
         supportedLocales: AppLocalizations.supportedLocales,
+        // 녹화·미러링 중에는 어느 화면이든 앱 전체를 가린다(S9a).
+        builder: (context, child) => CaptureCover(
+          guard: _guard,
+          child: child ?? const SizedBox.shrink(),
+        ),
         home: AppRoot(controller: widget.controller),
       ),
     );
