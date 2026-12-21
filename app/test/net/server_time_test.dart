@@ -3,7 +3,7 @@ import 'package:contact/src/core/clock.dart';
 import 'package:contact/src/net/server_time.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-const int t = 1766307600000;
+const int t = 1766307600000; // 2025-12-21 09:00 UTC
 const int min = 60000;
 
 class _Control implements HighWaterControl {

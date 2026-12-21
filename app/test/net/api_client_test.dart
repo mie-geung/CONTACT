@@ -15,7 +15,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
-const int t0 = 1766307600000; // 2026-12-21 09:00 UTC
+const int t0 = 1766307600000; // 2025-12-21 09:00 UTC
 
 /// 가짜 왕복 시간 재기(마이크로초).
 class FakeTicker {
