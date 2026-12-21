@@ -160,7 +160,7 @@ CONTACT/
 | 사진 | image_picker, image | 1.2.4 / 4.13.1 | flutter_image_compress 대신 image(순수 Dart, EXIF 제어 확실) |
 | 앱 링크 | app_links | 7.2.2 | |
 | 앱 잠금 | local_auth | 3.0.4 | Android는 FlutterFragmentActivity 필요 |
-| 통신 | http, web_socket_channel | 1.7 / 3.0.3 | |
+| 통신 | http | 1.7 | 실시간 연결은 `dart:io` `WebSocket`으로(서명 헤더·압축 끄기를 직접 할 수 있음 — S6 계획 확인에서 web_socket_channel 뺌, 제안) |
 | 상태 | provider | 6.1 | DAY와 같음 |
 | 기타 | intl, url_launcher, package_info_plus, clock(dev: fake_async) | | |
 | 쓰지 않음 | firebase_*, flutter_local_notifications(23.x는 AGP 9 필요), google_fonts, screen_protector·no_screenshot, sqflite_sqlcipher | | 이유는 위 각 절 |
@@ -175,7 +175,7 @@ CONTACT/
 | S3 기기 저장과 사라지기 | DB 구조·이전, 필드 암호화, 만료 열쇠 통, Clock(되감기 막기), 만료 엔진, 첫 실행 Keychain 정리, 백업 제외 | 시각 경계 테스트, 지운 뒤 DB·파일에 흔적 없음 |
 | S4 처음 켜기 | 화면 1·2·3(빈 목록), 이름 저장, 열쇠 생성, 서버 클라이언트·서명, 등록 | 위젯 테스트 + 실제 서버 등록 e2e |
 | S5 친구 연결 | 화면 4, QR 보여 주기·찍기, 초대 링크 만들기·claim·받기, 앱 링크, hello 처리, I2~I4, 초대 웹 페이지 | 두 가상 기기 연결 e2e |
-| S6 대화 | 대화 목록, 대화방, 글 보내기·받기, 실시간·재시도·가져오기, 모두에게서 지우기(제안), 만료 표시(링·흐림) | 두 가상 기기 대화 e2e(실제 Go 서버) |
+| S6 대화 (PR 2개 — S6 계획 확인에서 결정: S6a 주고받기 엔진, S6b 대화 화면) | S6a: DB 2판, 실시간(ws)·재시도·가져오기, 글 보내기·받기, 모두에게서 지우기(제안), 실패 상태. S6b: 대화 목록, 대화방, 만료 표시(링·흐림), 실패·더 보낼 수 없음 한 줄 | S6a: 두 가상 기기 대화 e2e(실제 Go 서버). S6b: 위젯 테스트 |
 | S7 사진 | 고르기·줄이기·EXIF 제거·암호화 올리기·받기·보기 화면 | 왕복 테스트, EXIF 없음, 만료 시 파일 삭제 |
 | S8 시간 | 대화방 시간, 변경 요청/수락/거절/취소 한 줄, 동시 요청 규칙, 새 대화 기본 시간 설정 | 규칙 테스트(양쪽 동시 요청 포함) |
 | S9 캡처 막기 (PR 2개 — S9 계획 확인에서 결정: S9a 네이티브, S9b 캡처 알림 메시지) | S9a: Android FLAG_SECURE, iOS 보안 칸 방식·녹화 감지·캡처 감지·앱 전환 가림, Dart ScreenGuard·가짜, 녹화 가림 덮개, 안내 문구. S9b: 방·사진 보기의 캡처를 상대에게 `screenshot`으로, 받은 쪽 한 줄 | Android·iOS CI 빌드, 채널·위젯 테스트, S9b e2e |
@@ -183,7 +183,7 @@ CONTACT/
 | S11 안전·설정 | 설정 화면, 이름 바꾸기(profile), 차단, 신고, 앱 잠금, 안전 번호, 계정 지우기, 사용법, 처리방침·지원 페이지 | 위젯·e2e 테스트 |
 | S12 출시 준비 | 전체 보안 점검, THREAT_MODEL, 라즈베리파이 배포 안내, 실기기 점검표, 스토어 글, 버전 1.0.0 | 최종 검정 통과 |
 
-의존: S0 → S1 → S2 → S3 → S4 → S5 → S6 → (S7, S8 순서 무관) → S9b → S10 → S11 → S12. S1과 S2는 서로 다른 폴더라 순서만 지키면 된다. S9a는 S4 뒤 언제든(S5와 동시 가능, 대화 화면이 필요 없음), S9b는 S6·S7 뒤.
+의존: S0 → S1 → S2 → S3 → S4 → S5 → S6a → S6b → (S7, S8 순서 무관) → S9b → S10 → S11 → S12. S1과 S2는 서로 다른 폴더라 순서만 지키면 된다. S9a는 S4 뒤 언제든(S5와 동시 가능, 대화 화면이 필요 없음), S9b는 S6(a·b)·S7 뒤.
 
 ## 4. 진행 방식
 `docs/PROCESS.md` 참고. 단계마다 ① 계획 확인 → ② 개발 → ③ 넓은 검정(`docs/verification/PERSPECTIVES.md`의 관점 목록) → (고침) → ④ 최종 검정 → 머지 → 다음 단계.
@@ -206,3 +206,4 @@ CONTACT/
 12. (S0 계획 확인) 웹 페이지 호스팅 대안 B(Go 서버가 `web/` 직접 제공) 추가.
 13. (S5 계획 확인) 호스팅 기본을 B로(`CONTACT_WEB_BASE` 비면 서버 주소 + `/contact`), 웹 경로 `/contact` 고정, 동시 연결·재연결 때 방 시간 맞추기.
 14. (S9 계획 확인) S9를 S9a(네이티브·덮개, S5와 동시)·S9b(캡처 알림 메시지, S6·S7 뒤)로 나눔. iOS 보안 칸 방식 구현 방법(FlutterView 레이어만, 이름으로 찾기·되돌리기, 빌드 스위치)과 위험을 명세.
+15. (S6 계획 확인) S6를 S6a(엔진: DB 2판·실시간·보내기/받기·지우기)·S6b(화면)로 나눔. outbox 순번 열(S5 F1), too_early 창 고침(S5 F2), 받는 쪽은 보낸 기기 시계 `at`을 표시에도 쓰지 않음, 사라진 대화 줄에 시각을 남기지 않음, 실시간 연결이 있으면 폴링 없음(없을 때 10초).
