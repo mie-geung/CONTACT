@@ -19,6 +19,7 @@
     - 화면 4 영어 문구(디자인은 한국어만): "Add a friend", "Your friend scans this code to connect.", "Scan friend's QR", "Send invite link"
     - 친구 QR 찍기 화면(디자인 없음): 뒤로 + 둥근 모서리 카메라 미리보기 + 아래 회색 한 줄 "Point the camera at your friend's QR code." / "친구의 QR 코드를 비춰 주세요". 결과·오류는 같은 자리 한 줄("This code can't be used." / "쓸 수 없는 코드예요", "This is your code." / "내 코드예요", "이 링크는 이미 쓰였거나 만료됐어요")
     - 카메라 거부 한 줄: "Allow camera access in Settings." / "설정에서 카메라를 허용해 주세요"(설정 바로 열기 버튼은 넣지 않음)
+    - 카메라를 쓸 수 없을 때 한 줄(권한 거부 말고 카메라 없음·사용 중 등, S5 넓은 검정 8번): "Can't use the camera. Connect with an invite link instead." / "카메라를 쓸 수 없어요. 초대 링크로 연결해 주세요"
     - iOS 카메라 권한 문구(OS 창): "The camera is used only to scan a friend's QR code. Nothing is recorded or saved." / "카메라는 친구의 QR 코드를 찍을 때만 써요. 찍은 화면은 저장하지 않아요."
     - QR·초대 링크 만들기 실패 한 줄: "Couldn't make your code. Try again." / "코드를 만들지 못했어요. 다시 시도해 주세요.", "Couldn't make a link. Try again." / "링크를 만들지 못했어요. 다시 시도해 주세요."
     - 초대 웹 페이지: 카드를 읽지 못할 때 "Someone wants to talk with you" / "친구가 대화하자고 해요", 스토어 주소 전 버튼 "Coming soon" / "곧 나와요"(비활성)(스토어 주소가 생기면 iPhone은 App Store, Android는 Google Play 문구로 바꿈 — 그때 확인)
@@ -84,4 +85,4 @@
 
 ## 8. CI 복구 후 확인
 GitHub Actions가 결제 문제로 멈춘 동안(2026-12-21~) 로컬에서 할 수 없는 확인을 모아 둔다. CI가 돌아오면 해당 PR(또는 그 뒤 main)의 CI 결과로 확인한다.
-- ☐ PR #8(S5 친구 연결) Android/iOS 빌드 미확인: 매니페스트(앱 링크 `contactLinkHost`·miecontact·CAMERA·ML Kit 통계 통로 빼기)·`build.gradle.kts`(dart-defines 해석), iOS entitlements·Info.plist·InfoPlist.strings·pbxproj 변경. CI `android-build`(합쳐진 매니페스트 검사 포함)·`ios-build` 초록인지.
+- ☐ PR #8(S5 친구 연결) Android/iOS 빌드 미확인: 매니페스트(앱 링크 `contactLinkHost`·miecontact·CAMERA·ML Kit 통계 통로 빼기)·`build.gradle.kts`(dart-defines 해석, 호스트 소문자 — 넓은 검정 4번)·앱 링크 경로 `android:path="/contact/i/"`(넓은 검정 5번), iOS entitlements·Info.plist·InfoPlist.strings·pbxproj 변경. CI `android-build`(합쳐진 매니페스트 검사 포함)·`ios-build` 초록인지.

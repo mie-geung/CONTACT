@@ -22,8 +22,10 @@ val dartDefines: Map<String, String> =
         ?.toMap()
         ?: emptyMap()
 
+// 호스트는 소문자로 바꾼다: 앱(parseServerOrigin·parseWebBase)이 소문자 호스트로 링크를 만들고,
+// Android 의 intent-filter 호스트 비교는 대소문자를 가리기 때문이다(S5 넓은 검정 4번).
 fun hostOf(url: String?): String? =
-    url?.let { runCatching { URI(it).host }.getOrNull() }?.takeIf { it.isNotEmpty() }
+    url?.let { runCatching { URI(it).host }.getOrNull() }?.lowercase()?.takeIf { it.isNotEmpty() }
 
 val contactLinkHost: String =
     hostOf(dartDefines["CONTACT_WEB_BASE"]) ?: hostOf(dartDefines["CONTACT_SERVER"]) ?: "example.invalid"

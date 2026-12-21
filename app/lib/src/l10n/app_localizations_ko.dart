@@ -102,6 +102,9 @@ class AppLocalizationsKo extends AppLocalizations {
   String get cameraDenied => '설정에서 카메라를 허용해 주세요';
 
   @override
+  String get cameraUnavailable => '카메라를 쓸 수 없어요. 초대 링크로 연결해 주세요';
+
+  @override
   String get codeInvalid => '쓸 수 없는 코드예요';
 
   @override

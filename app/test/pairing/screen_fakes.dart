@@ -160,22 +160,28 @@ class FakeBackend implements PairingBackend {
   }
 }
 
-/// 가짜 카메라: 화면에 빈 상자를 두고, 시험이 [scan]·[deny] 로 결과를 넣는다.
+/// 가짜 카메라: 화면에 빈 상자를 두고, 시험이 [scan]·[deny]·[fail] 로 결과를 넣는다.
 class FakeScanner implements QrScannerFactory {
   ValueChanged<String>? _onCode;
   VoidCallback? _onDenied;
+  VoidCallback? _onUnavailable;
 
   void scan(String text) => _onCode?.call(text);
 
   void deny() => _onDenied?.call();
 
+  /// 권한 말고 다른 카메라 오류(카메라 없음·사용 중 등).
+  void fail() => _onUnavailable?.call();
+
   @override
   Widget build({
     required ValueChanged<String> onCode,
     required VoidCallback onDenied,
+    required VoidCallback onUnavailable,
   }) {
     _onCode = onCode;
     _onDenied = onDenied;
+    _onUnavailable = onUnavailable;
     return const SizedBox.expand(key: Key('fake.camera'));
   }
 }

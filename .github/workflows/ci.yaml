@@ -238,8 +238,9 @@ jobs:
           cache: true
 
       # 서버 주소를 넣어 빌드해 앱 링크 호스트가 매니페스트에 들어가는지도 확인한다(S5).
+      # 일부러 대문자를 섞어, 매니페스트에는 소문자로 들어가는지도 본다(S5 넓은 검정 4번).
       - name: 디버그 APK 빌드
-        run: flutter build apk --debug --dart-define=CONTACT_SERVER=https://links.ci.example
+        run: flutter build apk --debug --dart-define=CONTACT_SERVER=https://Links.CI.example
 
       # S5: 합쳐진 매니페스트 확인 — 앱 링크 호스트가 들어갔고, (제안) ML Kit 사용 통계 전송 통로(cct)는 빠졌는지.
       - name: 합쳐진 매니페스트 검사 (앱 링크·ML Kit 통계 통로)
@@ -251,6 +252,7 @@ jobs:
             if grep -q 'CctBackendFactory' "$f"; then echo "ML Kit 통계 통로가 남아 있음: $f"; exit 1; fi
             grep -q 'android:host="links.ci.example"' "$f" || { echo "앱 링크 호스트 없음: $f"; exit 1; }
             grep -q 'android:scheme="miecontact"' "$f" || { echo "miecontact 주소 없음: $f"; exit 1; }
+            grep -q 'android:path="/contact/i/"' "$f" || { echo "앱 링크 경로(/contact/i/) 없음: $f"; exit 1; }
           done
 
   # iOS 빌드 확인. 비공개 저장소는 macOS 사용 시간이 10배로 계산되므로

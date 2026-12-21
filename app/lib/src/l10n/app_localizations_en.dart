@@ -105,6 +105,10 @@ class AppLocalizationsEn extends AppLocalizations {
   String get cameraDenied => 'Allow camera access in Settings.';
 
   @override
+  String get cameraUnavailable =>
+      'Can\'t use the camera. Connect with an invite link instead.';
+
+  @override
   String get codeInvalid => 'This code can\'t be used.';
 
   @override

@@ -6,6 +6,7 @@ import 'package:contact/src/app_state.dart';
 import 'package:contact/src/crypto/b64u.dart';
 import 'package:contact/src/crypto/bytes.dart';
 import 'package:contact/src/crypto/card.dart';
+import 'package:contact/src/crypto/delivery_token.dart';
 import 'package:contact/src/crypto/envelope.dart';
 import 'package:contact/src/crypto/identity.dart';
 import 'package:contact/src/crypto/payload.dart';
@@ -14,6 +15,7 @@ import 'package:contact/src/crypto/ratchet.dart';
 import 'package:contact/src/crypto/seal.dart';
 import 'package:contact/src/crypto/session.dart';
 import 'package:contact/src/features/pairing/pairing_service.dart';
+import 'package:contact/src/net/envelope_receiver.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../data/storage_helpers.dart';
@@ -237,6 +239,129 @@ void main() {
     expect(a.inbox(), 0);
     final room = (await a.backend.rooms()).single;
     expect(await a.boot.storage.messages.listByRoom(room.id), hasLength(1));
+  });
+
+  // S5 넓은 검정 2번: too_early 로 남기는 봉투는 opk 하나당 20통, 한 가져오기에 50통까지, 서버가 받은 지
+  // 10분이 지나면 버린다(카드 하나로 편지함을 7일 동안 막지 못하게).
+  test('too_early_capped_and_dropped_after_window', () async {
+    final a = await Device.create(net, 'Alex');
+    // 시작 셋(서로 다른 QR): 첫째 25통, 둘째·셋째 각 20통 → 남기는 것은 20 + 20 + 10 = 50(한 가져오기 상한).
+    Future<void> junk(int count) async {
+      final qr = await a.backend.createQr();
+      final m = await manualStart(a, qr);
+      var session = m.session;
+      for (var i = 0; i < count; i++) {
+        final t = await sessionSend(
+          session: session,
+          me: m.me,
+          payload: textP('$i'),
+          nowMs: base,
+        );
+        session = t.session;
+        net.server.deliver(a.id, t.body, ttlMs: 604800000);
+      }
+    }
+
+    await junk(25);
+    await a.fetch();
+    expect(a.inbox(), maxTooEarlyPerOpk, reason: '같은 opk 는 20통만 남김');
+    await junk(20);
+    await junk(20);
+    await a.fetch();
+    expect(a.inbox(), maxTooEarlyPerFetch, reason: '한 가져오기에 50통만 남김');
+    expect(await a.backend.rooms(), isEmpty);
+    // 9분 뒤에는 아직 남긴다(hello 가 조금 늦을 수 있음).
+    net.advance(const Duration(minutes: 9));
+    await a.fetch();
+    expect(a.inbox(), maxTooEarlyPerFetch);
+    // 서버가 받은 지 10분이 넘으면 모두 버리고 ack.
+    net.advance(const Duration(minutes: 2));
+    await a.fetch();
+    expect(a.inbox(), 0);
+    expect(await a.backend.rooms(), isEmpty);
+  });
+
+  test('too_early_within_window_still_delivered_after_late_hello', () async {
+    final a = await Device.create(net, 'Alex');
+    final qr = await a.backend.createQr();
+    final m = await manualStart(a, qr);
+    final t = await sessionSend(
+      session: m.session,
+      me: m.me,
+      payload: textP('먼저'),
+      nowMs: base,
+    );
+    net.server.deliver(a.id, t.body, ttlMs: 86400000);
+    await a.fetch();
+    expect(a.inbox(), 1);
+    // 8분 뒤 hello 가 오면 둘 다 처리된다(창 안).
+    net.advance(const Duration(minutes: 8));
+    net.server.deliver(a.id, m.hello, ttlMs: 86400000);
+    await a.fetch();
+    expect(a.inbox(), 0);
+    final room = (await a.backend.rooms()).single;
+    expect(await a.boot.storage.messages.listByRoom(room.id), hasLength(1));
+  });
+
+  // S5 넓은 검정 1번: I 는 30분 + 여유 10분이 지난 QR 카드로 새 연결을 하지 않는다(상대에게 닿지 않는 방 방지).
+  test('stale_qr_card_rejected', () async {
+    final a = await Device.create(net, 'Alex');
+    final b = await Device.create(net, '민지');
+    final qr = await a.backend.createQr();
+    // 29분: 아직 쓸 수 있음.
+    net.advance(const Duration(minutes: 29));
+    expect(await b.backend.check(qr.text), isA<CardFresh>());
+    // 41분(30분 + 여유 10분 넘음): 쓸 수 없는 코드.
+    net.advance(const Duration(minutes: 12));
+    expect(await b.backend.check(qr.text), isA<CardInvalid>());
+    expect(await b.backend.rooms(), isEmpty);
+    expect(a.inbox(), 0);
+  });
+
+  test('stale_qr_card_connect_refused_after_long_wait', () async {
+    final a = await Device.create(net, 'Alex');
+    final b = await Device.create(net, '민지');
+    final qr = await a.backend.createQr();
+    final card = await freshCard(b, qr.text);
+    // 판정한 뒤 확인 화면을 오래 띄워 둠: 연결할 때 다시 보고 거절한다.
+    net.advance(const Duration(minutes: 45));
+    await expectLater(
+      b.backend.connect(card),
+      throwsA(
+        isA<PairingException>().having(
+          (e) => e.error,
+          'error',
+          PairingError.invalid,
+        ),
+      ),
+    );
+    expect(await b.backend.rooms(), isEmpty);
+    expect(a.inbox(), 0);
+  });
+
+  test('stale_check_skips_invite_and_future_issued', () async {
+    final b = await Device.create(net, '민지');
+    final now = net.clock.now().millisecondsSinceEpoch;
+    final keys = await IdentityKeys.generate();
+    Future<ContactCard> card(CardKind kind, int issued) async => parseCard(
+      await buildCard(
+        me: keys,
+        kind: kind,
+        opkId: randomBytes(16),
+        opkPub: (await x25519NewKeyPair()).publicKey,
+        token: newDeliveryToken(),
+        ttl: 86400,
+        issuedMs: issued,
+        name: 'Alex',
+      ),
+    );
+    final day = const Duration(days: 1).inMilliseconds;
+    // 초대 카드는 issued 를 보지 않는다(claim 이 막음).
+    expect(isStaleQrCard(await card(CardKind.invite, now - day), now), isFalse);
+    // 미래 시각(상대 시계가 앞섬)은 거부하지 않는다.
+    expect(isStaleQrCard(await card(CardKind.qr, now + day), now), isFalse);
+    expect(isStaleQrCard(await card(CardKind.qr, now - day), now), isTrue);
+    expect(await b.backend.check('x'), isA<CardInvalid>());
   });
 
   test('hello_must_be_first_payload', () async {

@@ -52,9 +52,7 @@ void main() {
     final b64 = card.link(_web).split('#').last;
     for (final t in [
       'https://evil.example/contact/i/#$b64',
-      'https://CONTACT.example/contact/i/#$b64',
-      'https://contact.example/contact/i/?x=1#$b64',
-      'miecontact://other?c=$b64',
+      'https://contact.example/other/i/#$b64',
       'hello',
       '',
     ]) {
@@ -67,6 +65,27 @@ void main() {
     expect(none.pending, isNull);
     r.dispose();
     none.dispose();
+  });
+
+  // S5 넓은 검정 5번: 우리 링크처럼 시작하지만 조금 바뀐 주소는 무시하지 않고 카드 없는 링크로 들고 있다
+  // ("쓸 수 없는 코드예요" 한 줄).
+  test('link_router_mangled_own_link_shows_invalid', () async {
+    final b64 = card.link(_web).split('#').last;
+    for (final t in [
+      'https://CONTACT.example/contact/i/#$b64',
+      'https://contact.example/contact/i/?x=1#$b64',
+      'https://contact.example/contact/i#$b64',
+      'https://contact.example/contact/i/#$b64 ',
+      'https://contact.example/contact/i/#${b64}x',
+      'miecontact://other?c=$b64',
+      'MIECONTACT://i?c=$b64',
+    ]) {
+      final r = LinkRouter(source: FakeLinks(), webBase: _web);
+      await r.handle(t);
+      expect(r.pending, isNotNull, reason: t);
+      expect(r.pending!.card, isNull, reason: t);
+      r.dispose();
+    }
   });
 
   test('link_router_broken_card_keeps_null_card', () async {

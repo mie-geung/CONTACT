@@ -26,10 +26,12 @@ abstract interface class ShareSheet {
 
 /// QR 찍기 미리보기.
 abstract interface class QrScannerFactory {
-  /// 카메라 미리보기 위젯. 읽은 글자는 [onCode], 카메라 권한이 없으면 [onDenied].
+  /// 카메라 미리보기 위젯. 읽은 글자는 [onCode], 카메라 권한이 없으면 [onDenied],
+  /// 그 밖의 이유로 카메라를 쓸 수 없으면(카메라 없음·사용 중·지원 안 함·초기화 실패) [onUnavailable].
   Widget build({
     required ValueChanged<String> onCode,
     required VoidCallback onDenied,
+    required VoidCallback onUnavailable,
   });
 }
 
@@ -88,14 +90,24 @@ class MobileQrScanner implements QrScannerFactory {
   Widget build({
     required ValueChanged<String> onCode,
     required VoidCallback onDenied,
-  }) => _ScannerView(onCode: onCode, onDenied: onDenied);
+    required VoidCallback onUnavailable,
+  }) => _ScannerView(
+    onCode: onCode,
+    onDenied: onDenied,
+    onUnavailable: onUnavailable,
+  );
 }
 
 class _ScannerView extends StatefulWidget {
-  const _ScannerView({required this.onCode, required this.onDenied});
+  const _ScannerView({
+    required this.onCode,
+    required this.onDenied,
+    required this.onUnavailable,
+  });
 
   final ValueChanged<String> onCode;
   final VoidCallback onDenied;
+  final VoidCallback onUnavailable;
 
   @override
   State<_ScannerView> createState() => _ScannerViewState();
@@ -106,7 +118,7 @@ class _ScannerViewState extends State<_ScannerView> {
     formats: const [BarcodeFormat.qrCode],
     autoZoom: false,
   );
-  bool _deniedSent = false;
+  bool _errorSent = false;
 
   @override
   void dispose() {
@@ -128,11 +140,15 @@ class _ScannerViewState extends State<_ScannerView> {
         }
       },
       errorBuilder: (context, error) {
-        if (error.errorCode == MobileScannerErrorCode.permissionDenied &&
-            !_deniedSent) {
-          _deniedSent = true;
+        // 오류는 한 번만 알린다. 권한 거부는 "설정에서 허용" 한 줄, 그 밖(카메라 없음·사용 중·지원 안 함 등)은
+        // "카메라를 쓸 수 없어요" 한 줄(S5 넓은 검정 8번).
+        if (!_errorSent) {
+          _errorSent = true;
+          final denied =
+              error.errorCode == MobileScannerErrorCode.permissionDenied;
           WidgetsBinding.instance.addPostFrameCallback((_) {
-            if (mounted) widget.onDenied();
+            if (!mounted) return;
+            denied ? widget.onDenied() : widget.onUnavailable();
           });
         }
         return const SizedBox.expand();

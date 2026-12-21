@@ -7,11 +7,19 @@
 //   빼고 끝(화면 표시는 S6).
 // - 그 밖(연결 실패·5xx·429 등): 같은 바이트로 다시. 1·2·4 … 최대 60초 간격, 봉투 만료 전까지.
 //   다시 보내기는 앱이 앞에 있을 때만 돈다(뒤로 가면 [stop]).
+// - 같은 방 안에서는 넣은 순서대로만 보낸다: 앞의 것이 아직 안 나갔으면(다시 보내기 기다림·실패) 그 방의 뒤의
+//   것은 이번 차례에 보내지 않는다. hello 보다 뒷 메시지가 먼저 서버에 닿으면 받는 쪽은 잠깐만(10분) 기다려
+//   주기 때문이다(PROTOCOL 7장 2, S5 넓은 검정 2번).
+// - 예상하지 못한 오류(저장소 오류 등)가 나도 그 항목만 다음으로 미루고 나머지를 계속 보내며, 다시 보내기
+//   예약은 항상 건다(S5 넓은 검정 9번).
 // - 봉투·토큰·ID 는 로그에 찍지 않는다.
 
 import 'dart:async';
 
+import 'package:meta/meta.dart';
+
 import '../crypto/b64u.dart';
+import '../data/repos/outbox_repo.dart';
 import '../data/storage.dart';
 import 'api_client.dart';
 
@@ -33,6 +41,10 @@ class EnvelopeSender {
   bool _running = false;
   bool _again = false;
   bool _active = false;
+
+  /// 다시 보내기가 예약돼 있는지(시험용).
+  @visibleForTesting
+  bool get retryScheduled => _timer != null;
 
   /// 앱이 앞에 있음: 지금 보내고, 다음 다시 보내기를 예약한다.
   void start() {
@@ -61,44 +73,73 @@ class EnvelopeSender {
       } while (_again);
     } finally {
       _running = false;
+      // 예외로 빠져나가도 다시 보내기 예약은 건다(예약 자체의 저장소 오류는 다음 시작에 다시).
+      try {
+        await _schedule();
+      } catch (_) {}
     }
-    await _schedule();
   }
 
   Future<void> _flushOnce() async {
-    for (final item in await _s.outbox.due()) {
-      final body = await _s.outbox.envelope(item.id);
-      if (body == null) {
-        await _s.outbox.delete(item.id);
+    final now = _s.nowMs();
+    // 앞의 것이 아직 안 나가 이번 차례에 보내지 않을 방.
+    final blocked = <String>{};
+    for (final item in await _s.outbox.all()) {
+      if (blocked.contains(item.roomId)) continue;
+      if (item.nextTry > now) {
+        blocked.add(item.roomId);
         continue;
       }
-      final room = await _s.rooms.get(item.roomId);
-      final contact = room == null
-          ? null
-          : await _s.contacts.get(room.contactId);
-      final token = contact?.deliveryToken;
-      if (contact == null || token == null || token.length != 32) {
-        await _s.outbox.delete(item.id);
-        continue;
-      }
+      bool sent;
       try {
-        await _api.sendEnvelope(
-          token: token,
-          to: b64uEncode(contact.deviceId),
-          ttl: item.ttl,
-          body: body,
-        );
-        await _s.outbox.delete(item.id);
-      } on ApiException catch (e) {
-        if (_isFinal(e)) {
-          await _s.outbox.delete(item.id);
-        } else {
-          final next = _s.nowMs() + retryDelay(item.attempts).inMilliseconds;
-          await _s.outbox.markAttempt(item.id, next);
-        }
-      } finally {
-        token.fillRange(0, token.length, 0);
+        sent = await _sendOne(item);
+      } catch (_) {
+        // 예상하지 못한 오류: 이 항목만 다음으로 미루고 계속(내용은 남기지 않음).
+        sent = false;
+        try {
+          await _s.outbox.markAttempt(
+            item.id,
+            _s.nowMs() + retryDelay(item.attempts).inMilliseconds,
+          );
+        } catch (_) {}
       }
+      if (!sent) blocked.add(item.roomId);
+    }
+  }
+
+  /// 항목 하나를 보낸다. 나갔거나 outbox 에서 뺐으면 true, 다시 보내야 하면 false.
+  Future<bool> _sendOne(OutboxItem item) async {
+    final body = await _s.outbox.envelope(item.id);
+    if (body == null) {
+      await _s.outbox.delete(item.id);
+      return true;
+    }
+    final room = await _s.rooms.get(item.roomId);
+    final contact = room == null ? null : await _s.contacts.get(room.contactId);
+    final token = contact?.deliveryToken;
+    if (contact == null || token == null || token.length != 32) {
+      await _s.outbox.delete(item.id);
+      return true;
+    }
+    try {
+      await _api.sendEnvelope(
+        token: token,
+        to: b64uEncode(contact.deviceId),
+        ttl: item.ttl,
+        body: body,
+      );
+      await _s.outbox.delete(item.id);
+      return true;
+    } on ApiException catch (e) {
+      if (_isFinal(e)) {
+        await _s.outbox.delete(item.id);
+        return true;
+      }
+      final next = _s.nowMs() + retryDelay(item.attempts).inMilliseconds;
+      await _s.outbox.markAttempt(item.id, next);
+      return false;
+    } finally {
+      token.fillRange(0, token.length, 0);
     }
   }
 

@@ -9,7 +9,10 @@
 //   4. type 0x01 → 보낸 이의 세션으로 `sessionReceive`. 세션이 없으면 버리고 ack.
 //   5. `too_early`(hello 보다 먼저 온 같은 시작의 뒷 메시지)는 저장·ack 하지 않고 모아 두었다가, **같은 가져오기
 //      안에서** hello 로 새 세션이 생길 때마다 그 자리에서 다시 처리한다(새 세션 하나당 한 번씩). 끝까지
-//      `too_early` 면 ack 하지 않는다(다음 가져오기에 다시 옴, 끝내 hello 가 없으면 서버 만료).
+//      `too_early` 면 ack 하지 않는다(다음 가져오기에 다시 옴).
+//      단, 카드 하나로 편지함을 막지 못하게 남기는 것을 좁힌다(S5 넓은 검정 2번, PROTOCOL 7장 2):
+//      서버가 받은 지 [tooEarlyWindow] 가 지났거나, 같은 opk 로 [maxTooEarlyPerOpk] 통, 한 가져오기에
+//      [maxTooEarlyPerFetch] 통을 넘으면 버리고 ack 한다.
 //   6. 그 밖의 실패는 버리고 ack. 저장 실패(DB 오류)는 ack 하지 않는다(다음에 다시).
 // 저장은 상대 잠금 안에서 한 트랜잭션(EnvelopeStore.saveReceivedEnvelope). 오류 내용·봉투는 로그에 남기지 않는다.
 
@@ -49,12 +52,56 @@ class RoomChange {
   String toString() => 'RoomChange(…)';
 }
 
+/// `too_early` 봉투를 남겨 두는 최대 시간(서버가 받은 시각부터). hello 는 같은 시작의 앞 봉투라 보통 몇 초,
+/// 늦어도 몇 분 안에 서버에 있다. 이보다 오래 hello 가 없으면 다시 와도 소용없다고 보고 버린다.
+const Duration tooEarlyWindow = Duration(minutes: 10);
+
+/// 같은 opk(같은 시작)로 남겨 두는 `too_early` 봉투 수 상한. 넘는 것은 버리고 ack.
+const int maxTooEarlyPerOpk = 20;
+
+/// 한 가져오기에서 남겨 두는 `too_early` 봉투 수 상한. 넘는 것은 버리고 ack.
+const int maxTooEarlyPerFetch = 50;
+
+/// 한 가져오기 동안 `too_early` 로 남긴 봉투(부르는 쪽이 가져오기 하나에 하나씩 만듦).
+class TooEarlyQueue {
+  final List<FetchedEnvelope> _items = [];
+  final Map<String, String> _opkOf = {};
+
+  int get length => _items.length;
+  bool get isEmpty => _items.isEmpty;
+  bool get isNotEmpty => _items.isNotEmpty;
+  List<FetchedEnvelope> snapshot() => List.of(_items);
+  bool contains(FetchedEnvelope e) => _opkOf.containsKey(e.id);
+
+  /// 남길 수 있으면 넣고 true. 상한을 넘으면 넣지 않고 false(부르는 쪽이 버리고 ack).
+  bool tryAdd(FetchedEnvelope e, String opkKey) {
+    if (contains(e)) return true;
+    if (_items.length >= maxTooEarlyPerFetch) return false;
+    var same = 0;
+    for (final k in _opkOf.values) {
+      if (k == opkKey) same++;
+    }
+    if (same >= maxTooEarlyPerOpk) return false;
+    _items.add(e);
+    _opkOf[e.id] = opkKey;
+    return true;
+  }
+
+  void remove(FetchedEnvelope e) {
+    _items.removeWhere((x) => x.id == e.id);
+    _opkOf.remove(e.id);
+  }
+}
+
 enum _Outcome { ack, keep, failed, saved, connected }
 
 class _Result {
-  const _Result(this.outcome, [this.change]);
+  const _Result(this.outcome, [this.change, this.opkKey]);
   final _Outcome outcome;
   final RoomChange? change;
+
+  /// keep(`too_early`)일 때 그 시작의 opk ID(b64u). 상한을 셀 때 쓴다.
+  final String? opkKey;
 }
 
 class EnvelopeReceiver {
@@ -75,7 +122,7 @@ class EnvelopeReceiver {
 
   /// 한 번의 가져오기: 모든 페이지를 처리하고 ack 를 보낸다. 받은 봉투 수.
   Future<int> fetchOnce(ApiClient api, DeviceAuth auth) async {
-    final deferred = <FetchedEnvelope>[];
+    final deferred = TooEarlyQueue();
     final pendingAcks = <String>[];
     Future<void> sendAcks() async {
       while (pendingAcks.isNotEmpty) {
@@ -101,7 +148,7 @@ class EnvelopeReceiver {
   Future<List<String>> processPage(
     List<FetchedEnvelope> page,
     IdentityKeys me,
-    List<FetchedEnvelope> deferred,
+    TooEarlyQueue deferred,
   ) async {
     final acks = <String>[];
     for (final e in page) {
@@ -109,7 +156,7 @@ class EnvelopeReceiver {
       _apply(e, r, acks, deferred);
       if (r.outcome == _Outcome.connected && deferred.isNotEmpty) {
         // 새 세션이 생겼다: 모아 둔 봉투를 한 번씩 다시(이 안에서 또 새 세션이 생겨도 다시 돌지 않음).
-        for (final d in List.of(deferred)) {
+        for (final d in deferred.snapshot()) {
           final r2 = await _process(d, me);
           if (r2.outcome == _Outcome.keep) continue;
           deferred.remove(d);
@@ -124,7 +171,7 @@ class EnvelopeReceiver {
     FetchedEnvelope e,
     _Result r,
     List<String> acks,
-    List<FetchedEnvelope>? deferred,
+    TooEarlyQueue? deferred,
   ) {
     switch (r.outcome) {
       case _Outcome.ack:
@@ -132,8 +179,9 @@ class EnvelopeReceiver {
       case _Outcome.connected:
         acks.add(e.id);
       case _Outcome.keep:
-        if (deferred != null && !deferred.any((d) => d.id == e.id)) {
-          deferred.add(e);
+        // 상한을 넘으면 남기지 않고 버린다(ack). 다시 처리 중(deferred == null)이면 이미 목록에 있다.
+        if (deferred != null && !deferred.tryAdd(e, r.opkKey ?? '')) {
+          acks.add(e.id);
         }
       case _Outcome.failed:
         break;
@@ -168,9 +216,13 @@ class EnvelopeReceiver {
         () => inner.prekey != null ? _prekey(e, inner, me) : _normal(e, inner),
       );
     } on CryptoFailure catch (f) {
-      return f.retryLater
-          ? const _Result(_Outcome.keep)
-          : const _Result(_Outcome.ack);
+      if (!f.retryLater) return const _Result(_Outcome.ack);
+      // 서버가 받은 지 오래됐는데 아직 hello 가 없으면 남기지 않는다(편지함 막기 방어).
+      if (_s.nowMs() - _localMs(e) > tooEarlyWindow.inMilliseconds) {
+        return const _Result(_Outcome.ack);
+      }
+      final p = inner.prekey;
+      return _Result(_Outcome.keep, null, p == null ? '' : b64uEncode(p.opkId));
     } on StaleSessionException {
       return const _Result(_Outcome.failed);
     } on StorageException catch (s) {

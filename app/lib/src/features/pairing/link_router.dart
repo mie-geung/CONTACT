@@ -1,7 +1,10 @@
 // 앱 링크 받기(S5): app_links 로 들어온 주소(원문 문자열) → 카드 해석 → 화면(I2·I3)이 꺼내 쓴다.
 //
-// - 세 형식(https 링크, miecontact 링크, QR 글자)을 S2 `cardBytesFromAddress` 하나로 읽는다. 우리 링크 모양이
-//   아니면 무시한다. 문자열을 `Uri` 로 바꾸지 않는다(정규화로 글자가 바뀌면 해석이 어긋날 수 있음).
+// - 세 형식(https 링크, miecontact 링크, QR 글자)을 S2 `cardBytesFromAddress` 하나로 읽는다. 문자열을 `Uri` 로
+//   바꾸지 않는다(정규화로 글자가 바뀌면 해석이 어긋날 수 있음).
+// - 남의 링크는 무시한다. 다만 우리 링크처럼 시작하는데(`<웹 주소>/i`, `miecontact:` — 대소문자 무시) 해석에
+//   실패한 주소(메신저가 조금 바꿔 넘긴 링크 등)는 카드 없는 링크로 들고 있어 "쓸 수 없는 코드예요" 한 줄을
+//   보이게 한다 — 앱이 열리기만 하고 아무 일도 없는 일을 막는다(S5 넓은 검정 5번).
 // - 들고 있는 링크는 **메모리에만** 하나(디스크에 저장하지 않음). 새 링크가 오면 바꾼다.
 // - 부팅 중·이름 화면에서는 들고 있다가 이름 화면이면 I2, 준비가 끝나면(대화 목록) I3 으로 연다. 시작 실패면 버린다
 //   (그 판단은 AppRoot 가 한다).
@@ -63,13 +66,15 @@ class LinkRouter extends ChangeNotifier {
     final base = _webBase;
     if (base == null || _disposed) return;
     final bytes = cardBytesFromAddress(text, base);
-    if (bytes == null) return;
+    if (bytes == null && !_looksOurs(text, base)) return;
     final mine = ++_seq;
     ContactCard? card;
-    try {
-      card = await parseCard(bytes);
-    } on CryptoFailure {
-      card = null;
+    if (bytes != null) {
+      try {
+        card = await parseCard(bytes);
+      } on CryptoFailure {
+        card = null;
+      }
     }
     // 그사이 더 새 링크가 왔으면 이 결과는 버린다.
     if (_disposed || mine != _seq) {
@@ -79,6 +84,17 @@ class LinkRouter extends ChangeNotifier {
     _pending?.card?.token.destroy();
     _pending = PendingLink(text: text, card: card);
     notifyListeners();
+  }
+
+  /// 우리 링크처럼 시작하는지(대소문자·앞뒤 공백 무시). 해석은 하지 않는다.
+  static bool _looksOurs(String text, String webBase) {
+    if (text.length > 4096) return false;
+    final t = text.trim().toLowerCase();
+    var b = webBase.toLowerCase();
+    while (b.endsWith('/')) {
+      b = b.substring(0, b.length - 1);
+    }
+    return t.startsWith('$b/i') || t.startsWith('miecontact:');
   }
 
   /// 들고 있는 링크를 꺼낸다(꺼내면 비움).

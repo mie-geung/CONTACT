@@ -31,6 +31,7 @@
   "inviteFailed": "링크를 만들지 못했어요. 다시 시도해 주세요.",
   "scanHint": "친구의 QR 코드를 비춰 주세요.",
   "cameraDenied": "설정에서 카메라를 허용해 주세요",
+  "cameraUnavailable": "카메라를 쓸 수 없어요. 초대 링크로 연결해 주세요",
   "codeInvalid": "쓸 수 없는 코드예요",
   "codeOwn": "내 코드예요",
   "invitedBy": "{name}님의 초대",

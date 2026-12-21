@@ -111,6 +111,20 @@ void main() {
       expect(backend.qrCalls, 2);
     });
 
+    // S5 넓은 검정 6번: 기기 시계를 되감아 앱 시계(저장소)가 하루 앞서 있어도 30분 뒤 새 QR.
+    testWidgets('qr_refreshes_after_30_min_even_if_app_clock_ahead', (
+      tester,
+    ) async {
+      backend = FakeBackend(clock: FakeClock(DateTime.utc(2026, 12, 22, 9)));
+      await show(tester, const PairScreen());
+      expect(_k('pair.qr.opk1'), findsOneWidget);
+      await tester.pump(const Duration(minutes: 30, seconds: 1));
+      await tester.pumpAndSettle();
+      expect(backend.qrCalls, 2);
+      expect(_k('pair.qr.opk2'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+    });
+
     testWidgets('qr_refreshes_when_used', (tester) async {
       backend.addRoom(const RoomSummary(id: 'r1', name: 'Jiwoo', ttl: 86400));
       await show(tester, const PairScreen());
@@ -261,6 +275,59 @@ void main() {
       expect(_textOf(tester, 'scan.line'), isNotEmpty);
     });
 
+    // S5 넓은 검정 7번: 같은 쓸 수 없는 코드를 카메라가 계속 감지해도 한 번만 판정한다.
+    testWidgets('scan_same_invalid_code_checked_once', (tester) async {
+      backend.onCheck = (_) => const CardInvalid();
+      await show(tester, const ScanScreen());
+      for (var i = 0; i < 5; i++) {
+        plugins.scanner.scan('bad');
+        await tester.pumpAndSettle();
+      }
+      expect(backend.checked, ['bad']);
+      // 다른 코드는 판정한다.
+      plugins.scanner.scan('other');
+      await tester.pumpAndSettle();
+      expect(backend.checked, ['bad', 'other']);
+    });
+
+    testWidgets('scan_same_own_or_used_code_checked_once', (tester) async {
+      backend.onCheck = (_) => const CardOwn();
+      await show(tester, const ScanScreen());
+      plugins.scanner.scan('mine');
+      await tester.pumpAndSettle();
+      plugins.scanner.scan('mine');
+      await tester.pumpAndSettle();
+      expect(backend.checked, ['mine']);
+      backend.onCheck = (_) => CardFresh(qrCard.card);
+      backend.connectError = const PairingException(PairingError.linkUsed);
+      plugins.scanner.scan('used');
+      await tester.pumpAndSettle();
+      plugins.scanner.scan('used');
+      await tester.pumpAndSettle();
+      expect(backend.checked, ['mine', 'used']);
+      expect(backend.connects, 1);
+    });
+
+    testWidgets('scan_network_failure_can_retry_same_code', (tester) async {
+      backend.onCheck = (_) => CardFresh(qrCard.card);
+      backend.connectError = const PairingException(PairingError.network);
+      await show(tester, const ScanScreen());
+      plugins.scanner.scan('net');
+      await tester.pumpAndSettle();
+      plugins.scanner.scan('net');
+      await tester.pumpAndSettle();
+      expect(backend.connects, 2, reason: '네트워크 실패는 다시 해 볼 수 있음');
+    });
+
+    // S5 넓은 검정 8번: 권한 말고 다른 카메라 오류도 한 줄로 알린다.
+    testWidgets('camera_unavailable_shows_line', (tester) async {
+      await show(tester, const ScanScreen(), locale: const Locale('ko'));
+      plugins.scanner.fail();
+      await tester.pumpAndSettle();
+      expect(_k('fake.camera'), findsNothing);
+      expect(_textOf(tester, 'scan.line'), '카메라를 쓸 수 없어요. 초대 링크로 연결해 주세요');
+    });
+
     testWidgets('camera_denied_shows_line', (tester) async {
       await show(tester, const ScanScreen());
       expect(_k('fake.camera'), findsOneWidget);
@@ -274,6 +341,55 @@ void main() {
   // ------------------------------------------------------------ I3 연결 확인
 
   group('I3', () {
+    // S5 넓은 검정 11번: "나중에"로 나가면 카드의 상대 배달 토큰을 0으로 덮는다.
+    testWidgets('confirm_not_now_destroys_token', (tester) async {
+      final card = (await tester.runAsync(
+        () => makeTestCard(kind: CardKind.invite, name: 'Mia'),
+      ))!.card;
+      expect(card.token.copyBytes().any((b) => b != 0), isTrue);
+      await show(
+        tester,
+        Builder(
+          builder: (context) => Center(
+            child: TextButton(
+              onPressed: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => ConnectConfirmScreen(card: card),
+                ),
+              ),
+              child: const Text('open'),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('open'));
+      await tester.pumpAndSettle();
+      await tester.tap(_k('confirm.notNow'));
+      await tester.pumpAndSettle();
+      expect(find.byType(ConnectConfirmScreen), findsNothing);
+      expect(backend.connects, 0);
+      expect(card.token.copyBytes().every((b) => b == 0), isTrue);
+    });
+
+    testWidgets('confirm_destroys_token_only_after_connect_finishes', (
+      tester,
+    ) async {
+      final card = (await tester.runAsync(
+        () => makeTestCard(kind: CardKind.invite, name: 'Mia'),
+      ))!.card;
+      final gate = backend.connectGate = Completer<void>();
+      await show(tester, ConnectConfirmScreen(card: card));
+      await tester.tap(_k('confirm.connect'));
+      await tester.pump();
+      expect(backend.connects, 1);
+      // 연결 중에 화면이 사라져도 연결이 끝나기 전에는 지우지 않는다.
+      await tester.pumpWidget(const SizedBox());
+      expect(card.token.copyBytes().any((b) => b != 0), isTrue);
+      gate.complete();
+      await tester.pump();
+      expect(card.token.copyBytes().every((b) => b == 0), isTrue);
+    });
+
     testWidgets('confirm_screen_initials', (tester) async {
       await show(tester, ConnectConfirmScreen(card: inviteCard.card));
       final peer = find.descendant(

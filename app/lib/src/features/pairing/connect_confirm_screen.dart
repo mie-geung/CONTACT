@@ -5,6 +5,10 @@
 // - 연결하기: 버튼을 끄고 → (초대 카드면 claim) → X3DH·hello → 저장 → 보내기 → 방(I4).
 // - 나중에: 아무것도 보내지 않고(claim 도 안 함) 대화 목록으로. 같은 링크를 24시간 안에 다시 열 수 있다.
 // 첫 글자는 이름의 첫 글자 묶음(grapheme)을 그대로(대소문자 바꾸지 않음).
+// - 화면을 떠나면(연결했든, "나중에"·뒤로든) 카드의 상대 배달 토큰을 메모리에서 0으로 덮는다(최선 노력,
+//   연결 중이면 연결이 끝난 뒤. 연결에 쓴 토큰은 이미 DB 에 저장됨, S5 넓은 검정 11번).
+
+import 'dart:async';
 
 import 'package:flutter/material.dart';
 
@@ -34,6 +38,9 @@ class _ConnectConfirmScreenState extends State<ConnectConfirmScreen> {
   bool _busy = false;
   PairingError? _error;
 
+  /// 진행 중인 연결(끝나면 완료). 화면을 닫을 때 토큰을 지우기 전에 기다린다.
+  Completer<void>? _inFlight;
+
   @override
   void initState() {
     super.initState();
@@ -49,6 +56,7 @@ class _ConnectConfirmScreenState extends State<ConnectConfirmScreen> {
       _error = null;
     });
     final backend = PairingScope.of(context).backend;
+    final done = _inFlight = Completer<void>();
     try {
       final roomId = await backend.connect(widget.card);
       if (!mounted) return;
@@ -58,8 +66,22 @@ class _ConnectConfirmScreenState extends State<ConnectConfirmScreen> {
     } catch (_) {
       if (mounted) setState(() => _error = PairingError.network);
     } finally {
+      done.complete();
+      if (identical(_inFlight, done)) _inFlight = null;
       if (mounted) setState(() => _busy = false);
     }
+  }
+
+  @override
+  void dispose() {
+    final token = widget.card.token;
+    final f = _inFlight;
+    if (f == null) {
+      token.destroy();
+    } else {
+      unawaited(f.future.whenComplete(token.destroy));
+    }
+    super.dispose();
   }
 
   @override

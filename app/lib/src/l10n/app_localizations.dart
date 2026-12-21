@@ -284,6 +284,12 @@ abstract class AppLocalizations {
   /// **'Allow camera access in Settings.'**
   String get cameraDenied;
 
+  /// (제안) 카메라를 쓸 수 없을 때(권한 거부 말고: 카메라 없음·사용 중·지원 안 함 등) 찍기 화면의 한 줄.
+  ///
+  /// In en, this message translates to:
+  /// **'Can\'t use the camera. Connect with an invite link instead.'**
+  String get cameraUnavailable;
+
   /// (제안) 찍은 코드·연 링크가 CONTACT 코드가 아니거나 틀렸을 때 작은 한 줄.
   ///
   /// In en, this message translates to:

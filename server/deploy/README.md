@@ -104,7 +104,7 @@ curl -s  http://127.0.0.1:8080/.well-known/assetlinks.json
 
 - 폴더가 없거나 폴더가 아니면 서버가 시작하지 않는다(종료 코드 2). 비워 두면(기본) 꺼짐 — 그 밖 경로는 모두 JSON 404.
 - `/contact/…`와 `/.well-known/…`만 파일을 찾는다. `/v1`·`/healthz`는 같은 이름 파일이 있어도 API 그대로.
-- GET·HEAD만, 폴더 목록·리디렉트 없음, 심볼릭 링크·숨김 파일(`.well-known` 제외)·퍼센트 인코딩 경로는 404, HTML에는 CSP 헤더. 접속 로그는 남기지 않는다.
+- GET·HEAD만, 폴더 목록·리디렉트 없음, 숨김 파일(`.well-known` 제외)·퍼센트 인코딩 경로·마지막 항목이 심볼릭 링크인 경로는 404, 폴더 밖으로는 나갈 수 없음(`os.Root`, 폴더 안을 가리키는 중간 폴더 링크는 따라가므로 웹 폴더에 링크를 두지 않는다), HTML에는 CSP 헤더. 접속 로그는 남기지 않는다.
 - 서비스는 `ProtectSystem=strict`라 이 폴더를 읽기만 한다(쓰기 필요 없음).
 - 앱 빌드는 `CONTACT_WEB_BASE`를 비워 둔다(= `<서버 주소>/contact`). iOS는 `app/ios/Flutter/ContactLinks.xcconfig`의 `CONTACT_LINK_HOST`를 서버 호스트로(`docs/USER_TODO.md` 3).
 

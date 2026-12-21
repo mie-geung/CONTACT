@@ -71,7 +71,9 @@ void main() {
     );
     expect(m, contains('android:autoVerify="true"'));
     expect(m, contains(r'android:host="${contactLinkHost}"'));
-    expect(m, contains('android:pathPrefix="/contact/i"'));
+    // 경로는 정확히 /contact/i/ (비슷한 주소로 앱이 열리지 않게, 넓은 검정 5번).
+    expect(m, contains('android:path="/contact/i/"'));
+    expect(m, isNot(contains('android:pathPrefix=')));
     expect(m, contains('<data android:scheme="miecontact" android:host="i"/>'));
     expect(
       m,
@@ -90,6 +92,11 @@ void main() {
     );
     final gradle = File('android/app/build.gradle.kts').readAsStringSync();
     expect(gradle, contains('manifestPlaceholders["contactLinkHost"]'));
+    // 호스트는 소문자로(앱이 만드는 링크와 같게, 넓은 검정 4번).
+    expect(
+      RegExp(r'fun hostOf[^\n]*\n[^\n]*\.lowercase\(\)').hasMatch(gradle),
+      isTrue,
+    );
   });
 
   test('ios_entitlements_url_scheme_camera_text (S5)', () {

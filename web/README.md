@@ -40,7 +40,7 @@
 - 지킬 규칙(S5에서 구현, `server/internal/web` 시험):
   - GET·HEAD만 받는다.
   - 폴더 목록을 보여 주지 않는다.
-  - `..`·숨김 파일(`.well-known` 제외)은 거부한다. 심볼릭 링크는 따라가지 않는다(`os.Root` 사용).
+  - `..`·숨김 파일(`.well-known` 제외)은 거부한다. `os.Root` 로 열어 폴더 밖으로는 나갈 수 없다(밖을 가리키는 링크는 404). 요청한 **마지막 항목**이 심볼릭 링크면 404이지만, 폴더 안을 가리키는 **중간** 폴더 링크는 따라간다 — `web/` 안에 링크를 두지 않는다.
   - HTML 응답에 CSP 헤더: `default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`.
   - `.well-known/apple-app-site-association`은 `application/json`으로 보낸다.
   - 접속 로그를 남기지 않는다(API와 같음).

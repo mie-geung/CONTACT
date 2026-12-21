@@ -9,9 +9,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:provider/provider.dart';
 
-import '../../core/clock.dart';
 import '../../l10n/app_localizations.dart';
 import '../../ui/tokens.dart';
 import '../../ui/widgets/back_button_plain.dart';
@@ -61,7 +59,6 @@ class _PairScreenState extends State<PairScreen> {
     final mine = ++_gen;
     _refresh?.cancel();
     final backend = PairingScope.of(context).backend;
-    final clock = Provider.of<Clock>(context, listen: false);
     try {
       final qr = await backend.createQr();
       if (!mounted || mine != _gen) return;
@@ -69,9 +66,10 @@ class _PairScreenState extends State<PairScreen> {
         _qr = qr;
         _qrFailed = false;
       });
-      var wait = qr.validUntilMs - clock.now().millisecondsSinceEpoch;
-      if (wait < 1000) wait = 1000;
-      _refresh = Timer(Duration(milliseconds: wait), () {
+      // 카드 유효 시간(30분)이 지나면 새로 그린다. `validUntilMs` 는 앱 시계(되감기를 막는 최고 시각) 기준이라
+      // 기기 시계를 되감았으면 기기 시계와 어긋난다 — 그 차로 기다리면 만료된 QR 이 오래 남으므로 고정 시간으로
+      // 기다린다(S5 넓은 검정 6번). 카드를 만든 직후이므로 남은 시간은 30분 이하다.
+      _refresh = Timer(qrCardLifetime, () {
         if (mounted) unawaited(_makeQr());
       });
     } catch (_) {

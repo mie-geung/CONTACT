@@ -39,6 +39,22 @@ export '../../net/envelope_receiver.dart' show RoomChange;
 /// QR 카드 유효 시간(PROTOCOL 5.3).
 const Duration qrCardLifetime = Duration(minutes: 30);
 
+/// I 쪽이 QR 카드의 `issued` 로 오래된 카드를 거를 때 두는 여유(두 기기 시계 차이용, PROTOCOL 5.3, 제안).
+const Duration qrCardStaleGrace = Duration(minutes: 10);
+
+/// QR 카드(kind 0x01)가 너무 오래됐는지(I 쪽 판정, S5 넓은 검정 1번).
+///
+/// R 은 QR 의 opk 를 만든 때 + 30분까지만 받으므로, 그보다 오래된 카드(스크린숏·복사한 글자)로 연결하면
+/// I 쪽에만 방이 생기고 상대에게는 닿지 않는다("답이 없는 방"). 그래서 `issued + 30분 + 여유` 가 지금(내 앱
+/// 시계)보다 이르면 쓸 수 없는 코드로 본다. `issued` 는 R 의 시계라 두 기기 시계가 다를 수 있으므로 여유를
+/// 두고, 미래 시각은 거부하지 않는다(받는 쪽 판단은 그대로 R). 초대 카드는 서버 claim 이 막으므로 보지 않는다.
+bool isStaleQrCard(ContactCard card, int nowMs) =>
+    card.kind == CardKind.qr &&
+    card.issuedMs +
+            qrCardLifetime.inMilliseconds +
+            qrCardStaleGrace.inMilliseconds <
+        nowMs;
+
 /// 새 대화 기본 시간(초). 설정 화면(S8·S11)이 생기기 전까지 24시간(제안).
 const int defaultNewRoomTtl = 86400;
 
@@ -374,6 +390,11 @@ class StoragePairingBackend implements PairingBackend {
       final room = await _s.rooms.byContact(friend.id);
       return room == null ? const CardInvalid() : CardKnownFriend(room.id);
     }
+    // 이미 친구면 위에서 방으로 갔다(아무것도 보내지 않으니 오래된 카드여도 괜찮음). 새 연결만 거른다.
+    if (isStaleQrCard(card, _s.nowMs())) {
+      card.token.destroy();
+      return const CardInvalid();
+    }
     return CardFresh(card);
   }
 
@@ -381,6 +402,10 @@ class StoragePairingBackend implements PairingBackend {
 
   @override
   Future<String> connect(ContactCard card) async {
+    // 판정과 연결 사이에 시간이 흘렀을 수 있다(확인 화면을 오래 띄워 둠): 다시 본다.
+    if (isStaleQrCard(card, _s.nowMs())) {
+      throw const PairingException(PairingError.invalid);
+    }
     if (card.kind == CardKind.invite) {
       try {
         await _api.claimInvite(b64uEncode(card.opkId));
