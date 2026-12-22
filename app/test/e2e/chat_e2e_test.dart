@@ -201,6 +201,30 @@ void main() {
       expect(await bodies(b, roomB), ['실시간 안녕', '답장']);
     });
 
+    // S13: 서버에 실제로 쌓인 봉투 크기로는 연결 시작(type 0x02)과 보통 글(0x01)을 가를 수 없다.
+    // 받는 쪽이 ack 하기 전에 서버에서 가져와 body 길이를 잰다.
+    test('pairing_envelope_same_size_as_text', () async {
+      final a = await device('Alex');
+      final b = await device('민지');
+      final qr = await a.backend.createQr();
+      final c = await b.backend.check(qr.text);
+      final roomB = await b.backend.connect((c as CardFresh).card);
+      // 답을 받기 전이라 b 의 다음 글도 type 0x02.
+      expect(await b.chat.sendText(roomB, 'a'), SendResult.queued);
+      await b.backend.sender.flush();
+      final toA = await a.api.fetchPage(await a.auth());
+      expect([for (final e in toA.envelopes) e.body.length], [585, 585]);
+      await a.backend.fetchOnce();
+      final roomA = (await a.backend.rooms()).single.id;
+      // a 의 답은 type 0x01 — 같은 585.
+      expect(await a.chat.sendText(roomA, 'a'), SendResult.queued);
+      await a.backend.sender.flush();
+      final toB = await b.api.fetchPage(await b.auth());
+      expect([for (final e in toB.envelopes) e.body.length], [585]);
+      await b.backend.fetchOnce();
+      expect(await bodies(b, roomB), ['a', 'a']);
+    });
+
     test('chat_out_of_order_delivery', () async {
       final a = await device('Alex');
       final b = await device('민지');

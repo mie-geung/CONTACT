@@ -6,7 +6,7 @@
 //   -- 공통 --
 //   header 40 (ratchet HEADER) | ct ≥16 (암호문 || 태그)
 //
-// inner 전체 길이는 256의 배수여야 한다(패딩, PROTOCOL 7장). 아니면 거부.
+// inner 전체 길이는 256의 배수이고 512 이상이어야 한다(패딩, PROTOCOL 7장 — S13). 아니면 거부.
 
 import 'dart:typed_data';
 
@@ -109,7 +109,7 @@ final class Inner {
   /// type 값.
   int get type => prekey == null ? innerTypeNormal : innerTypePrekey;
 
-  /// 바이트로. 길이가 256의 배수가 아니면(패딩을 잘못 붙였으면) [CryptoFailure].
+  /// 바이트로. 길이가 256의 배수가 아니거나 512 미만이면(패딩을 잘못 붙였으면) [CryptoFailure].
   Uint8List encode() {
     final out = concatBytes([
       [innerVersion, type],
@@ -118,15 +118,15 @@ final class Inner {
       header.encode(),
       ciphertext,
     ]);
-    if (out.length % paddingBlock != 0) {
+    if (out.length % paddingBlock != 0 || out.length < minInnerLength) {
       throw const CryptoFailure('bad_inner');
     }
     return out;
   }
 
-  /// 바이트를 해석한다. 틀리면(길이가 256 배수가 아님 포함) [CryptoFailure]('bad_inner').
+  /// 바이트를 해석한다. 틀리면(길이가 256 배수가 아니거나 512 미만 포함) [CryptoFailure]('bad_inner').
   static Inner parse(List<int> bytes) {
-    if (bytes.isEmpty || bytes.length % paddingBlock != 0) {
+    if (bytes.length < minInnerLength || bytes.length % paddingBlock != 0) {
       throw const CryptoFailure('bad_inner');
     }
     try {

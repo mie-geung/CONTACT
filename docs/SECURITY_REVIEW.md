@@ -30,6 +30,7 @@
 - 난수: 앱은 `Random.secure()`(`app/lib/src/crypto/primitives.dart`)만 열쇠·nonce·토큰에 쓴다. `Random()`(보통 난수)은 실시간 연결 재시도 간격 흔들기(`net/realtime.dart`) 한 곳뿐 — 비밀과 무관. 서버는 `crypto/rand` 만(`math/rand` 없음).
 - 비교: 배달 토큰은 `SHA-256` 뒤 `subtle.ConstantTimeCompare`, 기기가 없을 때도 가짜 해시와 비교(`server/internal/auth/auth.go`).
 - 맥락 문자열·서명 바이트는 PROTOCOL 4.2·6.1 과 같고 앱↔서버 시험 벡터(`server/internal/auth/app_vector_test.go`, `app/test/crypto/vectors_test.dart`)로 묶여 있다.
+- 봉투 크기(S13, 2026-12-22 추가): 가장 작은 inner 를 512(봉투 585바이트)로 올려 연결 시작(type 0x02) 봉투와 보통 봉투가 같은 크기 칸을 쓴다 — 예전에 받아들였던 "329바이트 봉투 = 새 연결이 아님" 누출(S2 넓은 검정 5번)을 막음. 패딩은 같은 `0x80 || 0x00…` 모양으로 새 원시 연산 없음. 남는 것: 256바이트 단위 크기 칸(긴 글·사진은 큰 칸).
 
 ### 2.2 서버 인증·요청 제한·크기
 - 서명: 헤더 정확히 한 번·b64u 엄격·시각 ±5분·서명 확인 **뒤** nonce 기록·기기당 제한은 확인과 기록 사이(`auth.go`). 보내기·사진 올리기는 배달 토큰, 초대 claim 은 인증 없음(IP 제한).
@@ -86,7 +87,7 @@
 | 6.1–6.2 맥락 문자열·X3DH식 시작 | `crypto/x3dh.dart`, `crypto/session.dart` | — | `x3dh_test.dart`, `session_test.dart` |
 | 6.3 Double Ratchet | `crypto/ratchet.dart` | — | `ratchet_test.dart`, `property_test.dart` |
 | 6.4 봉인 | `crypto/seal.dart` | — | `seal_envelope_test.dart`, `vectors_test.dart` |
-| 7 봉투·패딩 | `crypto/envelope.dart`, `crypto/padding.dart` | (크기만) `internal/api/envelopes.go` | `seal_envelope_test.dart`, `hardening_test.dart` |
+| 7 봉투·패딩 (가장 작은 inner 512 = 봉투 585, S13) | `crypto/envelope.dart`, `crypto/padding.dart` | (크기만, 모양은 보지 않음) `internal/api/envelopes.go` | `seal_envelope_test.dart`, `hardening_test.dart`, `session_test.dart`(`all_envelope_kinds_same_min_size`·`pairing_indistinguishable_by_size`), `chat_e2e_test.dart`(`pairing_envelope_same_size_as_text`) |
 | 8 앱 사이 메시지 | `crypto/payload.dart`, `features/room/chat_service.dart`, `features/timer/*`, `features/photo/*` | — | `payload_test.dart`, `chat_engine_test.dart`, `timer_engine_test.dart` |
 | 9 시간·만료 | `core/clock.dart`, `data/high_water.dart`, `expiry/expiry_engine.dart`, `net/server_time.dart` | `internal/store/cleanup.go` | `clock_test.dart`, `expiry_engine_test.dart`, `server_time_test.dart` |
 | 10 시간 변경 상태 기계 | `features/timer/timer_state.dart`·`timer_store.dart` | — | `timer_state_test.dart`, `timer_e2e_test.dart` |

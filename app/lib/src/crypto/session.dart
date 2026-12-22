@@ -4,7 +4,7 @@
 // 모든 함수는 순수하다: 입력 세션을 바꾸지 않고 새 세션을 돌려준다. 저장(S3)과 네트워크(S4)는
 // 여기서 하지 않는다. 시각은 인자(ms)로만 받는다.
 //
-// 보내기(11장 1): payload → 패딩(inner 전체 길이가 256 배수) → ratchet 암호화 → inner → 봉인.
+// 보내기(11장 1): payload → 패딩(inner 전체 길이가 256 배수, 512 이상) → ratchet 암호화 → inner → 봉인.
 //   부르는 쪽은 돌려받은 새 세션과 봉투 바이트를 **한 트랜잭션으로 저장한 뒤에만** 보낸다
 //   (mk 를 두 번 쓰지 않게, 6.3).
 // 받기(7장): 봉인 풀기 → inner 해석 → type 0x02 면 [receivePrekey], 0x01 이면 [sessionReceive].
@@ -252,7 +252,7 @@ Future<SessionSendResult> startSession({
 }
 
 /// 세션으로 payload 하나를 보낸다. 시작자가 아직 답을 받지 못했으면 type 0x02, 아니면 0x01.
-/// inner 전체 길이가 256의 배수가 되도록 패딩한다(7장).
+/// inner 전체 길이가 256의 배수이고 512 이상이 되도록 패딩한다(7장 — S13: 연결 시작 봉투와 같은 크기).
 Future<SessionSendResult> sessionSend({
   required Session session,
   required IdentityKeys me,
