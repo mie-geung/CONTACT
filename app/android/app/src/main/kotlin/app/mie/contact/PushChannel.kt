@@ -26,6 +26,8 @@ import io.flutter.plugin.common.MethodChannel
 //   매니페스트에서 자동 시작을 꺼 두었으므로, 여기서 처음 토큰을 달라고 할 때(Dart 는 권한 허락·첫 친구 연결 뒤 묻기를 거친 뒤에만 부름) 비로소
 //   Google 에 기기를 등록한다. 직접 getToken 을 부르면 자동 시작이 꺼져 있어도 토큰을 만든다.
 // - clearAll: 이 앱이 띄운 알림을 모두 지운다.
+// - deleteToken: FCM 토큰을 지운다("모두 지우기", S11a). 다음에 토큰을 달라고 하면 새 토큰이 나온다.
+//   Firebase 가 없거나 실패·10초 초과여도 null 로 끝낸다(예외를 Dart 로 던지지 않음).
 //
 // 지키는 것: 모든 일은 메인 스레드에서. 결과(Result)는 정확히 한 번만 부른다(두 번 부르면 앱이 죽는다).
 // 토큰·결과 값은 로그에 찍지 않는다(Log 를 쓰지 않음).
@@ -70,6 +72,7 @@ class PushChannel(private val activity: Activity) : MethodChannel.MethodCallHand
                 NotificationManagerCompat.from(context).cancelAll()
                 result.success(null)
             }
+            "deleteToken" -> deleteToken(result)
             else -> result.notImplemented()
         }
     }
@@ -146,6 +149,30 @@ class PushChannel(private val activity: Activity) : MethodChannel.MethodCallHand
                 } else {
                     reply.send(mapOf("kind" to "fcm", "token" to value))
                 }
+            }
+        } catch (e: Exception) {
+            main.removeCallbacks(timeout)
+            reply.send(null)
+        }
+    }
+
+    private fun deleteToken(result: MethodChannel.Result) {
+        val reply = OnceReply(result)
+        val messaging: FirebaseMessaging? = try {
+            if (FirebaseApp.getApps(context).isEmpty()) null else FirebaseMessaging.getInstance()
+        } catch (e: Exception) {
+            null
+        }
+        if (messaging == null) {
+            reply.send(null)
+            return
+        }
+        val timeout = Runnable { reply.send(null) }
+        main.postDelayed(timeout, TOKEN_TIMEOUT_MS)
+        try {
+            messaging.deleteToken().addOnCompleteListener {
+                main.removeCallbacks(timeout)
+                reply.send(null)
             }
         } catch (e: Exception) {
             main.removeCallbacks(timeout)

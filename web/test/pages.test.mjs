@@ -1,4 +1,4 @@
-// 처리방침·지원 페이지 시험(S11a, node 내장 시험: `node --test web/test/`). 외부 패키지 없음.
+// 처리방침·지원 페이지 시험(S11a, node 내장 시험: 저장소 맨 위에서 `node --test web/test/*.test.mjs` — CI 와 같은 명령). 외부 패키지 없음.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';

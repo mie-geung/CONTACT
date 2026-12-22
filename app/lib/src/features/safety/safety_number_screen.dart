@@ -1,5 +1,7 @@
 // (제안) 안전 번호 화면(S11a, PROTOCOL 12장). 상대 메뉴 "안전 번호"에서 연다. 디자인에 없다.
 // 뒤로 + 제목 + 상대 이름 + 60자리를 5자리 12묶음(한 줄에 4묶음 × 3줄, 고정폭 숫자) + 회색 설명 한 줄.
+// 글자를 크게 했거나 화면이 좁아 한 줄에 4묶음이 들어가지 않으면 3·2·1묶음씩 줄을 늘린다(묶음 순서는 그대로,
+// 숫자는 줄이지도 자르지도 않음 — S11a 넓은 검정 5번). 1묶음도 들어가지 않으면 그 묶음만 폭에 맞게 줄인다.
 // 두 사람 휴대폰에 같은 숫자가 보이면 중간에 끼어든 사람이 없다. 숫자는 S2 `safetyNumber` 그대로.
 
 import 'dart:async';
@@ -101,29 +103,14 @@ class _SafetyNumberScreenState extends State<SafetyNumberScreen> {
             ),
             const SizedBox(height: AppSpace.s32),
             if (g != null && !_failed)
-              for (var row = 0; row < 3; row++)
-                Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: AppSpace.screenH,
-                    vertical: AppSpace.s8,
-                  ),
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      for (var col = 0; col < 4; col++)
-                        Semantics(
-                          // 화면 읽기는 묶음마다 끊어 읽는다(숫자 하나씩).
-                          label: g[row * 4 + col].split('').join(' '),
-                          excludeSemantics: true,
-                          child: Text(
-                            g[row * 4 + col],
-                            key: Key('safety.group.${row * 4 + col}'),
-                            style: _digits,
-                          ),
-                        ),
-                    ],
-                  ),
+              Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: AppSpace.screenH,
                 ),
+                child: LayoutBuilder(
+                  builder: (context, box) => _grid(context, g, box.maxWidth),
+                ),
+              ),
             Padding(
               padding: const EdgeInsets.fromLTRB(
                 AppSpace.screenH,
@@ -142,6 +129,71 @@ class _SafetyNumberScreenState extends State<SafetyNumberScreen> {
           ],
         ),
       ),
+    );
+  }
+
+  // 묶음 사이 가장 작은 틈.
+  static const double _minGap = AppSpace.s16;
+
+  // 한 줄에 몇 묶음을 놓을지: 12를 나누는 4·3·2 중 폭에 들어가는 가장 큰 것(아니면 1).
+  static int perRowFor(double groupWidth, double maxWidth) {
+    for (final n in const [4, 3, 2]) {
+      if (n * groupWidth + (n - 1) * _minGap <= maxWidth) return n;
+    }
+    return 1;
+  }
+
+  Widget _grid(BuildContext context, List<String> g, double maxWidth) {
+    // 지금 글자 크기로 5자리 한 묶음의 폭을 잰다(고정폭 숫자라 묶음마다 같음).
+    final painter = TextPainter(
+      text: TextSpan(text: g.first, style: _digits),
+      textDirection: TextDirection.ltr,
+      textScaler: MediaQuery.textScalerOf(context),
+      maxLines: 1,
+    )..layout();
+    final w = painter.width;
+    painter.dispose();
+    final perRow = perRowFor(w, maxWidth);
+    final rows = g.length ~/ perRow;
+    Widget group(int i) {
+      Widget t = Semantics(
+        // 화면 읽기는 묶음마다 끊어 읽는다(숫자 하나씩).
+        label: g[i].split('').join(' '),
+        excludeSemantics: true,
+        child: Text(
+          g[i],
+          key: Key('safety.group.$i'),
+          style: _digits,
+          maxLines: 1,
+          softWrap: false,
+        ),
+      );
+      if (perRow == 1) {
+        t = FittedBox(fit: BoxFit.scaleDown, child: t);
+      }
+      return t;
+    }
+
+    return Column(
+      key: Key('safety.grid.$perRow'),
+      children: [
+        for (var row = 0; row < rows; row++)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: AppSpace.s8),
+            child: Row(
+              mainAxisAlignment: perRow == 1
+                  ? MainAxisAlignment.center
+                  : MainAxisAlignment.spaceBetween,
+              children: [
+                for (var col = 0; col < perRow; col++)
+                  if (perRow == 1)
+                    Flexible(child: group(row * perRow + col))
+                  else
+                    group(row * perRow + col),
+              ],
+            ),
+          ),
+      ],
     );
   }
 }

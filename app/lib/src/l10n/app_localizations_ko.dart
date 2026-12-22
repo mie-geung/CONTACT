@@ -381,7 +381,7 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get deleteAllBody =>
-      '이 기기의 이름·친구·대화가 모두 지워지고 서버에서도 이 기기가 지워져요. 되돌릴 수 없어요.';
+      '이 기기의 이름·친구·대화가 모두 지워지고 서버에서도 이 기기가 지워져요(서버에 닿지 못하면 서버에서는 90일 뒤 지워져요). 되돌릴 수 없어요.';
 
   @override
   String get deleteAllConfirm => '지우기';
@@ -390,7 +390,7 @@ class AppLocalizationsKo extends AppLocalizations {
   String get nameEditTitle => '이름 바꾸기';
 
   @override
-  String get nameEditNote => '친구들에게 새 이름으로 보여요. 서버에는 보내지 않아요.';
+  String get nameEditNote => '친구들에게 새 이름으로 보여요. 암호화해서 보내므로 서버는 읽을 수 없어요.';
 
   @override
   String get nameEditSave => '저장';
@@ -419,7 +419,7 @@ class AppLocalizationsKo extends AppLocalizations {
   }
 
   @override
-  String get blockBody => '이 사람의 메시지를 받지 않아요. 상대에게는 알리지 않아요.';
+  String get blockBody => '이 사람의 메시지가 보이지 않아요. 상대에게는 알리지 않아요.';
 
   @override
   String safetyNumberNote(String name) {
@@ -479,4 +479,12 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get photoUnsupported => '이 사진은 보낼 수 없어요';
+
+  @override
+  String roomPeerRenamed(String from, String to) {
+    return '$from 님이 이름을 $to(으)로 바꿨어요';
+  }
+
+  @override
+  String get previewRenamed => '이름이 바뀌었어요';
 }

@@ -2,7 +2,12 @@
 // 이름 바꾸기(profile 보내기·받기), 차단(목록에서 숨김·받은 것 버림·outbox 비우기), 차단 해제, 차단한 사람의
 // 카드, 안전 번호를 본다.
 
+import 'package:contact/src/crypto/b64u.dart';
+import 'package:contact/src/crypto/payload.dart';
+import 'package:contact/src/crypto/primitives.dart';
 import 'package:contact/src/crypto/safety_number.dart';
+import 'package:contact/src/data/envelope_store.dart';
+import 'package:contact/src/data/renamed.dart';
 import 'package:contact/src/features/pairing/pairing_service.dart';
 import 'package:contact/src/features/room/chat_service.dart';
 import 'package:contact/src/features/safety/safety_service.dart';
@@ -59,7 +64,12 @@ void main() {
 
     await p.b.fetch();
     expect(await peerName(p.b, p.roomB), 'Alexa');
-    expect(await p.chatB.messages(p.roomB), isEmpty, reason: '방에 표시 줄 없음');
+    // 받는 쪽 방에 이름 바뀜 줄 하나(S11a 넓은 검정 6번, (제안)).
+    final lines = await p.chatB.messages(p.roomB);
+    expect(lines, hasLength(1));
+    expect(lines.single.kind, renamedKind);
+    expect(lines.single.renamedFrom, 'Alex');
+    expect(lines.single.renamedTo, 'Alexa');
     expect(await peerName(c, roomCA), 'Alex');
 
     // 새로 만드는 카드부터 새 이름.
@@ -102,6 +112,82 @@ void main() {
     expect(p.b.inbox(), 0, reason: 'ack 됨');
     await sub.cancel();
   });
+
+  test(
+    'peer_rename_line_shown_undeletable_and_expires (S11a 넓은 검정 6번)',
+    () async {
+      final p = await pair(net);
+      await safetyOf(p.a).changeName('Mina');
+      await settle(p.a);
+      await p.b.fetch();
+      final line = (await p.chatB.messages(p.roomB)).single;
+      expect(line.kind, renamedKind);
+      expect((line.renamedFrom, line.renamedTo), ('Alex', 'Mina'));
+      expect(line.fromMe, isFalse);
+      // 대화 목록 미리보기는 종류만(화면이 "이름이 바뀌었어요").
+      expect((await p.chatB.chats()).single.lastKind, renamedKind);
+      // 다시 바꾸면 줄이 하나 더(옛 이름 → 새 이름).
+      await safetyOf(p.a).changeName('Mia');
+      await settle(p.a);
+      await p.b.fetch();
+      final lines = await p.chatB.messages(p.roomB);
+      expect(lines.map((m) => (m.renamedFrom, m.renamedTo)), [
+        ('Alex', 'Mina'),
+        ('Mina', 'Mia'),
+      ]);
+
+      // 상대가 이 줄을 `delete` 로 지우려 해도 지워지지 않는다(바꾼 흔적 감추기 막기).
+      final rows = await p.b.boot.storage.db.query(
+        'messages',
+        columns: ['msg_id'],
+        where: 'kind = ?',
+        whereArgs: [renamedKind],
+      );
+      final s = p.a.boot.storage;
+      final room = (await s.rooms.get(p.roomA))!;
+      final contact = (await s.contacts.get(room.contactId))!;
+      final keys = (await s.identity.loadKeys())!;
+      final del = DeletePayload(
+        id: b64uEncode(randomBytes(16)),
+        at: 0,
+        ttl: 86400,
+        ep: 0,
+        targets: [for (final r in rows) r['msg_id'] as String],
+      );
+      try {
+        await p.a.boot.envelopes.encryptAndSave(
+          contact: contact,
+          me: keys,
+          payload: del,
+          request: SendRequest(
+            roomId: p.roomA,
+            msgId: del.id,
+            ttl: del.ttl,
+            expiresAt: s.nowMs() + del.ttl * 1000,
+          ),
+        );
+      } finally {
+        keys.destroy();
+      }
+      await settle(p.a);
+      await p.b.fetch();
+      expect(await p.chatB.messages(p.roomB), hasLength(2));
+      expect(p.b.inbox(), 0);
+
+      // 방의 사라지는 시간(하루)이 지나면 줄(옛 이름 포함)도 사라진다.
+      net.advance(const Duration(days: 1, seconds: 1));
+      await p.b.boot.engine.sweep();
+      expect(await p.chatB.messages(p.roomB), isEmpty);
+      expect(
+        await p.b.boot.storage.db.query(
+          'messages',
+          where: 'kind = ?',
+          whereArgs: [renamedKind],
+        ),
+        isEmpty,
+      );
+    },
+  );
 
   test('profile_from_blocked_ignored', () async {
     final p = await pair(net);

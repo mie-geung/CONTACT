@@ -8,6 +8,7 @@ import 'package:flutter/material.dart';
 import '../../l10n/app_localizations.dart';
 import '../../ui/tokens.dart';
 import '../../ui/widgets/remaining_ring.dart';
+import '../../data/renamed.dart';
 import '../room/chat_service.dart';
 import '../room/room_controller.dart' show remainingFraction;
 import '../room/time_label.dart';
@@ -45,6 +46,8 @@ class ChatRow extends StatelessWidget {
       preview = l10n.previewPhoto;
     } else if (c.lastKind == 'text') {
       preview = c.preview ?? '';
+    } else if (c.lastKind == renamedKind) {
+      preview = l10n.previewRenamed;
     } else {
       preview = '';
     }

@@ -8,6 +8,7 @@ import 'core/clock.dart';
 import 'data/bootstrap.dart';
 import 'data/secret_store.dart';
 import 'data/start_over.dart';
+import 'data/wipe_marker.dart';
 import 'features/pairing/pairing_service.dart';
 import 'net/api_client.dart';
 import 'net/push_registrar.dart';
@@ -32,6 +33,8 @@ AppController productionController(Clock deviceClock) {
       secrets: secrets,
       appSupportDir: await Bootstrap.defaultAppSupportDir(),
     ),
+    // S11a: "모두 지우기" 도중 꺼져도 다음 부팅이 이어서 지우도록 앱 저장 폴더에 표시 파일.
+    wipeMarker: FileWipeMarker(Bootstrap.defaultAppSupportDir),
     api: (config, time) =>
         HttpApiClient(origin: config.serverOrigin, time: time),
     backend: (session, api, time, config) => StoragePairingBackend(

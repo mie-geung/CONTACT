@@ -689,7 +689,7 @@ abstract class AppLocalizations {
   /// (제안) 모두 지우기 확인 대화상자 설명.
   ///
   /// In en, this message translates to:
-  /// **'Your name, friends and chats on this phone are deleted, and this phone is removed from the server. This can\'t be undone.'**
+  /// **'Your name, friends and chats on this phone are deleted, and this phone is removed from the server (if the server can\'t be reached, it\'s removed there after 90 days). This can\'t be undone.'**
   String get deleteAllBody;
 
   /// (제안) 모두 지우기 확인 대화상자의 지우기 버튼.
@@ -707,7 +707,7 @@ abstract class AppLocalizations {
   /// (제안) 이름 바꾸기 화면 회색 설명.
   ///
   /// In en, this message translates to:
-  /// **'Your friends will see the new name. It isn\'t sent to the server.'**
+  /// **'Your friends will see the new name. It goes to them encrypted, so the server can\'t read it.'**
   String get nameEditNote;
 
   /// (제안) 이름 바꾸기 화면 강조 버튼.
@@ -761,7 +761,7 @@ abstract class AppLocalizations {
   /// (제안) 차단 확인 대화상자 설명.
   ///
   /// In en, this message translates to:
-  /// **'You won\'t get their messages. They won\'t be told.'**
+  /// **'Their messages won\'t show. They won\'t be told.'**
   String get blockBody;
 
   /// (제안) 안전 번호 화면 아래 회색 설명.
@@ -859,6 +859,18 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'This photo can\'t be sent.'**
   String get photoUnsupported;
+
+  /// (제안) 대화방 가운데 작은 회색 한 줄: 상대가 이름을 바꿈(사칭 막기). 다른 메시지처럼 시간이 지나면 사라짐.
+  ///
+  /// In en, this message translates to:
+  /// **'{from} changed their name to {to}'**
+  String roomPeerRenamed(String from, String to);
+
+  /// (제안) 대화 목록 미리보기: 마지막 줄이 상대 이름 바뀜 줄일 때.
+  ///
+  /// In en, this message translates to:
+  /// **'Name changed'**
+  String get previewRenamed;
 }
 
 class _AppLocalizationsDelegate

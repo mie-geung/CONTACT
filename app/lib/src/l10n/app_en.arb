@@ -483,7 +483,7 @@
   "@deleteAllTitle": {
     "description": "(제안) 모두 지우기 확인 대화상자 제목."
   },
-  "deleteAllBody": "Your name, friends and chats on this phone are deleted, and this phone is removed from the server. This can't be undone.",
+  "deleteAllBody": "Your name, friends and chats on this phone are deleted, and this phone is removed from the server (if the server can't be reached, it's removed there after 90 days). This can't be undone.",
   "@deleteAllBody": {
     "description": "(제안) 모두 지우기 확인 대화상자 설명."
   },
@@ -495,7 +495,7 @@
   "@nameEditTitle": {
     "description": "(제안) 이름 바꾸기 화면 제목."
   },
-  "nameEditNote": "Your friends will see the new name. It isn't sent to the server.",
+  "nameEditNote": "Your friends will see the new name. It goes to them encrypted, so the server can't read it.",
   "@nameEditNote": {
     "description": "(제안) 이름 바꾸기 화면 회색 설명."
   },
@@ -536,7 +536,7 @@
       }
     }
   },
-  "blockBody": "You won't get their messages. They won't be told.",
+  "blockBody": "Their messages won't show. They won't be told.",
   "@blockBody": {
     "description": "(제안) 차단 확인 대화상자 설명."
   },
@@ -613,5 +613,21 @@
   "photoUnsupported": "This photo can't be sent.",
   "@photoUnsupported": {
     "description": "방 입력 줄 위 작은 한 줄: 고른 사진을 읽을 수 없거나(HEIC 등) 너무 큼. (제안)"
+  },
+  "roomPeerRenamed": "{from} changed their name to {to}",
+  "@roomPeerRenamed": {
+    "description": "(제안) 대화방 가운데 작은 회색 한 줄: 상대가 이름을 바꿈(사칭 막기). 다른 메시지처럼 시간이 지나면 사라짐.",
+    "placeholders": {
+      "from": {
+        "type": "String"
+      },
+      "to": {
+        "type": "String"
+      }
+    }
+  },
+  "previewRenamed": "Name changed",
+  "@previewRenamed": {
+    "description": "(제안) 대화 목록 미리보기: 마지막 줄이 상대 이름 바뀜 줄일 때."
   }
 }

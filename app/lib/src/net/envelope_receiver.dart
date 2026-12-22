@@ -39,6 +39,7 @@ import '../crypto/session.dart';
 import '../data/envelope_store.dart';
 import '../data/repos/contact_repo.dart';
 import '../data/repos/message_repo.dart';
+import '../data/renamed.dart';
 import '../data/repos/session_repo.dart';
 import '../data/storage.dart';
 import '../features/photo/photo_meta.dart';
@@ -608,11 +609,48 @@ class EnvelopeReceiver {
                 );
         }
       } else if (payload is ProfilePayload) {
-        // 상대 이름 바꿈(S11a, PROTOCOL 8장): 같은 트랜잭션에서. 방에 표시 줄 없음. 차단한 상대면 extra 가
-        // 불리지 않아 바뀌지 않는다. 이름 규칙은 payload 해석이 이미 검사했다.
+        // 상대 이름 바꿈(S11a, PROTOCOL 8장): 같은 트랜잭션에서. 차단한 상대면 extra 가 불리지 않아 바뀌지
+        // 않는다. 이름 규칙은 payload 해석이 이미 검사했다.
+        // 이름이 실제로 바뀌었으면 방에 작은 회색 한 줄 "○○ 님이 이름을 △△(으)로 바꿨어요"를 남긴다((제안), S11a 넓은
+        // 검정 6번 — 소리 없이 다른 친구 이름으로 바꿔 흉내 내지 못하게). 이 줄은 방의 지금 사라지는 시간이 지나면
+        // 다른 메시지처럼 지워진다(옛 이름도 함께 사라짐).
+        final local = _localMs(e);
+        final sortAt = local < now ? local : now;
         rename = (txn, ctx) async {
+          final before = await _s.contacts.get(ctx.contactId, ex: txn);
+          final t = before?.deliveryToken;
+          if (t != null) wipe(t);
           await _s.contacts.setName(ctx.contactId, payload.name, ex: txn);
           renamed = true;
+          final old = before?.name;
+          final rid = ctx.roomId;
+          if (old == null || old == payload.name || rid == null) return;
+          final room = await _s.rooms.get(rid, ex: txn);
+          if (room == null) return;
+          final dup =
+              await _s.messages.idByMsgId(
+                rid,
+                payload.id,
+                fromMe: false,
+                ex: txn,
+              ) !=
+              null;
+          if (dup) return;
+          await _s.messages.insert(
+            MessageDraft(
+              roomId: rid,
+              msgId: payload.id,
+              fromMe: false,
+              kind: renamedKind,
+              expiresAt: now + room.ttl * 1000,
+              status: 'received',
+              body: encodeRenamed(old, payload.name),
+              serverTs: e.serverTs,
+              ttl: room.ttl,
+              sortAt: sortAt,
+            ),
+            ex: txn,
+          );
         };
       } else if (payload is DeletePayload) {
         // 아직 내려받지 않은 받은 사진이면 서버 blob ID 를 미리 읽어 둔다(트랜잭션 밖 — 내용 열쇠를 푸는 읽기).
@@ -632,10 +670,12 @@ class EnvelopeReceiver {
           if (rid == null) return;
           final ids = <String>[];
           for (final t in payload.targets.toSet()) {
+            // 글·사진만 지운다. 이름 바뀜 줄(S11a)은 상대가 지울 수 없다(바꾼 흔적을 감추지 못하게).
             final id = await _s.messages.idByMsgId(
               rid,
               t,
               fromMe: false,
+              kinds: deletableKinds,
               ex: txn,
             );
             if (id != null) ids.add(id);
@@ -684,6 +724,11 @@ class EnvelopeReceiver {
         message: message,
         extra: extra,
       );
+      if (saved.blocked && payload is PhotoPayload) {
+        // 차단한 상대의 사진(S11a 넓은 검정 4번): 메시지는 남기지 않았다. 서버의 사진 blob 도 바로 지우게 부탁한다
+        // — 남겨 두면 만료(최대 7일)까지 내 받는 공간(200MiB)을 차지해 다른 친구의 사진이 못 오게 할 수 있다.
+        _onPhotoBlobsDropped?.call([payload.blob]);
+      }
       if (deleted) {
         // 지운 메시지의 사진 파일(S7)은 커밋 뒤에 지운다. 실패하면 다음 sweep 이 다시.
         try {

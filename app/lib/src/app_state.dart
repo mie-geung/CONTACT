@@ -28,6 +28,7 @@ import 'crypto/identity.dart';
 import 'crypto/payload.dart';
 import 'data/bootstrap.dart';
 import 'data/storage.dart';
+import 'data/wipe_marker.dart';
 import 'features/pairing/pairing_service.dart';
 import 'data/repos/identity_repo.dart';
 import 'data/repos/settings_repo.dart';
@@ -274,18 +275,23 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
     BackendFactory? backend,
     Push? push,
     PushStoreFactory? pushStore,
+    WipeMarker? wipeMarker,
   }) : _bootFn = boot,
        _apiFactory = api,
        _wipe = wipe,
        _backendFactory = backend,
        _push = push,
-       _pushStoreFactory = pushStore;
+       _pushStoreFactory = pushStore,
+       _wipeMarker = wipeMarker;
 
   final ConfigResult config;
   final BootFn _bootFn;
   final ApiFactory _apiFactory;
   final WipeFn _wipe;
   final BackendFactory? _backendFactory;
+
+  // "지우는 중" 표시(S11a 넓은 검정 3번). null 이면(기존 시험) 표시 없이 지운다.
+  final WipeMarker? _wipeMarker;
 
   // 알림(S10b). [_push] 가 null 이면(기존 시험) 알림 일은 아무것도 하지 않는다.
   final Push? _push;
@@ -477,6 +483,14 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
 
   Future<void> _boot(AppConfig cfg) async {
     _set(const Booting());
+    // 앞 실행이 "모두 지우기" 도중 꺼졌으면 무엇보다 먼저 지우기를 끝낸다(받기·보내기·알림 등록 전에).
+    if (await _wipePending()) {
+      if (!await _resumeWipe(cfg)) {
+        if (!_disposed) _set(const BootFailed(BootFailureKind.storage));
+        return;
+      }
+      if (_disposed) return;
+    }
     final AppSession s;
     try {
       s = await _bootFn();
@@ -548,6 +562,8 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
     _notify();
     try {
       await _wipe();
+      // "모두 지우기"를 이어 하다 실패해 여기로 왔을 수 있다: 다 지웠으니 표시도 지운다.
+      await _wipeMarker?.clear();
     } catch (_) {
       _wiping = false;
       _wipeFailed = true;
@@ -562,54 +578,139 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
 
   /// 설정의 "모두 지우기"(S11a, 확인 대화상자를 거친 뒤). 준비 상태에서만, 지우는 중이면 아무것도 안 함.
   ///
-  /// 순서(docs/stages/S11.md): ① 시작 화면으로 ② 실시간·가져오기·보내기·알림 등록 멈춤(그사이 다른 요청이
-  /// `unknown_device` 를 받아 지운 기기를 **다시 등록하지 않게** 먼저 멈춘다) ③ `DELETE /v1/devices/me`
-  /// ④ 서버 클라이언트·DB 닫기 ⑤ 기기 안 전부 지우기 ⑥ 떠 있는 알림 지우기 ⑦ 다시 부팅 → 이름 화면.
-  /// ③이 실패해도(연결 없음·서버 오류) ⑤는 한다(제안 — 서버 기기는 90일 미사용 청소로 지워짐).
-  /// ⑤가 실패하면 시작 실패 화면(저장 오류)으로 — 거기서 "처음부터 다시"로 다시 지울 수 있다.
+  /// 순서(docs/stages/S11.md, S11a 넓은 검정 1~3·7·8번으로 고침):
+  /// ① 시작 화면으로 ② 기기에 "지우는 중" 표시(중간에 꺼지면 다음 부팅이 이어서 지움)
+  /// ③ **지금 서버 클라이언트를 닫는다** — 진행 중인 가져오기·ack·사진 내려받기·알림 토큰 등록이 바로 끊기고,
+  ///    닫힌 클라이언트는 `unknown_device` 를 받아도 재등록하지 않는다(지운 기기가 서버에 되살아나지 않게)
+  /// ④ 받기·보내기·실시간·알림 등록기를 멈추고 도는 가져오기가 끝나기를 기다림(이미 끊겨 곧 끝남)
+  /// ⑤ **새 서버 클라이언트**로 `DELETE /v1/devices/me`(재등록 없음, 최대 20초) — 이 요청 앞에 옛 클라이언트의
+  ///    요청은 모두 끝났거나 끊겼다 ⑥ DB 닫기 ⑦ 기기 안 전부 지우기 ⑧ 기기의 알림 토큰 버리기·떠 있는 알림 지우기
+  /// ⑨ 표시 지우기 ⑩ 다시 부팅 → 이름 화면.
+  /// ⑤가 실패해도(연결 없음·서버 오류) ⑦은 한다(제안 — 서버 기기는 90일 미사용 청소로 지워짐).
+  /// ⑦이 실패하면 시작 실패 화면(저장 오류)으로 — 거기서 "처음부터 다시"로 다시 지울 수 있고, 표시가 남아 있으므로
+  /// 앱을 다시 켜도 지우기를 다시 한다.
   /// 쌓인 화면(설정 등)은 부르는 쪽이 먼저 닫는다.
   Future<void> deleteEverything() async {
     final cfg = config.config;
     final s = _session;
     final api = _api;
+    final time = _time;
     if (cfg == null ||
         _phase is! Ready ||
         _wiping ||
         s == null ||
-        api == null) {
+        api == null ||
+        time == null) {
       return;
     }
     _wiping = true;
     _wipeFailed = false;
     _set(const Booting());
-    await _stopBackend();
     try {
-      await _withDeviceAuth(
-        s,
-        (auth) => api.deleteMe(auth),
-      ).timeout(deleteServerTimeout);
+      await _wipeMarker?.set();
     } catch (_) {
-      // 서버에 닿지 못함: 기기 안은 그래도 지운다(내용은 남기지 않음).
+      // 표시를 못 써도 지우기는 한다(꺼지면 이어 하지 못할 뿐).
     }
     _api = null;
     _time = null;
     try {
       api.close();
     } catch (_) {}
+    await _stopBackend();
+    await _deleteOnServer(cfg, s, time);
     _session = null;
     await _closeQuietly(s);
     if (_disposed) return;
-    try {
-      await _wipe();
-    } catch (_) {
+    if (!await _wipeLocal()) {
       _wiping = false;
-      _set(const BootFailed(BootFailureKind.storage));
+      if (!_disposed) _set(const BootFailed(BootFailureKind.storage));
       return;
     }
     _wiping = false;
-    _clearNotifications();
     if (_disposed) return;
     await _boot(cfg);
+  }
+
+  // 새 서버 클라이언트로 서버의 내 기기를 지운다(재등록 없음). 실패는 조용히(서버 기기는 90일 청소로 지워짐).
+  Future<void> _deleteOnServer(
+    AppConfig cfg,
+    AppSession s,
+    ServerTime time,
+  ) async {
+    ApiClient? fresh;
+    try {
+      final f = fresh = _apiFactory(cfg, time);
+      await _withDeviceAuth(
+        s,
+        (auth) => f.deleteMe(auth),
+      ).timeout(deleteServerTimeout);
+    } catch (_) {
+      // 서버에 닿지 못함·내 열쇠 없음: 기기 안은 그래도 지운다(내용은 남기지 않음).
+    } finally {
+      try {
+        fresh?.close();
+      } catch (_) {}
+    }
+  }
+
+  // 기기 안을 모두 지우고 알림 토큰·떠 있는 알림을 지운 뒤 "지우는 중" 표시를 지운다. 기기 안 지우기가 실패하면 false.
+  Future<bool> _wipeLocal() async {
+    try {
+      await _wipe();
+    } catch (_) {
+      return false;
+    }
+    final push = _push;
+    if (push != null) {
+      try {
+        await push.deleteToken();
+      } catch (_) {}
+    }
+    _clearNotifications();
+    try {
+      await _wipeMarker?.clear();
+    } catch (_) {
+      // 다음 부팅이 한 번 더 지운다(지울 것이 없으므로 같은 결과).
+    }
+    return true;
+  }
+
+  Future<bool> _wipePending() async {
+    final m = _wipeMarker;
+    if (m == null) return false;
+    try {
+      return await m.isSet();
+    } catch (_) {
+      return true;
+    }
+  }
+
+  // 앞 실행의 "모두 지우기"를 이어서 끝낸다: 저장소를 열 수 있으면 서버에 기기 지우기를 한 번(재등록 없이) 보내고,
+  // 기기 안을 지운다. 받기·보내기·알림 등록은 시작하지 않는다. 기기 안 지우기가 실패하면 false.
+  Future<bool> _resumeWipe(AppConfig cfg) async {
+    _wiping = true;
+    try {
+      AppSession? s;
+      try {
+        s = await _bootFn();
+      } catch (_) {
+        s = null; // 열지 못함: 서버 지우기 없이 기기 안만 지운다.
+      }
+      if (s != null) {
+        if (s.resetReason == ResetReason.none) {
+          final time = ServerTime(
+            clock: s.clock,
+            deviceClock: s.deviceClock,
+            control: s.highWater,
+          );
+          await _deleteOnServer(cfg, s, time);
+        }
+        await _closeQuietly(s);
+      }
+      return await _wipeLocal();
+    } finally {
+      _wiping = false;
+    }
   }
 
   // 받기·보내기·실시간 연결·알림 등록기를 멈춘다(모두 지우기·끝내기).
@@ -619,7 +720,10 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
     try {
       await sub?.cancel();
     } catch (_) {}
+    final reg = _pushRegistrar;
     _pushRegistrar = null;
+    // 기다리지 않는다: 네이티브 토큰 받기가 오래 걸릴 수 있고, 서버 클라이언트는 이미 닫혀 보내지 못한다.
+    if (reg != null) unawaited(reg.stop());
     final backend = _backend;
     _backend = null;
     try {
@@ -766,12 +870,13 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
     WidgetsBinding.instance.removeObserver(this);
     _retryAfterTimer?.cancel();
     _retryAfterTimer = null;
-    await _stopBackend();
+    // 서버 클라이언트를 먼저 닫아 진행 중 요청을 끊는다(멈추기가 그 요청을 오래 기다리지 않게).
     final api = _api;
     _api = null;
     try {
       api?.close();
     } catch (_) {}
+    await _stopBackend();
     final s = _session;
     _session = null;
     if (s != null) await _closeQuietly(s);

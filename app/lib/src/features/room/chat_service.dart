@@ -41,6 +41,7 @@ import '../../data/repos/contact_repo.dart';
 import '../../data/repos/message_repo.dart';
 import '../../data/repos/room_repo.dart';
 import '../../data/storage.dart';
+import '../../data/renamed.dart';
 import '../../net/envelope_receiver.dart' show RoomChange;
 import '../photo/photo_meta.dart';
 import '../photo/photo_service.dart' show photoUnavailableStatus;
@@ -199,6 +200,8 @@ class ChatMessage {
     this.body,
     this.sendingSince,
     this.photo,
+    this.renamedFrom,
+    this.renamedTo,
   });
 
   /// 행 ID(다시 보내기·지우기에 씀).
@@ -226,6 +229,10 @@ class ChatMessage {
 
   /// 사진(종류가 photo 일 때, S7). 그 밖은 null.
   final ChatPhoto? photo;
+
+  /// 상대 이름 바뀜 줄(종류가 renamed 일 때, S11a (제안)): 옛 이름·새 이름. 그 밖은 null.
+  final String? renamedFrom;
+  final String? renamedTo;
 
   @override
   String toString() => 'ChatMessage($id, $kind, $status, …)';
@@ -439,6 +446,7 @@ class StorageChatService implements ChatService {
       if (m.expiresAt <= now) continue;
       String? body;
       ChatPhoto? photo;
+      ({String from, String to})? renamed;
       final b = m.body;
       if (m.kind == 'photo') photo = _photoOf(m);
       if (b != null) {
@@ -448,9 +456,13 @@ class StorageChatService implements ChatService {
           } on FormatException {
             body = null;
           }
+        } else if (m.kind == renamedKind) {
+          renamed = decodeRenamed(b);
         }
         wipe(b);
       }
+      // 읽지 못한 이름 바뀜 줄은 보이지 않는다(만료 때 지워짐).
+      if (m.kind == renamedKind && renamed == null) continue;
       final k = m.photoKey;
       if (k != null) wipe(k);
       out.add(
@@ -466,6 +478,8 @@ class StorageChatService implements ChatService {
           status: m.status,
           sendingSince: m.fromMe ? (m.sendStarted ?? m.created) : null,
           photo: photo,
+          renamedFrom: renamed?.from,
+          renamedTo: renamed?.to,
         ),
       );
     }

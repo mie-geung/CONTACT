@@ -21,7 +21,7 @@
 
 <h2>Messages and photos</h2>
 <ul>
-<li>Messages and photos are end-to-end encrypted on your phone. Our server can't read them, and it doesn't know who sent them.</li>
+<li>Messages and photos are end-to-end encrypted on your phone. Our server can't read them, and it doesn't store who sent them.</li>
 <li>Each chat has a disappearing time (1 hour, 24 hours or 7 days). When the time is up, messages and photos are deleted from the server and from both phones, even if they weren't read.</li>
 <li>When your friend's phone receives a message, it is deleted from the server right away.</li>
 </ul>
@@ -42,16 +42,18 @@
 </ul>
 
 <h2>Your name</h2>
-<p>Your name is stored only on your phone and sent, encrypted, only to friends you connect with. It never goes to the server.</p>
+<p>Your name is stored only on your phone and sent, end-to-end encrypted, only to friends you connect with. It passes through our server on the way, but the server can't read it and doesn't keep it.</p>
 
 <h2>Other companies involved</h2>
 <ul>
 <li><strong>Cloudflare</strong> sits in front of our server to provide HTTPS. Like any network service, it can see your IP address when your phone connects.</li>
 <li><strong>Apple</strong> (iPhone) and <strong>Google</strong> (Android) deliver notifications. A notification only says “New message” — no name and no content. They see a notification token for your phone.</li>
-<li>On Android, scanning a QR code uses Google ML Kit on your phone. Google says ML Kit may send diagnostic and usage statistics (not the camera image or the code). We have turned off its sending as far as the app can.</li>
+<li>On Android, scanning a QR code uses Google ML Kit on your phone. Google says ML Kit may send diagnostic and usage statistics (not the camera image or the code). <span class="draft">(Being checked)</span> We have set the app to turn this sending off as far as it can, and we are still confirming on real phones that nothing is sent.</li>
 </ul>
 
+<!-- S11b(신고) 기능이 앱에 들어가기 전에 이 페이지를 공개하면 이 절(영·한)을 뺀다. docs/USER_TODO.md 1절 참고. -->
 <h2>Reporting</h2>
+<p class="draft">(Coming in a later version — not in the app yet)</p>
 <p>If you report someone, the app opens your email app with only the messages you chose. That is the only way readable message text ever leaves the app, and only when you send it yourself.</p>
 
 <h2>On your phone</h2>
@@ -78,7 +80,7 @@
 
 <h2>메시지와 사진</h2>
 <ul>
-<li>메시지와 사진은 휴대폰에서 종단간 암호화돼요. 서버는 내용을 읽을 수 없고, 누가 보냈는지도 몰라요.</li>
+<li>메시지와 사진은 휴대폰에서 종단간 암호화돼요. 서버는 내용을 읽을 수 없고, 누가 보냈는지도 저장하지 않아요.</li>
 <li>대화마다 사라지는 시간(1시간, 24시간, 7일)이 있어요. 시간이 지나면 읽지 않았어도 서버와 두 휴대폰에서 지워져요.</li>
 <li>친구 휴대폰이 메시지를 받으면 서버에서 바로 지워져요.</li>
 </ul>
@@ -99,16 +101,17 @@
 </ul>
 
 <h2>내 이름</h2>
-<p>이름은 내 휴대폰에만 저장되고, 연결한 친구에게만 암호화해서 보내요. 서버에는 가지 않아요.</p>
+<p>이름은 내 휴대폰에만 저장되고, 연결한 친구에게만 종단간 암호화해서 보내요. 가는 길에 서버를 거치지만 서버는 읽을 수 없고 남기지도 않아요.</p>
 
 <h2>함께 쓰는 회사</h2>
 <ul>
 <li><strong>Cloudflare</strong>가 HTTPS를 위해 서버 앞에 있어요. 다른 인터넷 서비스처럼, 휴대폰이 연결할 때 IP 주소를 볼 수 있어요.</li>
 <li><strong>Apple</strong>(iPhone)과 <strong>Google</strong>(Android)이 알림을 전해요. 알림은 이름·내용 없이 “새 메시지”만 말해요. 두 회사는 휴대폰의 알림 토큰을 봐요.</li>
-<li>Android에서 QR 코드를 찍을 때 휴대폰 안의 Google ML Kit를 써요. Google은 ML Kit가 진단·사용 통계(카메라 화면이나 코드 내용은 아님)를 보낼 수 있다고 밝혀요. 앱이 할 수 있는 만큼 보내기를 꺼 두었어요.</li>
+<li>Android에서 QR 코드를 찍을 때 휴대폰 안의 Google ML Kit를 써요. Google은 ML Kit가 진단·사용 통계(카메라 화면이나 코드 내용은 아님)를 보낼 수 있다고 밝혀요. <span class="draft">(확인 중)</span> 앱이 할 수 있는 만큼 보내기를 끄도록 설정했고, 실제로 아무것도 보내지 않는지 실제 휴대폰에서 확인하고 있어요.</li>
 </ul>
 
 <h2>신고</h2>
+<p class="draft">(다음 판에 들어올 기능 — 아직 앱에 없어요)</p>
 <p>신고하면 앱이 메일 앱을 열고, 내가 고른 메시지만 담아요. 읽을 수 있는 메시지 글이 앱 밖으로 나가는 유일한 길이고, 내가 직접 보낼 때만이에요.</p>
 
 <h2>내 휴대폰</h2>

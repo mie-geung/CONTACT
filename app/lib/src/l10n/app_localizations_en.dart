@@ -388,7 +388,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get deleteAllBody =>
-      'Your name, friends and chats on this phone are deleted, and this phone is removed from the server. This can\'t be undone.';
+      'Your name, friends and chats on this phone are deleted, and this phone is removed from the server (if the server can\'t be reached, it\'s removed there after 90 days). This can\'t be undone.';
 
   @override
   String get deleteAllConfirm => 'Delete';
@@ -398,7 +398,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get nameEditNote =>
-      'Your friends will see the new name. It isn\'t sent to the server.';
+      'Your friends will see the new name. It goes to them encrypted, so the server can\'t read it.';
 
   @override
   String get nameEditSave => 'Save';
@@ -427,7 +427,7 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
-  String get blockBody => 'You won\'t get their messages. They won\'t be told.';
+  String get blockBody => 'Their messages won\'t show. They won\'t be told.';
 
   @override
   String safetyNumberNote(String name) {
@@ -492,4 +492,12 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get photoUnsupported => 'This photo can\'t be sent.';
+
+  @override
+  String roomPeerRenamed(String from, String to) {
+    return '$from changed their name to $to';
+  }
+
+  @override
+  String get previewRenamed => 'Name changed';
 }

@@ -4,12 +4,14 @@
 // - Android: android/app/src/main/kotlin/app/mie/contact/PushChannel.kt (Firebase Cloud Messaging 토큰)
 // - iOS: ios/Runner/Push.swift (Apple APNs 토큰, Firebase 없음)
 //
-// 메서드 네 개(이름은 네이티브와 같아야 함):
+// 메서드 다섯 개(이름은 네이티브와 같아야 함):
 // - permissionStatus → bool: 지금 알림이 허락돼 있는지(묻지 않음).
 // - requestPermission → "granted" | "denied" | "unavailable": OS 권한 창을 띄운다.
 //   "unavailable" 은 창을 띄우지 못했다는 뜻(화면이 없음·이미 묻는 중·오류) — 다음에 다시 묻는다.
 // - token → {"kind": "apns"|"apns_sandbox"|"fcm", "token": 문자열} 또는 null(알림을 쓸 수 없음).
 // - clearAll → 화면에 떠 있는 이 앱의 알림을 모두 지운다.
+// - deleteToken → 이 기기의 알림 토큰을 버린다("모두 지우기", S11a). Android 는 FCM 토큰을 지워 다음에 새 토큰을
+//   받고, iOS 는 APNs 등록을 푼다(Apple 은 다시 등록할 때 같은 토큰을 줄 수도 있음 — 한계).
 //
 // 채널 오류(PlatformException·MissingPluginException — 시험·지원 안 되는 기기)는 모두
 // false/unavailable/null/아무것도 안 함으로 바꾼다(앱이 멈추지 않게).
@@ -96,6 +98,9 @@ abstract interface class Push {
 
   /// 화면에 떠 있는 이 앱의 알림을 모두 지운다. 실패는 조용히 넘긴다.
   Future<void> clearAll();
+
+  /// 이 기기의 알림 토큰을 버린다(모두 지우기 뒤 새 신분이 옛 토큰을 다시 쓰지 않게). 실패는 조용히 넘긴다.
+  Future<void> deleteToken();
 }
 
 /// 실제 구현: 네이티브 메서드 채널.
@@ -145,6 +150,11 @@ class MethodChannelPush implements Push {
   Future<void> clearAll() async {
     await _call('clearAll');
   }
+
+  @override
+  Future<void> deleteToken() async {
+    await _call('deleteToken');
+  }
 }
 
 /// 테스트용 가짜.
@@ -167,6 +177,7 @@ class FakePush implements Push {
   int requestCalls = 0;
   int tokenCalls = 0;
   int clears = 0;
+  int tokenDeletes = 0;
 
   @override
   Future<bool> permissionStatus() async {
@@ -194,4 +205,7 @@ class FakePush implements Push {
 
   @override
   Future<void> clearAll() async => clears++;
+
+  @override
+  Future<void> deleteToken() async => tokenDeletes++;
 }

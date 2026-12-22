@@ -98,10 +98,10 @@
   "settingsFooterNoVersion": "CONTACT · geung",
   "pageOpenFailed": "페이지를 열지 못했어요.",
   "deleteAllTitle": "모두 지울까요?",
-  "deleteAllBody": "이 기기의 이름·친구·대화가 모두 지워지고 서버에서도 이 기기가 지워져요. 되돌릴 수 없어요.",
+  "deleteAllBody": "이 기기의 이름·친구·대화가 모두 지워지고 서버에서도 이 기기가 지워져요(서버에 닿지 못하면 서버에서는 90일 뒤 지워져요). 되돌릴 수 없어요.",
   "deleteAllConfirm": "지우기",
   "nameEditTitle": "이름 바꾸기",
-  "nameEditNote": "친구들에게 새 이름으로 보여요. 서버에는 보내지 않아요.",
+  "nameEditNote": "친구들에게 새 이름으로 보여요. 암호화해서 보내므로 서버는 읽을 수 없어요.",
   "nameEditSave": "저장",
   "saveFailedLine": "저장하지 못했어요. 다시 시도해 주세요.",
   "blockedEmpty": "차단한 사람이 없어요.",
@@ -110,7 +110,7 @@
   "contactMenuSafetyNumber": "안전 번호",
   "contactMenuBlock": "차단",
   "blockTitle": "{name}님을 차단할까요?",
-  "blockBody": "이 사람의 메시지를 받지 않아요. 상대에게는 알리지 않아요.",
+  "blockBody": "이 사람의 메시지가 보이지 않아요. 상대에게는 알리지 않아요.",
   "safetyNumberNote": "{name}님 휴대폰에도 같은 숫자가 보이면 중간에 끼어든 사람이 없어요.",
   "safetyNumberFailed": "안전 번호를 보여 주지 못했어요.",
   "notificationsNoContent": "알림은 이름·내용 없이 '새 메시지'로만 와요.",
@@ -126,5 +126,7 @@
   "photoSend": "보내기",
   "photoClose": "닫기",
   "photoViewNotice": "저장하거나 공유할 수 없어요",
-  "photoUnsupported": "이 사진은 보낼 수 없어요"
+  "photoUnsupported": "이 사진은 보낼 수 없어요",
+  "roomPeerRenamed": "{from} 님이 이름을 {to}(으)로 바꿨어요",
+  "previewRenamed": "이름이 바뀌었어요"
 }

@@ -30,6 +30,7 @@ import '../timer/timer_request_line.dart';
 import '../safety/contact_menu_sheet.dart';
 import '../timer/timer_sheet.dart';
 import '../timer/timer_state.dart' show ttlKey;
+import '../../data/renamed.dart';
 import 'chat_service.dart';
 import 'composer.dart';
 import 'delete_menu.dart';
@@ -692,7 +693,14 @@ class _RoomScreenState extends State<RoomScreen> with WidgetsBindingObserver {
                 SizedBox(
                   height: prev!.fromMe == m.fromMe ? AppSpace.s8 : AppSpace.s12,
                 ),
-              if (m.kind == 'photo')
+              if (m.kind == renamedKind)
+                // 상대 이름 바뀜(S11a, (제안)): 가운데 작은 회색 한 줄. 누를 수 없고 시간이 지나면 사라진다.
+                SystemLine(
+                  l10n.roomPeerRenamed(m.renamedFrom ?? '', m.renamedTo ?? ''),
+                  key: ValueKey('room.renamed.${m.id}'),
+                  vertical: AppSpace.s4,
+                )
+              else if (m.kind == 'photo')
                 PhotoBubble(
                   key: ValueKey('room.msg.${m.id}'),
                   messageId: m.id,

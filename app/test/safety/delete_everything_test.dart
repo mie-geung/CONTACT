@@ -2,6 +2,7 @@
 // - 실제 저장소(sqflite_common_ffi)로: DB·사진 폴더·비밀 보관함이 모두 새것이 되고 이름 화면(첫 실행)으로.
 // - 가짜 부팅으로: 서버 지우기가 실패해도 기기 안은 지움, 받기·보내기를 먼저 멈춤, 두 번 눌러도 한 번.
 
+import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -9,8 +10,10 @@ import 'package:contact/src/app_state.dart';
 import 'package:contact/src/crypto/bytes.dart';
 import 'package:contact/src/data/bootstrap.dart';
 import 'package:contact/src/data/start_over.dart';
+import 'package:contact/src/data/wipe_marker.dart';
 import 'package:contact/src/net/api_client.dart';
 import 'package:contact/src/net/fake_api_client.dart';
+import 'package:contact/src/platform/push.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 
@@ -151,22 +154,134 @@ void main() {
     ) async {
       await tester.runAsync(() async {
         final events = <String>[];
-        final api = _OrderApi(events);
+        // 만들 때마다 새 클라이언트(번호로 구분): 옛 것을 먼저 닫고, 기기 지우기는 새 것으로 보내야 한다.
+        var n = 0;
         final first = await registered();
         final c = AppController(
           config: okConfig,
           boot: () async => first,
-          api: (_, _) => api,
+          api: (_, _) => _OrderApi(events, n++),
           backend: (_, _, _, _) => _ClosingBackend(events),
           wipe: () async => events.add('wipe'),
         );
         await c.start();
         await c.deleteEverything();
-        expect(events.sublist(0, 3), [
+        expect(events.sublist(0, 5), [
+          'api0.close',
           'backend.close',
-          'deleteMe',
+          'api1.deleteMe',
+          'api1.close',
           'wipe',
-        ], reason: '멈춘 뒤 서버 지우기(지운 기기를 다시 등록하지 않게)');
+        ], reason: '옛 클라이언트를 닫고(재등록 막기) 멈춘 뒤 새 클라이언트로 서버 지우기(S11a 넓은 검정 1번)');
+        await c.shutdown();
+      });
+    });
+
+    testWidgets('delete_everything_marks_then_clears_and_drops_push_token', (
+      tester,
+    ) async {
+      await tester.runAsync(() async {
+        final events = <String>[];
+        final marker = MemoryWipeMarker();
+        final push = FakePush();
+        final first = await registered();
+        final c = AppController(
+          config: okConfig,
+          boot: () async {
+            events.add('boot(marker=${marker.value})');
+            return events.length == 1
+                ? first
+                : FakeSession(resetReason: ResetReason.firstRun);
+          },
+          api: (_, _) => FakeApiClient(),
+          wipe: () async => events.add('wipe(marker=${marker.value})'),
+          push: push,
+          wipeMarker: marker,
+        );
+        await c.start();
+        await c.deleteEverything();
+        expect(events, [
+          'boot(marker=false)',
+          'wipe(marker=true)',
+          'boot(marker=false)',
+        ], reason: '지우는 동안 표시가 있고, 다 지운 뒤 지움');
+        expect((marker.sets, marker.clears), (1, 1));
+        expect(push.tokenDeletes, 1, reason: '기기의 알림 토큰도 버림(넓은 검정 8번)');
+        expect(c.phase, isA<NeedsName>());
+        await c.shutdown();
+      });
+    });
+
+    testWidgets('delete_everything_killed_midway_resumes_at_boot', (
+      tester,
+    ) async {
+      await tester.runAsync(() async {
+        // 첫 실행: 서버 지우기 응답을 기다리는 중에 앱이 꺼진다.
+        final marker = MemoryWipeMarker();
+        final registeredSession = await registered();
+        final api1 = _GatedDeleteApi();
+        final events = <String>[];
+        final c1 = AppController(
+          config: okConfig,
+          boot: () async => registeredSession,
+          api: (_, _) => api1,
+          wipe: () async => events.add('wipe1'),
+          wipeMarker: marker,
+        );
+        await c1.start();
+        expect(c1.phase, isA<Ready>());
+        final deleting = c1.deleteEverything();
+        await pumpEventQueue();
+        expect(api1.deleteCalls, 1);
+        await c1.shutdown(); // 꺼짐
+        api1.gate.complete();
+        await deleting;
+        expect(events, isEmpty, reason: '기기 안은 아직 못 지움');
+        expect(marker.value, isTrue);
+
+        // 다시 켬: 무엇보다 먼저 지우기를 끝내고 이름 화면으로. 재등록 없음.
+        final api2 = FakeApiClient();
+        final c2 = AppController(
+          config: okConfig,
+          boot: () async {
+            events.add('boot');
+            return events.length == 1
+                ? FakeSession(profile: registeredSession.profile)
+                : FakeSession(resetReason: ResetReason.firstRun);
+          },
+          api: (_, _) => api2,
+          backend: (_, _, _, _) {
+            events.add('backend');
+            return FakeBackend();
+          },
+          wipe: () async => events.add('wipe2'),
+          wipeMarker: marker,
+        );
+        await c2.start();
+        expect(events, ['boot', 'wipe2', 'boot'], reason: '받기·보내기 시작 전에 지움');
+        expect(api2.deleteCalls, 1, reason: '서버 기기 지우기를 한 번 더(재등록 없이)');
+        expect(api2.registerCalls, isEmpty);
+        expect(marker.value, isFalse);
+        expect(c2.phase, isA<NeedsName>());
+        await c2.shutdown();
+      });
+    });
+
+    testWidgets('delete_everything_resume_wipe_failure_keeps_marker', (
+      tester,
+    ) async {
+      await tester.runAsync(() async {
+        final marker = MemoryWipeMarker()..value = true;
+        final c = AppController(
+          config: okConfig,
+          boot: () async => throw StateError('db'),
+          api: (_, _) => FakeApiClient(),
+          wipe: () async => throw StateError('disk'),
+          wipeMarker: marker,
+        );
+        await c.start();
+        expect(c.phase, isA<BootFailed>());
+        expect(marker.value, isTrue, reason: '다음에 켤 때 다시 지움');
         await c.shutdown();
       });
     });
@@ -229,14 +344,32 @@ class _ClosingBackend extends FakeBackend {
   }
 }
 
-/// 기기 지우기 순서를 기록하는 서버 가짜.
+/// 기기 지우기 순서를 기록하는 서버 가짜([n] 번째로 만든 클라이언트).
 class _OrderApi extends FakeApiClient {
-  _OrderApi(this.events);
+  _OrderApi(this.events, this.n);
   final List<String> events;
+  final int n;
 
   @override
   Future<void> deleteMe(DeviceAuth auth) async {
-    events.add('deleteMe');
+    events.add('api$n.deleteMe');
     await super.deleteMe(auth);
+  }
+
+  @override
+  void close() {
+    events.add('api$n.close');
+    super.close();
+  }
+}
+
+/// 기기 지우기 응답을 붙잡아 두는 서버 가짜(지우는 중 꺼짐 흉내).
+class _GatedDeleteApi extends FakeApiClient {
+  final Completer<void> gate = Completer<void>();
+
+  @override
+  Future<void> deleteMe(DeviceAuth auth) async {
+    await super.deleteMe(auth);
+    await gate.future;
   }
 }

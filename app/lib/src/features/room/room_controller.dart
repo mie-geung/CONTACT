@@ -16,10 +16,11 @@ import 'package:flutter/foundation.dart';
 
 import '../../core/clock.dart';
 import '../../expiry/expiry_engine.dart' show DeadlineTimer;
+import '../../data/renamed.dart';
 import 'chat_service.dart';
 
-/// 방에 말풍선으로 보이는 종류(글, S7 사진).
-const Set<String> _shown = {'text', 'photo'};
+/// 방에 보이는 종류(글, S7 사진 — 말풍선. S11a 상대 이름 바뀜 — 가운데 작은 한 줄 (제안)).
+const Set<String> _shown = {'text', 'photo', renamedKind};
 
 /// 1분마다 링·흐림을 다시 그린다.
 const int redrawEveryMs = 60 * 1000;

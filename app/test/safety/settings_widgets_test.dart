@@ -1,9 +1,14 @@
 // 설정·안전 화면(S11a) 위젯 시험: 가짜 SafetyService·링크 열기·앱 판 + S6b 가짜 대화 엔진.
 
+import 'package:contact/src/crypto/identity.dart';
+import 'package:contact/src/crypto/safety_number.dart';
+import 'package:contact/src/data/renamed.dart';
 import 'package:contact/src/features/chats/chats_screen.dart';
 import 'package:contact/src/features/pairing/pairing_scope.dart';
+import 'package:contact/src/features/room/chat_service.dart';
 import 'package:contact/src/features/room/room_screen.dart';
 import 'package:contact/src/features/safety/blocked_list_screen.dart';
+import 'package:contact/src/features/safety/safety_number_screen.dart';
 import 'package:contact/src/features/safety/safety_service.dart';
 import 'package:contact/src/features/settings/how_to_screen.dart';
 import 'package:contact/src/features/settings/name_edit_screen.dart';
@@ -267,6 +272,112 @@ void main() {
       );
     }
     expect(find.textContaining("Mia's phone"), findsOneWidget);
+  });
+
+  // S11 명세 이름. S2 엔진이 만든 60자리가 화면에 순서대로, 큰 글자·좁은 화면에서도 잘리지 않고 모두 보인다
+  // (S11a 넓은 검정 5번). 두 기기가 같은 숫자인지는 엔진 시험 safety_number_matches_s2 가 본다.
+  for (final (size, scale) in [
+    (const Size(360, 740), 1.0),
+    (const Size(360, 740), 1.3),
+    (const Size(320, 640), 1.6),
+    (const Size(320, 640), 2.0),
+    (const Size(320, 640), 3.2),
+  ]) {
+    testWidgets(
+      'safety_number_screen_matches_s2 ${size.width.toInt()}dp x$scale',
+      (tester) async {
+        final digits = (await tester.runAsync(() async {
+          final a = await IdentityKeys.generate();
+          final b = await IdentityKeys.generate();
+          try {
+            return await safetyNumber(a.public, b.public);
+          } finally {
+            a.destroy();
+            b.destroy();
+          }
+        }))!;
+        h.safety.groups = safetyNumberGroups(digits);
+        h.safety.peers['r'] = const PeerInfo(
+          roomId: 'r',
+          contactId: 'c',
+          name: 'Mia',
+        );
+        tester.view.physicalSize = size * 3;
+        tester.view.devicePixelRatio = 3;
+        addTearDown(tester.view.reset);
+        tester.platformDispatcher.textScaleFactorTestValue = scale;
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+        await h.show(
+          tester,
+          SafetyNumberScreen(safety: h.safety, roomId: 'r', peerName: 'Mia'),
+        );
+        expect(tester.takeException(), isNull, reason: '넘침 없음');
+        final shown = StringBuffer();
+        Rect? prev;
+        for (var i = 0; i < 12; i++) {
+          final f = _k('safety.group.$i');
+          await tester.ensureVisible(f);
+          final t = tester.widget<Text>(f);
+          shown.write(t.data);
+          final r = tester.getRect(f);
+          expect(r.left, greaterThanOrEqualTo(0), reason: '묶음 $i 왼쪽');
+          expect(r.right, lessThanOrEqualTo(size.width), reason: '묶음 $i 오른쪽');
+          if (prev != null) {
+            // 읽는 순서: 같은 줄이면 오른쪽, 아니면 아래 줄.
+            expect(
+              r.top > prev.top + 1 ||
+                  (r.top - prev.top).abs() < 1 && r.left > prev.left,
+              isTrue,
+              reason: '묶음 $i 순서',
+            );
+          }
+          prev = r;
+        }
+        expect(shown.toString(), digits);
+      },
+    );
+  }
+
+  testWidgets('peer_renamed_line_in_room_and_list (S11a 넓은 검정 6번, (제안))', (
+    tester,
+  ) async {
+    final m = h.chat.chat.msg('n1', kind: renamedKind);
+    h.chat.chat.addRoom(
+      summary(
+        'r',
+        'Mina',
+        lastKind: renamedKind,
+        lastSortAt: m.sortAt,
+        earliestExpiresAt: m.expiresAt,
+      ),
+      [
+        ChatMessage(
+          id: m.id,
+          fromMe: false,
+          kind: renamedKind,
+          sortAt: m.sortAt,
+          createdAt: m.createdAt,
+          expiresAt: m.expiresAt,
+          ttl: m.ttl,
+          status: m.status,
+          renamedFrom: 'Mia',
+          renamedTo: 'Mina',
+        ),
+      ],
+    );
+    await h.show(tester, const ChatsScreen());
+    expect(find.text('Name changed'), findsOneWidget, reason: '목록 미리보기');
+    await h.show(tester, const RoomScreen(roomId: 'r'));
+    expect(_k('room.renamed.n1'), findsOneWidget);
+    expect(find.text('Mia changed their name to Mina'), findsOneWidget);
+    // 말풍선이 아니다(누를 것 없음, 가운데 회색 한 줄).
+    expect(_k('room.msg.n1'), findsNothing);
+    await h.show(
+      tester,
+      const RoomScreen(roomId: 'r'),
+      locale: const Locale('ko'),
+    );
+    expect(find.text('Mia 님이 이름을 Mina(으)로 바꿨어요'), findsOneWidget);
   });
 
   testWidgets('block_from_room_confirms_and_leaves', (tester) async {

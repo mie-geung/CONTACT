@@ -93,6 +93,9 @@ class ForegroundPoller {
     }
   }
 
+  /// 지금 도는 차례가 끝날 때까지(돌고 있지 않으면 바로). 오류는 내지 않는다.
+  Future<void> idle() => _running ?? Future<void>.value();
+
   void dispose() {
     _disposed = true;
     _timer?.cancel();
