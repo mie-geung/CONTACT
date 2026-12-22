@@ -1,5 +1,5 @@
 // 대화방 아래 입력 줄(디자인 화면 5): 가운데 회색 입력 칸 + 오른쪽 검은 보내기 원.
-// 왼쪽 + (사진)는 S7 전까지 숨긴다(자리도 두지 않음 — 눌러도 아무 일 없는 버튼을 두지 않음).
+// 왼쪽 + (사진 고르기, S7)는 [Composer.onPhoto] 가 있을 때만 보인다(사진 기능이 없으면 자리도 두지 않음).
 // 보낼 글이 없어도 보내기 원은 그대로 검은 원이다(디자인). 글이 공백뿐이면 눌러도 아무 일 없고, 화면 읽기에는
 // 비활성으로 알린다.
 // 입력 칸 글은 최대 4,000 **코드 포인트**([CodePointLimitFormatter]). 글자 수 표시는 없다.
@@ -87,6 +87,8 @@ class Composer extends StatelessWidget {
     required this.hint,
     required this.sendLabel,
     required this.onSend,
+    this.onPhoto,
+    this.photoLabel,
   });
 
   final TextEditingController controller;
@@ -100,6 +102,12 @@ class Composer extends StatelessWidget {
 
   final VoidCallback onSend;
 
+  /// + 를 누르면(사진 고르기, S7). null 이면 + 를 숨긴다.
+  final VoidCallback? onPhoto;
+
+  /// + 이름표(화면 읽기, "Photo").
+  final String? photoLabel;
+
   @override
   Widget build(BuildContext context) {
     return Padding(
@@ -110,6 +118,24 @@ class Composer extends StatelessWidget {
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.end,
         children: [
+          if (onPhoto != null)
+            Semantics(
+              button: true,
+              label: photoLabel,
+              child: GestureDetector(
+                key: const Key('room.photo'),
+                behavior: HitTestBehavior.opaque,
+                onTap: onPhoto,
+                child: const SizedBox.square(
+                  dimension: AppShape.minTap,
+                  child: Center(
+                    child: ExcludeSemantics(
+                      child: Icon(Icons.add, size: 24, color: AppColors.ink),
+                    ),
+                  ),
+                ),
+              ),
+            ),
           Expanded(
             child: Padding(
               // 보내기 원(48 누르는 영역) 아래쪽과 입력 칸 아래쪽을 맞춘다.

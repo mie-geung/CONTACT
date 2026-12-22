@@ -102,7 +102,12 @@ class Device {
   /// 받은 편지함 봉투 수(서버).
   int inbox() => net.server.inboxOf(id).length;
 
-  Future<int> fetch() => backend.fetchOnce();
+  /// 가져오기 + 그 뒤 부탁된 사진 내려받기가 끝날 때까지.
+  Future<int> fetch() async {
+    final n = await backend.fetchOnce();
+    await backend.photos.downloadsIdle();
+    return n;
+  }
 
   Future<void> dispose() async {
     await backend.close();

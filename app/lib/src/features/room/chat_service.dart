@@ -8,6 +8,7 @@
 //   (JSON 20KiB 를 넘으면 저장·암호화하지 않고 [SendResult.tooLong] — 세션 상태도 그대로, S2 넓은 검정 9번)
 //   → 방이 "더 보낼 수 없음"이면 [SendResult.recipientGone] → 세션 상태·outbox·메시지(`sending`)를 한 트랜잭션
 //   → 커밋 뒤 보내기.
+// - 사진(S7): 메시지 목록에 크기·받음 여부([ChatPhoto])만 담는다. 실패한 사진 다시 보내기는 같은 blob·열쇠로 새로 암호화.
 // - 다시 보내기: `sending` 이면 그 방 outbox 를 바로 보낼 차례로(같은 바이트). `failed` 면 같은 메시지 ID·같은
 //   글로 **새로 암호화**(받는 쪽은 같은 ID 를 무시하므로 두 번 보이지 않음). 내 쪽 만료는 늘리지 않는다.
 // - 모두에게서 지우기(제안): 내가 보낸 메시지만. 로컬 행 삭제 + 아직 안 나간 outbox 삭제 + `delete` 를 outbox 에
@@ -41,6 +42,8 @@ import '../../data/repos/message_repo.dart';
 import '../../data/repos/room_repo.dart';
 import '../../data/storage.dart';
 import '../../net/envelope_receiver.dart' show RoomChange;
+import '../photo/photo_meta.dart';
+import '../photo/photo_service.dart' show photoUnavailableStatus;
 import '../timer/timer_state.dart';
 import '../timer/timer_store.dart';
 
@@ -195,6 +198,7 @@ class ChatMessage {
     required this.status,
     this.body,
     this.sendingSince,
+    this.photo,
   });
 
   /// 행 ID(다시 보내기·지우기에 씀).
@@ -220,8 +224,26 @@ class ChatMessage {
   final int? ttl;
   final String status;
 
+  /// 사진(종류가 photo 일 때, S7). 그 밖은 null.
+  final ChatPhoto? photo;
+
   @override
   String toString() => 'ChatMessage($id, $kind, $status, …)';
+}
+
+/// 말풍선이 사진을 그릴 때 필요한 것(S7). 사진 바이트는 담지 않는다(`PhotoService.open` 으로 그때그때 풂).
+class ChatPhoto {
+  const ChatPhoto({
+    required this.width,
+    required this.height,
+    required this.ready,
+  });
+
+  final int width;
+  final int height;
+
+  /// 기기에 파일이 있어 열 수 있음. false 면 받기 전이거나 받을 수 없음(회색 상자).
+  final bool ready;
 }
 
 /// 화면이 쓰는 API.
@@ -414,7 +436,9 @@ class StorageChatService implements ChatService {
     for (final m in await _s.messages.listByRoom(roomId)) {
       if (m.expiresAt <= now) continue;
       String? body;
+      ChatPhoto? photo;
       final b = m.body;
+      if (m.kind == 'photo') photo = _photoOf(m);
       if (b != null) {
         if (m.kind == 'text') {
           try {
@@ -439,10 +463,22 @@ class StorageChatService implements ChatService {
           ttl: m.ttl,
           status: m.status,
           sendingSince: m.fromMe ? (m.sendStarted ?? m.created) : null,
+          photo: photo,
         ),
       );
     }
     return out;
+  }
+
+  // 사진 말풍선 정보: 메타(body)의 크기와, 파일이 있는지(받을 수 없음 상태면 false).
+  ChatPhoto? _photoOf(Message m) {
+    final meta = PhotoMeta.decode(m.body);
+    if (meta == null) return null;
+    final name = m.photoName;
+    final file = name == null ? null : _s.mediaFile(name);
+    final ready =
+        m.status != photoUnavailableStatus && file != null && file.existsSync();
+    return ChatPhoto(width: meta.width, height: meta.height, ready: ready);
   }
 
   // ------------------------------------------------------------ 보내기
@@ -530,35 +566,58 @@ class StorageChatService implements ChatService {
     }
   }
 
-  // 실패한 글을 같은 ID·같은 글로 새로 암호화해 outbox 에(지금 방 ttl·ep, 새 ratchet 열쇠).
+  // 실패한 글을 같은 ID·같은 글로 새로 암호화해 outbox 에(지금 방 ttl·ep, 새 ratchet 열쇠. 사진은 처음 ttl).
   // 읽은 뒤 그사이 보내기가 끝나 `sent` 가 됐거나 같은 글이 이미 outbox 에 다시 들어갔으면(다른 다시 보내기),
   // 저장 트랜잭션 안에서 알아채 모두 되돌리고 새로 보내지 않는다(S6a 넓은 검정 3번) — 이때는 이미 보냈거나
   // 보내는 중이므로 [SendResult.queued].
   Future<SendResult> _reencrypt(Message m) async {
-    if (m.kind != 'text' || m.body == null) return SendResult.unavailable;
+    if ((m.kind != 'text' && m.kind != 'photo') || m.body == null) {
+      return SendResult.unavailable;
+    }
     final room = await _s.rooms.get(m.roomId);
     if (room == null) return SendResult.unavailable;
     if (room.peerGone) return SendResult.recipientGone;
-    final String body;
-    try {
-      body = utf8.decode(m.body!);
-    } on FormatException {
-      return SendResult.unavailable;
-    }
     final now = _s.nowMs();
-    final payload = TextPayload(
-      id: m.msgId,
-      at: now,
-      ttl: room.ttl,
-      ep: room.ep,
-      body: body,
-    );
+    // 다시 보낼 때의 ttl: 글은 지금 방 시간. 사진(S7)은 **처음 보낸 때의 ttl**(= 서버 blob 을 올린 ttl) 그대로 —
+    // 그사이 방 시간이 바뀌었어도(S8) 받는 쪽 메시지가 서버 blob 보다 훨씬 오래 남아 회색 상자가 되거나(늘림),
+    // 메시지가 사라진 뒤에도 서버에 blob 이 남지(줄임) 않게(S7 넓은 검정 8번).
+    final ttl = m.kind == 'photo' && allowedMessageTtls.contains(m.ttl)
+        ? m.ttl!
+        : room.ttl;
+    final Payload payload;
+    if (m.kind == 'photo') {
+      // 사진(S7): 같은 blob·열쇠·메타로 새로 암호화(서버 blob 은 그대로 있음).
+      final meta = PhotoMeta.decode(m.body);
+      final key = m.photoKey;
+      if (meta == null || key == null) return SendResult.unavailable;
+      payload = meta.payload(
+        id: m.msgId,
+        at: now,
+        ttl: ttl,
+        ep: room.ep,
+        key: key,
+      );
+    } else {
+      final String body;
+      try {
+        body = utf8.decode(m.body!);
+      } on FormatException {
+        return SendResult.unavailable;
+      }
+      payload = TextPayload(
+        id: m.msgId,
+        at: now,
+        ttl: ttl,
+        ep: room.ep,
+        body: body,
+      );
+    }
     try {
       payload.encode();
     } on CryptoFailure {
       return SendResult.tooLong;
     }
-    final resendExpires = now + room.ttl * 1000;
+    final resendExpires = now + ttl * 1000;
     var raced = false;
     // 내 쪽 만료는 늘리지 않는다: outbox 도 원래 만료를 넘지 않게.
     final outboxExpires = resendExpires < m.expiresAt
@@ -570,7 +629,7 @@ class StorageChatService implements ChatService {
       SendRequest(
         roomId: m.roomId,
         msgId: m.msgId,
-        ttl: room.ttl,
+        ttl: ttl,
         expiresAt: outboxExpires,
         extra: (txn) async {
           final cur = await _s.messages.sentByMsgId(m.roomId, m.msgId, ex: txn);
@@ -583,7 +642,7 @@ class StorageChatService implements ChatService {
               !await _s.messages.markResending(
                 m.id,
                 resendExpiresAt: resendExpires,
-                ttl: room.ttl,
+                ttl: ttl,
                 ex: txn,
               )) {
             // 이미 나갔거나(sent) 다시 줄에 섰으면 할 일이 없다. 사라짐(gone) 등은 아래에서 그대로 실패.

@@ -16,7 +16,8 @@
 //      ack 한다 — 단 그 가져오기에 일시 실패(DB 오류 등)가 하나라도 있었으면 버리지 않는다. 일시 실패가 바로
 //      그 hello 였을 수 있기 때문이다(S5 최종 검정 F2).
 //   6. 그 밖의 실패는 버리고 ack. 저장 실패(DB 오류)는 ack 하지 않는다(다음에 다시).
-// 종류별 저장(S6a): `text` 는 메시지 행(ttl·sort_at 포함), `delete` 는 보낸 사람 자신의 메시지만 같은 트랜잭션에서
+// 종류별 저장(S6a): `text` 는 메시지 행(ttl·sort_at 포함), `photo`(S7)는 메타·열쇠·파일 이름을 가진 메시지 행(blob 은
+// 가져오기가 끝난 뒤 PhotoService 가 내려받음), `delete` 는 보낸 사람 자신의 메시지만 같은 트랜잭션에서
 // 지움(남의 것·없는 ID 는 무시, 흔적 없음). `timer_*`(S8)는 같은 트랜잭션에서 방 시간 상태 기계를 한 걸음
 // 진행(요청 줄 만료 = 메시지와 같은 규칙). 동시 요청에서 내 요청이 지면 [RoomChange.lostTimerReq] 로 알려, 받기
 // 저장이 끝난 뒤(상대 잠금 밖에서) 대화 엔진이 취소 신호를 보내게 한다. 차단한 상대는 세션 상태·처리한 ID 만. 그 밖 종류는 상태·처리한 ID 만.
@@ -40,6 +41,7 @@ import '../data/repos/contact_repo.dart';
 import '../data/repos/message_repo.dart';
 import '../data/repos/session_repo.dart';
 import '../data/storage.dart';
+import '../features/photo/photo_meta.dart';
 import '../features/timer/timer_state.dart';
 import '../features/timer/timer_store.dart';
 import 'api_client.dart';
@@ -154,16 +156,22 @@ class EnvelopeReceiver {
     required int Function() offsetMs,
     required void Function(RoomChange) onChange,
     int Function()? serverNowMs,
+    void Function(List<String> blobIds)? onPhotoBlobsDropped,
   }) : _s = storage,
        _store = store,
        _offsetMs = offsetMs,
        _onChange = onChange,
+       _onPhotoBlobsDropped = onPhotoBlobsDropped,
        _serverNowMs = serverNowMs ?? (() => storage.nowMs() + offsetMs());
 
   final Storage _s;
   final EnvelopeStore _store;
   final int Function() _offsetMs;
   final void Function(RoomChange) _onChange;
+
+  /// 상대의 `delete` 로 **아직 내려받지 않은** 받은 사진을 지웠을 때, 그 사진들의 서버 blob ID(S7 넓은 검정 9번).
+  /// 사진 쪽이 서버에서 지운다(받는 사람만 지울 수 있음). 없으면(시험) 서버 만료를 기다린다.
+  final void Function(List<String> blobIds)? _onPhotoBlobsDropped;
 
   /// 서버 기준 지금(`ServerTime.serverNowMs`). `too_early` 창을 잴 때 쓴다(앱 시계와 offset 을 섞지 않음).
   final int Function() _serverNowMs;
@@ -521,6 +529,9 @@ class EnvelopeReceiver {
       var revived = false;
       var timerChanged = false;
       String? lostReq;
+      final photoBlobs =
+          <String, String>{}; // 행 ID → 서버 blob ID(아직 내려받지 않은 받은 사진)
+      final deletedIds = <String>[];
       final now = _s.nowMs();
       // 시간 바꾸기 신호(S8, PROTOCOL 10장): 같은 트랜잭션에서 방을 읽어 상태 기계 한 걸음.
       TimerStep Function(TimerRoom r)? timerStep;
@@ -551,7 +562,7 @@ class EnvelopeReceiver {
       } else if (payload is TimerCancelPayload) {
         timerStep = (r) => receiveCancel(r, req: payload.req, nowMs: now);
       }
-      if (payload is TextPayload) {
+      if (payload is TextPayload || payload is PhotoPayload) {
         final ttlMs = payload.ttl * 1000;
         // 만료 = min(server_ts − offset + ttl, 처리한 때 + ttl). 보낸 쪽 시계(`at`)는 쓰지 않는다.
         final local = _localMs(e);
@@ -565,20 +576,47 @@ class EnvelopeReceiver {
             await _s.messages.idByMsgId(room.id, payload.id, fromMe: false) !=
                 null;
         if (exp > now && !dup) {
-          message = (roomId) => MessageDraft(
-            roomId: roomId,
-            msgId: payload.id,
-            fromMe: false,
-            kind: 'text',
-            expiresAt: exp,
-            status: 'received',
-            body: utf8.encode(payload.body),
-            serverTs: e.serverTs,
-            ttl: payload.ttl,
-            sortAt: sortAt,
-          );
+          message = payload is PhotoPayload
+              // 사진(S7): 메타는 body, 열쇠는 photo_key, 파일 이름만 정해 둔다(파일은 내려받은 뒤 생김).
+              ? (roomId) => MessageDraft(
+                  roomId: roomId,
+                  msgId: payload.id,
+                  fromMe: false,
+                  kind: 'photo',
+                  expiresAt: exp,
+                  status: 'received',
+                  body: PhotoMeta.of(payload).encode(),
+                  photoKey: b64uDecode(payload.key, length: 32),
+                  photoName: _s.newMediaName(),
+                  serverTs: e.serverTs,
+                  ttl: payload.ttl,
+                  sortAt: sortAt,
+                )
+              : (roomId) => MessageDraft(
+                  roomId: roomId,
+                  msgId: payload.id,
+                  fromMe: false,
+                  kind: 'text',
+                  expiresAt: exp,
+                  status: 'received',
+                  body: utf8.encode((payload as TextPayload).body),
+                  serverTs: e.serverTs,
+                  ttl: payload.ttl,
+                  sortAt: sortAt,
+                );
         }
       } else if (payload is DeletePayload) {
+        // 아직 내려받지 않은 받은 사진이면 서버 blob ID 를 미리 읽어 둔다(트랜잭션 밖 — 내용 열쇠를 푸는 읽기).
+        // 실제로 지운 행의 것만 커밋 뒤 사진 쪽에 넘긴다(S7 넓은 검정 9번).
+        final room = await _s.rooms.byContact(read.contactId);
+        if (room != null && _onPhotoBlobsDropped != null) {
+          for (final t in payload.targets.toSet()) {
+            final id = await _s.messages.idByMsgId(room.id, t, fromMe: false);
+            if (id == null) continue;
+            final blob = await _undownloadedBlob(id);
+            if (blob != null) photoBlobs[id] = blob;
+          }
+        }
         // 보낸 사람 자신의 메시지(그 방에서 from_me = 0)만. 남의 메시지·없는 ID 는 무시(묘비 없음).
         deleteTargets = (txn, ctx) async {
           final rid = ctx.roomId;
@@ -595,6 +633,7 @@ class EnvelopeReceiver {
           }
           if (ids.isEmpty) return;
           await _s.messages.deleteByIds(ids, ex: txn);
+          deletedIds.addAll(ids);
           deleted = true;
         };
       }
@@ -639,6 +678,8 @@ class EnvelopeReceiver {
         try {
           await _s.fileTrash.retry();
         } catch (_) {}
+        final blobs = [for (final id in deletedIds) ?photoBlobs[id]];
+        if (blobs.isNotEmpty) _onPhotoBlobsDropped?.call(blobs);
       }
       final rid = saved.roomId;
       final changed =
@@ -651,6 +692,24 @@ class EnvelopeReceiver {
       );
     } finally {
       newState.ratchet.destroy();
+    }
+  }
+
+  // 받은 사진 행 [id] 가 아직 내려받지 않은 것이면(상태 received·파일 없음) 그 서버 blob ID. 아니면 null.
+  Future<String?> _undownloadedBlob(String id) async {
+    final m = await _s.messages.get(id);
+    if (m == null) return null;
+    try {
+      if (m.kind != 'photo' || m.fromMe || m.status != 'received') return null;
+      final name = m.photoName;
+      final f = name == null ? null : _s.mediaFile(name);
+      if (f != null && await f.exists()) return null; // 이미 받음(받을 때 서버에서 지웠음).
+      return PhotoMeta.decode(m.body)?.blob;
+    } finally {
+      final b = m.body;
+      if (b != null) wipe(b);
+      final k = m.photoKey;
+      if (k != null) wipe(k);
     }
   }
 }

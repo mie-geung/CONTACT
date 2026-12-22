@@ -82,5 +82,10 @@
   "timerCancel": "취소",
   "defaultTimerTitle": "새 대화 기본 시간",
   "defaultTimerNote": "내 QR·초대 링크로 새로 연결하는 대화에 적용돼요.",
-  "defaultTimerSaveFailed": "저장하지 못했어요. 다시 시도해 주세요."
+  "defaultTimerSaveFailed": "저장하지 못했어요. 다시 시도해 주세요.",
+  "photoSendNotice": "{ttl, select, hour{1시간} week{7일} other{24시간}} 뒤 사라지고, 받은 사람은 저장할 수 없어요.",
+  "photoSend": "보내기",
+  "photoClose": "닫기",
+  "photoViewNotice": "저장하거나 공유할 수 없어요",
+  "photoUnsupported": "이 사진은 보낼 수 없어요"
 }
