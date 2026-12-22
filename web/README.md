@@ -5,7 +5,7 @@
 - `contact/i/index.html`·`style.css`·`invite.js`(화면)·`card-name.js`(카드에서 이름만 꺼내는 순수 함수).
 - 카드는 주소의 `#` 뒤에서만 읽는다(브라우저가 어느 서버에도 보내지 않음). 서명은 검사하지 않는다(표시용).
 - 시험: 저장소 루트에서 `node --test web/test/*.test.mjs`(Node 22, CI `web` 작업).
-- `.well-known/apple-app-site-association`의 `TEAMID`, `assetlinks.json`의 지문(0으로 채운 자리표시자)은 사용자가 바꾼다(`docs/USER_TODO.md` 3절).
+- `.well-known/apple-app-site-association`의 `TEAMID`, `assetlinks.json`의 지문(0으로 채운 자리표시자)은 사용자가 바꾼다(`docs/USER_TODO.md` 2.2·3.2절). 공개 저장소에는 자리표시자 그대로 두고, 진짜 값은 올린 복사본에서만 바꾼다(B 면 `server/deploy/PI_GUIDE.md` 6절). 처리방침·지원의 `support@example.com` 도 같다.
 
 ## 폴더 배치 (고정)
 
@@ -20,7 +20,7 @@
 
 ## 올리는 방법 두 가지 (제안)
 
-이 작업 환경에서는 공개 저장소를 만들 수 없을 수 있어(비공개만 가능) 두 방법을 모두 열어 둔다. 고르는 것은 사용자 몫이다(`docs/USER_TODO.md` 1.1절 3번).
+이 작업 환경에서는 공개 저장소를 만들 수 없을 수 있어(비공개만 가능) 두 방법을 모두 열어 둔다. 고르는 것은 사용자 몫이다(`docs/USER_TODO.md` 1.1절 3번 — 2026-12-22 (제안): **B 를 권함**. 같은 서브도메인 하나에서 `/.well-known/` 이 루트에 저절로 놓이고, 진짜 메일·Team ID 를 공개 저장소에 올리지 않아도 되기 때문).
 
 ### A. GitHub Pages (대안 — S5 계획 확인에서 기본을 B로 바꿈)
 

@@ -2,6 +2,8 @@
 
 이 폴더의 파일로 라즈베리파이(64비트 리눅스)에 우체통 서버를 올린다. 바깥에서는 Cloudflare Tunnel(cloudflared)로만 들어온다.
 
+> **처음 설치는 `PI_GUIDE.md`(같은 폴더)부터.** 라즈베리파이 3B+ 와 Cloudflare(이 Pi 전용 새 터널 + 서브도메인 하나)에 맞춰, 코드를 몰라도 복사·붙여넣기로 따라 하게 쓴 안내다. 이 README 는 각 설정의 까닭과 운영 참고다.
+
 | 파일 | 놓을 곳 |
 |---|---|
 | `contact-server.service` | `/etc/systemd/system/contact-server.service` |
@@ -124,11 +126,11 @@ curl -s  http://127.0.0.1:8080/.well-known/assetlinks.json
 - `/contact/…`와 `/.well-known/…`만 파일을 찾는다. `/v1`·`/healthz`는 같은 이름 파일이 있어도 API 그대로.
 - GET·HEAD만, 폴더 목록·리디렉트 없음, 숨김 파일(`.well-known` 제외)·퍼센트 인코딩 경로·마지막 항목이 심볼릭 링크인 경로는 404, 폴더 밖으로는 나갈 수 없음(`os.Root`, 폴더 안을 가리키는 중간 폴더 링크는 따라가므로 웹 폴더에 링크를 두지 않는다), HTML에는 CSP 헤더. 접속 로그는 남기지 않는다.
 - 서비스는 `ProtectSystem=strict`라 이 폴더를 읽기만 한다(쓰기 필요 없음).
-- 앱 빌드는 `CONTACT_WEB_BASE`를 비워 둔다(= `<서버 주소>/contact`). iOS는 `app/ios/Flutter/ContactLinks.xcconfig`의 `CONTACT_LINK_HOST`를 서버 호스트로(`docs/USER_TODO.md` 3절).
+- 앱 빌드는 `CONTACT_WEB_BASE`를 비워 둔다(= `<서버 주소>/contact`). iOS는 `app/ios/Flutter/ContactLinks.xcconfig`의 `CONTACT_LINK_HOST`를 서버 호스트로(`docs/USER_TODO.md` 2.2절). 진짜 지원 메일·Team ID 는 이 복사본에서만 바꾼다(`PI_GUIDE.md` 6절 — 공개 저장소에는 자리표시자).
 
 ### 알림 켜기 (APNs·FCM, S10a — 선택)
 
-알림 설정이 하나도 없으면 알림은 꺼져 있다(앱은 열 때·실시간 연결로 메시지를 받는다). 켜려면 Apple Push 키(.p8)와 Firebase 서비스 계정 JSON 이 필요하다(`docs/USER_TODO.md` 2절). 두 파일은 **비밀번호와 같다**: 저장소·메신저에 올리지 않는다.
+알림 설정이 하나도 없으면 알림은 꺼져 있다(앱은 열 때·실시간 연결로 메시지를 받는다). 켜려면 Apple Push 키(.p8)와 Firebase 서비스 계정 JSON 이 필요하다(`docs/USER_TODO.md` 2.1절 Apple·3.1절 Firebase — iPhone 먼저이므로 처음에는 APNs 만 켜도 된다). 두 파일은 **비밀번호와 같다**: 저장소·메신저에 올리지 않는다.
 
 1. 비밀 파일을 root 만 읽을 수 있게 둔다.
 
@@ -190,7 +192,7 @@ curl -s  http://127.0.0.1:8080/.well-known/assetlinks.json
 cloudflared tunnel login
 cloudflared tunnel create contact
 # deploy/cloudflared-config.example.yml 을 /etc/cloudflared/config.yml 로 복사하고 <TUNNEL_ID>·호스트 이름을 바꾼다.
-cloudflared tunnel route dns contact contact.example.com
+cloudflared tunnel route dns contact contact.example.com   # 이미 있는 기록이면 실패한다 — --overwrite-dns 는 쓰지 않는다(다른 기기의 서브도메인 보호, PI_GUIDE 8절)
 # tunnel create 가 홈 폴더에 만든 터널 열쇠 파일을 설정이 가리키는 곳으로 옮긴다(root 만 읽게).
 sudo mkdir -p /etc/cloudflared
 sudo install -m 0600 -o root -g root ~/.cloudflared/<TUNNEL_ID>.json /etc/cloudflared/<TUNNEL_ID>.json
@@ -201,7 +203,7 @@ sudo cloudflared service install
 - **열쇠 파일 두 개는 비밀번호와 같다.** `cloudflared tunnel login` 은 계정 인증서 `~/.cloudflared/cert.pem`(이 도메인의 터널·DNS 를 만들고 지울 수 있음)을, `tunnel create` 는 터널 열쇠 `~/.cloudflared/<TUNNEL_ID>.json` 을 만든다. 터널 열쇠는 위처럼 `/etc/cloudflared/`(0600 root)로 옮긴다. `cert.pem` 은 터널을 새로 만들거나 DNS 를 바꿀 때만 필요하므로, 설치가 끝나면 비밀번호 관리자 같은 안전한 곳으로 옮기고 Pi 에서 지운다(`rm ~/.cloudflared/cert.pem`). 홈 폴더를 통째로 복사·백업하지 않는다.
 
 - cloudflared 는 `http://127.0.0.1:8080`(서버 설정 `addr`과 같은 주소)으로 넘긴다.
-- Cloudflare 대시보드에서 이 호스트의 **Bot Fight Mode·브라우저 무결성 검사·"Under Attack" 모드를 끈다**(앱 요청에 HTML 확인 페이지가 끼어들면 앱이 연결 실패로 봄). 캐시는 서버가 `Cache-Control: no-store` 를 보내므로 따로 설정하지 않아도 된다. Cloudflare 가 접속 IP·시각을 본다는 점은 `docs/THREAT_MODEL.md` 3절.
+- Cloudflare 대시보드에서 이 호스트의 **브라우저 무결성 검사·"Under Attack" 모드를 끈다**(Configuration Rules 로 이 호스트만 — 앱 요청에 HTML 확인 페이지가 끼어들면 앱이 연결 실패로 봄). **Bot Fight Mode** 는 도메인 전체 설정이라 호스트 하나만 끌 수 없다 — 확인하는 법과 고를 길은 `PI_GUIDE.md` 8.3절(`docs/USER_TODO.md` 1.1절 23번). 캐시는 서버가 `Cache-Control: no-store` 를 보내므로 따로 설정하지 않아도 된다. Cloudflare 가 접속 IP·시각을 본다는 점은 `docs/THREAT_MODEL.md` 3절.
 - cloudflared 로그 수준은 `info`(예시 파일). `debug` 로 바꾸면 요청마다 접속자 IP 가 남으므로 쓰지 않는다.
 - **`trust_cf_header: true`를 꼭 켠다.** 꺼져 있으면 모든 요청이 cloudflared 의 주소 127.0.0.1 하나로 보여, IP별 요청 제한이 사실상 서버 전체 제한이 된다(한 사람이 모두를 막을 수 있음).
 - `trust_cf_header`는 `addr`이 루프백(127.0.0.1·::1·localhost)일 때만 켜진다(아니면 시작하지 않음, 종료 코드 2).

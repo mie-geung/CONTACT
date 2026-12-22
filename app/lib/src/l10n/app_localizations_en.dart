@@ -21,9 +21,6 @@ class AppLocalizationsEn extends AppLocalizations {
   String get sendInviteLink => 'Send invite link';
 
   @override
-  String get later => 'Later';
-
-  @override
   String get ok => 'OK';
 
   @override
