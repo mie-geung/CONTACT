@@ -172,6 +172,7 @@ void main() {
     final s = await _start();
     final first = await unseal(s.helloBody, s.r.dh);
     expect(first.length % 256, 0);
+    expect(first.length, greaterThanOrEqualTo(512));
     for (final n in [1, 100, 177, 178, 300, 4000]) {
       final sent = await sessionSend(
         session: s.iSession,
@@ -181,6 +182,161 @@ void main() {
       );
       final inner = await unseal(sent.body, s.r.dh);
       expect(inner.length % 256, 0, reason: 'n=$n');
+      expect(inner.length, greaterThanOrEqualTo(512), reason: 'n=$n');
+    }
+  });
+
+  // S13: 모든 종류의 짧은 봉투는 type 0x01·0x02 모두 가장 작은 칸(body 585)에 들어간다.
+  test('all_envelope_kinds_same_min_size', () async {
+    final s = await _start();
+    expect(s.helloBody.length, 585, reason: 'hello');
+    // R 이 hello 로 세션을 만든다(R 은 0x01 로 보냄).
+    final got = await receivePrekey(
+      me: s.r,
+      inner: await openEnvelope(s.helloBody, s.r),
+      opk: s.opkRecord,
+      envelopeLocalMs: t0,
+      nowMs: t0,
+    );
+    final req = newMsgId();
+    List<Payload> kinds() => [
+      text('a'),
+      DeletePayload(
+        id: newMsgId(),
+        at: t0,
+        ttl: 86400,
+        ep: 0,
+        targets: [newMsgId()],
+      ),
+      TimerRequestPayload(
+        id: req,
+        at: t0,
+        ttl: 86400,
+        ep: 0,
+        req: req,
+        to: 3600,
+      ),
+      TimerAcceptPayload(
+        id: newMsgId(),
+        at: t0,
+        ttl: 86400,
+        ep: 1,
+        req: req,
+        to: 3600,
+      ),
+      TimerDeclinePayload(id: newMsgId(), at: t0, ttl: 86400, ep: 0, req: req),
+      TimerCancelPayload(id: newMsgId(), at: t0, ttl: 86400, ep: 0, req: req),
+      ScreenshotPayload(id: newMsgId(), at: t0, ttl: 86400, ep: 0),
+      ProfilePayload(id: newMsgId(), at: t0, ttl: 86400, ep: 0, name: '민지'),
+      PhotoPayload(
+        id: newMsgId(),
+        at: t0,
+        ttl: 86400,
+        ep: 0,
+        blob: newMsgId(),
+        key: b64uEncode(randomBytes(32)),
+        sha256: b64uEncode(randomBytes(32)),
+        size: 123456,
+        w: 1080,
+        h: 1440,
+      ),
+    ];
+    // 시작자(답 받기 전 → type 0x02): 시작 정보(176바이트)가 붙어도 모두 585.
+    var iSession = s.iSession;
+    for (final p in kinds()) {
+      final sent = await sessionSend(
+        session: iSession,
+        me: s.i,
+        payload: p,
+        nowMs: t0,
+      );
+      iSession = sent.session;
+      expect((await openEnvelope(sent.body, s.r)).type, innerTypePrekey);
+      expect(sent.body.length, 585, reason: '0x02 ${p.type}');
+    }
+    // 받는 쪽(type 0x01): 모두 585.
+    var rSession = got.session;
+    for (final p in kinds()) {
+      final sent = await sessionSend(
+        session: rSession,
+        me: s.r,
+        payload: p,
+        nowMs: t0,
+      );
+      rSession = sent.session;
+      expect((await openEnvelope(sent.body, s.i)).type, innerTypeNormal);
+      expect(sent.body.length, 585, reason: '0x01 ${p.type}');
+    }
+  });
+
+  // S13: 서버가 봉투 크기만으로 연결 시작(type 0x02)을 가려낼 수 없다.
+  test('pairing_indistinguishable_by_size', () async {
+    // type 0x01 text 로 나올 수 있는 봉투 크기들(글 길이를 바꿔 가며).
+    final s = await _start();
+    final got = await receivePrekey(
+      me: s.r,
+      inner: await openEnvelope(s.helloBody, s.r),
+      opk: s.opkRecord,
+      envelopeLocalMs: t0,
+      nowMs: t0,
+    );
+    var rSession = got.session;
+    final normalSizes = <int>{};
+    for (final n in [1, 50, 100, 200, 300, 500, 700]) {
+      final sent = await sessionSend(
+        session: rSession,
+        me: s.r,
+        payload: text('a' * n, ttl: 604800),
+        nowMs: t0,
+      );
+      rSession = sent.session;
+      normalSizes.add(sent.body.length);
+    }
+    expect(normalSizes.reduce((a, b) => a < b ? a : b), 585);
+    // 가장 작은 0x01 봉투와 짧은 이름의 hello 봉투는 같은 크기.
+    expect(s.helloBody.length, 585);
+    // 이름 규칙의 가장 짧은 이름·가장 긴 이름(30글자·UTF-8 120바이트), 가장 긴 ttl.
+    for (final name in ['A', '가' * 30, '😀' * 30, '"' * 30]) {
+      for (final ttl in [3600, 604800]) {
+        final f = await makeCard(ttl: ttl);
+        final sent = await startSession(
+          me: await IdentityKeys.generate(),
+          card: f.card,
+          hello: hello(ttl: ttl, name: name),
+          nowMs: t0,
+        );
+        expect(
+          normalSizes,
+          contains(sent.body.length),
+          reason: 'hello name=${name.runes.length}자 ttl=$ttl',
+        );
+        expect(sent.body.length, lessThanOrEqualTo(841));
+      }
+    }
+  });
+
+  // S13 넓은 검정 1번: 이름 길이(UTF-8 1~120바이트)마다 hello 봉투는 585 또는 841 칸뿐이고,
+  // 841 칸으로 넘어가는 곳은 PROTOCOL 7장에 적은 대로 이름 110바이트(ttl 7일)다.
+  test('hello_size_buckets_by_name_bytes', () async {
+    // b 바이트 이름: 4바이트 글자로 채우고 남는 1~3바이트는 한 글자로(30 코드 포인트 안).
+    String nameOf(int b) => '😀' * (b ~/ 4) + const ['', 'A', 'é', '가'][b % 4];
+    final me = await IdentityKeys.generate();
+    for (final ttl in [3600, 604800]) {
+      final f = await makeCard(ttl: ttl);
+      for (var b = 1; b <= maxNameBytes; b++) {
+        final name = nameOf(b);
+        expect(isValidName(name), isTrue, reason: 'b=$b');
+        final sent = await startSession(
+          me: me,
+          card: f.card,
+          hello: hello(ttl: ttl, name: name),
+          nowMs: t0,
+        );
+        expect([585, 841], contains(sent.body.length), reason: 'b=$b');
+        if (ttl == 604800) {
+          expect(sent.body.length, b < 110 ? 585 : 841, reason: 'b=$b');
+        }
+      }
     }
   });
 

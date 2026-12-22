@@ -7,7 +7,7 @@
 //   nonce  = 무작위 24바이트
 //   body   = 0x01 || e.pub(32) || nonce(24) || XChaCha20-Poly1305(key, nonce, inner,
 //                                                              aad = 0x01 || e.pub || R.dh_pub)
-// 풀 때: 첫 바이트 0x01, 길이 ≥ 1+32+24+16+256, e.pub 과의 X25519 결과가 0 이면 거부.
+// 풀 때: 첫 바이트 0x01, 길이 ≥ 1+32+24+16+512(= 585, S13), e.pub 과의 X25519 결과가 0 이면 거부.
 // 실패는 모두 같은 하나의 실패([CryptoFailure]('bad_seal'))로 다룬다.
 
 import 'dart:convert';
@@ -15,15 +15,14 @@ import 'dart:typed_data';
 
 import 'bytes.dart';
 import 'crypto_failure.dart';
+import 'padding.dart' show minInnerLength;
 import 'primitives.dart';
 
 /// 봉인 판 번호.
 const int sealVersion = 0x01;
 
-/// 가장 짧은 inner(256바이트, PROTOCOL 7장).
-const int minInnerLength = 256;
-
-/// 가장 짧은 봉인 바이트.
+/// 가장 짧은 봉인 바이트(73 + 가장 짧은 inner 512 = 585, PROTOCOL 7장 — S13).
+/// 이보다 짧은 봉투(옛 형식의 329바이트 포함)는 풀지 않는다.
 const int minSealedLength =
     1 + 32 + aeadNonceLength + aeadTagLength + minInnerLength;
 
