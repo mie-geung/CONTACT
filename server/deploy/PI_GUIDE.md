@@ -269,11 +269,31 @@ rm ~/.cloudflared/cert.pem
 - cloudflared 는 자동 보안 업데이트 대상이 아니다. 한 달에 한 번 `sudo apt update && sudo apt full-upgrade -y` 를 한다.
 
 ### 8.3 Cloudflare 대시보드에서 볼 것 (도메인 전체 설정 주의)
-앱은 브라우저가 아니라서, Cloudflare 가 "사람인지 확인" 페이지를 끼워 넣으면 연결 실패로 본다.
-- **Browser Integrity Check·Security Level(Under Attack)**: 이 서브도메인에만 끄려면 대시보드 → Rules → **Configuration Rules** 에서 "호스트 이름 = `<서버 주소>`" 규칙을 만들어 Browser Integrity Check 끔, Security Level 을 Essentially Off/Low 로 한다. 이 규칙은 이 서브도메인에만 걸린다.
-- **Bot Fight Mode**(Security → Bots)는 **도메인 전체**에 걸리는 설정이라 이 서브도메인만 끌 수 없다(무료 요금제). 지금 켜져 있는지 **확인만** 하고, 켜져 있으면 끌지 사용자가 정한다(끄면 note·stock 같은 다른 서브도메인에도 꺼짐) — `docs/USER_TODO.md` 물음.
-- WebSockets(Network)는 기본으로 켜져 있다. 꺼져 있으면 실시간 받기가 안 되고 60초마다 가져오기로만 동작한다.
+앱은 브라우저가 아니라서, Cloudflare 가 "사람인지 확인"(챌린지) 페이지를 끼워 넣으면 그 응답을 읽지 못해 연결 실패로 본다(API 요청·실시간 연결(WebSocket) 모두).
+
+**(1) Bot Fight Mode — 켜져 있는지 확인만 한다 (`docs/USER_TODO.md` 1.1절 23번)**
+- 어디서 보나: Cloudflare 대시보드 → 내 도메인 → **Security → Settings**, 위의 거르기에서 **Bot traffic** → **Bot fight mode** 의 켜짐/꺼짐(옛 화면에서는 **Security → Bots**). 켜져 있었다면 **Security → Analytics → Events** 에서 "Service" 가 **Bot Fight Mode** 인 줄로 실제로 막힌 요청을 볼 수 있다.
+- 왜 문제인가: Cloudflare 문서가 Bot Fight Mode 는 "API 나 모바일 앱 요청에도 챌린지를 걸 수 있다"고 적는다. 켜져 있으면 앱의 `/v1/…` 요청이나 실시간 연결이 가끔 또는 계속 막힐 수 있다(9절 확인에서 `ok` 대신 "Just a moment…" HTML).
+- **도메인 전체 설정이다**: 이 서브도메인만 끌 수 없다. 끄면 **같은 도메인의 다른 서브도메인 서버 모두**에서 함께 꺼진다. 그래서 혼자 끄지 않고 사용자가 정한다.
+- **무료 요금제에서는 이 서브도메인만 빼는 안전한 방법이 없다**(2026-12-22 Cloudflare 문서 확인):
+  - WAF 사용자 규칙(custom rule)의 Skip(건너뛰기)·Allow·Bypass, Page Rules 로는 Bot Fight Mode 를 건너뛸 수 **없다**(따로 도는 장치라 효과 없음).
+  - Configuration Rules 에도 Bot Fight Mode 를 끄는 항목이 없다(아래 (2)의 두 가지만 있음).
+  - IP Access 규칙에 맞는 요청은 건너뛰지만, 앱 사용자의 IP 는 정해져 있지 않아 쓸 수 없다. 문서는 IP Access 규칙이 하나라도 있으면 Bot Fight Mode 가 꺼진다고도 적는데, 이것도 결국 **도메인 전체**를 끄는 셈이라 우회로 쓰지 않는다.
+- **더 안전한 방법은 유료 요금제에만 있다**: Pro 이상에 들어 있는 **Super Bot Fight Mode** 는 WAF 사용자 규칙의 **Skip** 으로 건너뛸 수 있어서, "호스트 이름 = `<서버 주소>`" 일 때만 건너뛰는 규칙을 만들 수 있다(다른 서브도메인은 그대로 보호). 그때는 Bot Fight Mode 를 끄고 Super Bot Fight Mode 를 쓴다. Super Bot Fight Mode 를 쓸 때 Cloudflare Tunnel 이 있으면 **"Definitely automated" 를 Allow 로** 두라고 문서가 경고한다(아니면 터널 연결이 `websocket: bad handshake` 로 실패할 수 있음).
+- 그래서 사용자가 고를 것(23번): ① 지금 꺼져 있으면 그대로(할 일 없음) ② 켜져 있고 9절 확인·앱 사용이 문제없으면 일단 둔다(막히는 일이 보이면 다시 정함) ③ 도메인 전체에서 끈다(다른 서브도메인도 꺼짐) ④ Pro 요금제로 올리고 위의 Skip 규칙.
+
+**(2) 이 서브도메인에만 걸 수 있는 것 — Configuration Rules (무료 요금제 10개까지)**
+- 대시보드 → Rules → **Configuration Rules** → 새 규칙, 조건 "Hostname equals `<서버 주소>`" → **Browser Integrity Check** 끔, **I'm Under Attack**(Security Level) 끔. 이 규칙은 이 서브도메인에만 걸린다(다른 서브도메인에 영향 없음).
+
+**(3) 그 밖**
+- WebSockets(Network)는 기본으로 켜져 있다. 꺼져 있으면 실시간 받기가 안 되고 60초마다 가져오기로만 동작한다. 이것도 도메인 전체 설정이라 꺼져 있으면 사용자에게 먼저 묻는다.
 - DNS 화면에는 `<서버 주소>` CNAME(대상 `<TUNNEL_ID>.cfargotunnel.com`, 주황 구름) 하나가 새로 생겼는지만 본다.
+
+근거(Cloudflare 문서, 2026-12-22 확인):
+- Bot Fight Mode — 켜고 끄는 곳, Skip·Allow·Bypass 효과 없음, 도메인 전체, API·모바일 앱 챌린지: https://developers.cloudflare.com/bots/get-started/bot-fight-mode/ , https://developers.cloudflare.com/bots/get-started/free/
+- 오탐 대응(Bot Fight Mode 는 건너뛸 수 없음, Super Bot Fight Mode 는 Skip 가능, IP Access 규칙): https://developers.cloudflare.com/bots/troubleshooting/false-positives/
+- Super Bot Fight Mode(Pro·Business·Enterprise, Skip 규칙, Tunnel 경고): https://developers.cloudflare.com/bots/get-started/super-bot-fight-mode/
+- Configuration Rules(무료 10개, Browser Integrity Check·I'm Under Attack 설정): https://developers.cloudflare.com/rules/configuration-rules/ , https://developers.cloudflare.com/rules/configuration-rules/settings/
 
 ## 9. 바깥에서 확인 (건강 주소)
 

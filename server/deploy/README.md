@@ -203,7 +203,7 @@ sudo cloudflared service install
 - **열쇠 파일 두 개는 비밀번호와 같다.** `cloudflared tunnel login` 은 계정 인증서 `~/.cloudflared/cert.pem`(이 도메인의 터널·DNS 를 만들고 지울 수 있음)을, `tunnel create` 는 터널 열쇠 `~/.cloudflared/<TUNNEL_ID>.json` 을 만든다. 터널 열쇠는 위처럼 `/etc/cloudflared/`(0600 root)로 옮긴다. `cert.pem` 은 터널을 새로 만들거나 DNS 를 바꿀 때만 필요하므로, 설치가 끝나면 비밀번호 관리자 같은 안전한 곳으로 옮기고 Pi 에서 지운다(`rm ~/.cloudflared/cert.pem`). 홈 폴더를 통째로 복사·백업하지 않는다.
 
 - cloudflared 는 `http://127.0.0.1:8080`(서버 설정 `addr`과 같은 주소)으로 넘긴다.
-- Cloudflare 대시보드에서 이 호스트의 **Bot Fight Mode·브라우저 무결성 검사·"Under Attack" 모드를 끈다**(앱 요청에 HTML 확인 페이지가 끼어들면 앱이 연결 실패로 봄). 캐시는 서버가 `Cache-Control: no-store` 를 보내므로 따로 설정하지 않아도 된다. Cloudflare 가 접속 IP·시각을 본다는 점은 `docs/THREAT_MODEL.md` 3절.
+- Cloudflare 대시보드에서 이 호스트의 **브라우저 무결성 검사·"Under Attack" 모드를 끈다**(Configuration Rules 로 이 호스트만 — 앱 요청에 HTML 확인 페이지가 끼어들면 앱이 연결 실패로 봄). **Bot Fight Mode** 는 도메인 전체 설정이라 호스트 하나만 끌 수 없다 — 확인하는 법과 고를 길은 `PI_GUIDE.md` 8.3절(`docs/USER_TODO.md` 1.1절 23번). 캐시는 서버가 `Cache-Control: no-store` 를 보내므로 따로 설정하지 않아도 된다. Cloudflare 가 접속 IP·시각을 본다는 점은 `docs/THREAT_MODEL.md` 3절.
 - cloudflared 로그 수준은 `info`(예시 파일). `debug` 로 바꾸면 요청마다 접속자 IP 가 남으므로 쓰지 않는다.
 - **`trust_cf_header: true`를 꼭 켠다.** 꺼져 있으면 모든 요청이 cloudflared 의 주소 127.0.0.1 하나로 보여, IP별 요청 제한이 사실상 서버 전체 제한이 된다(한 사람이 모두를 막을 수 있음).
 - `trust_cf_header`는 `addr`이 루프백(127.0.0.1·::1·localhost)일 때만 켜진다(아니면 시작하지 않음, 종료 코드 2).
