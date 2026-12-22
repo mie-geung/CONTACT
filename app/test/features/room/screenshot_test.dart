@@ -2,11 +2,17 @@
 // 보내는 쪽 — 방·사진 보기·시간 시트에서 찍으면 그 방에 보내고, 대화 목록·뒤에 있을 때는 보내지 않으며,
 // 같은 방 10초 안에는 한 번만. 받는 쪽 — 방에 작은 한 줄(en/ko), 만료되면 사라짐, 대화 목록 미리보기.
 
+import 'dart:async';
 import 'dart:typed_data';
 
+import 'package:contact/src/app.dart';
 import 'package:contact/src/core/clock.dart';
+import 'package:contact/src/crypto/identity.dart';
+import 'package:contact/src/crypto/primitives.dart';
+import 'package:contact/src/data/repos/identity_repo.dart';
 import 'package:contact/src/features/chats/chats_screen.dart';
 import 'package:contact/src/features/pairing/pairing_scope.dart';
+import 'package:contact/src/features/photo/photo_picker.dart';
 import 'package:contact/src/features/photo/photo_prepare.dart';
 import 'package:contact/src/features/photo/photo_service.dart';
 import 'package:contact/src/features/photo/photo_view_screen.dart';
@@ -23,6 +29,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
 
+import '../../onboarding/fakes.dart';
 import '../../photo/photo_test_helpers.dart';
 import '../chat_fakes.dart';
 
@@ -37,18 +44,49 @@ class _FakePhotos implements PhotoService {
   Future<Uint8List?> open(String messageId) async => testJpeg(30, 40);
 }
 
+/// 사진 고르기 창을 띄운 채 붙잡아 두는 가짜(시스템 창이 떠 있는 동안).
+class _HeldPicker implements PhotoPicker {
+  Completer<Uint8List?>? open;
+
+  @override
+  Future<Uint8List?> pick() => (open = Completer<Uint8List?>()).future;
+
+  @override
+  Future<void> cleanTemp() async {}
+}
+
+/// 앱 시계만 들고 캡처 알림 보낸 방을 적는 아주 작은 대화 엔진.
+class _ClockChat implements ChatService {
+  _ClockChat(this.clock);
+
+  @override
+  final Clock clock;
+  final List<String> shots = [];
+
+  @override
+  Future<SendResult> sendScreenshot(String roomId) async {
+    shots.add(roomId);
+    return SendResult.queued;
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation i) => super.noSuchMethod(i);
+}
+
 void main() {
   late ChatHarness h;
   late FakeScreenGuard guard;
   late VisibleRoom visible;
   late ScreenshotReporter reporter;
   late AppLifecycleState life;
+  late FakeElapsed ticks;
 
   setUp(() {
     h = ChatHarness();
     guard = FakeScreenGuard();
     visible = VisibleRoom();
     life = AppLifecycleState.resumed;
+    ticks = FakeElapsed();
     h.chat.addRoom(summary('r', 'Mia'), [h.chat.msg('m1', body: 'hello')]);
     h.chat.addRoom(summary('r2', 'Leo'), [h.chat.msg('m2', body: 'yo')]);
   });
@@ -65,6 +103,7 @@ void main() {
       visible: visible,
       chat: () => h.chat,
       lifecycle: () => life,
+      elapsed: ticks,
     )..start();
     addTearDown(reporter.dispose);
     await tester.pumpWidget(
@@ -98,6 +137,22 @@ void main() {
                   key: const Key('open.r2'),
                   onPressed: () => openRoom(context, 'r2'),
                   child: const Text('r2'),
+                ),
+                // 찍기·확인 화면 자리: 여기서 방으로 갈 때는 자기를 방으로 바꾼다(openRoom replace).
+                TextButton(
+                  key: const Key('open.scan'),
+                  onPressed: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (c) => Scaffold(
+                        body: TextButton(
+                          key: const Key('scan.toRoom'),
+                          onPressed: () => openRoom(c, 'r', replace: true),
+                          child: const Text('scan'),
+                        ),
+                      ),
+                    ),
+                  ),
+                  child: const Text('scan'),
                 ),
               ],
             ),
@@ -205,10 +260,10 @@ void main() {
       await shoot(tester);
       await shoot(tester);
       expect(h.chat.screenshots, ['r']);
-      await h.advance(tester, const Duration(milliseconds: 9999));
+      ticks.advance(const Duration(milliseconds: 9999));
       await shoot(tester);
       expect(h.chat.screenshots, ['r']);
-      await h.advance(tester, const Duration(milliseconds: 1));
+      ticks.advance(const Duration(milliseconds: 1));
       await shoot(tester);
       expect(h.chat.screenshots, ['r', 'r']);
       // 다른 방은 따로 센다.
@@ -225,9 +280,224 @@ void main() {
       await show(tester);
       await enter(tester, 'r');
       await shoot(tester);
-      await h.advance(tester, screenshotThrottle);
+      ticks.advance(screenshotThrottle);
       await shoot(tester);
       expect(h.chat.screenshots, ['r', 'r']);
+    });
+
+    // S9b 넓은 검정 2번: 기기 시계를 앞으로 옮겼다 되돌려도 알림을 막을 수 없다(앱 시계는 그때 멈춤).
+    testWidgets('screenshot_throttle_ignores_device_clock_changes', (
+      tester,
+    ) async {
+      final device = FakeClock(DateTime.utc(2026, 12, 22, 9));
+      final chat = _ClockChat(MonotonicClock(device));
+      final rep = ScreenshotReporter(
+        guard: guard,
+        visible: visible,
+        chat: () => chat,
+        lifecycle: () => AppLifecycleState.resumed,
+        elapsed: ticks,
+      )..start();
+      addTearDown(rep.dispose);
+      final route = MaterialPageRoute<void>(builder: (_) => const SizedBox());
+      visible.didPush(route, null);
+      visible.register(route, 'r');
+      Future<void> snap() async {
+        guard.emit(const ScreenshotTaken());
+        await tester.pump();
+        await rep.idle();
+      }
+
+      // 시계를 하루 앞으로 → 캡처(감) → 시계를 바로잡음 → 11초 뒤 캡처도 감.
+      device.set(DateTime.utc(2026, 12, 23, 9));
+      await snap();
+      expect(chat.shots, ['r']);
+      device.set(DateTime.utc(2026, 12, 22, 9, 0, 5));
+      ticks.advance(const Duration(seconds: 11));
+      await snap();
+      expect(chat.shots, ['r', 'r']);
+      // 거꾸로 시계를 앞으로 옮겨도 10초 묶기를 건너뛰지 못한다.
+      device.set(DateTime.utc(2027, 1, 22, 9));
+      ticks.advance(const Duration(seconds: 1));
+      await snap();
+      expect(chat.shots, ['r', 'r']);
+    });
+
+    // S9b 넓은 검정 3번: 시스템 사진 고르기 창이 떠 있는 동안(맨 위 길은 그대로 방) 찍은 것은 알리지 않는다.
+    testWidgets('screenshot_not_sent_while_photo_picker_open', (tester) async {
+      final picker = _HeldPicker();
+      h.plugins.photos = picker;
+      h.backend.photos = _FakePhotos();
+      await show(tester);
+      await enter(tester, 'r');
+      await tester.tap(_k('room.photo'));
+      await tester.pump();
+      expect(picker.open, isNotNull);
+      expect(visible.current, isNull);
+      await shoot(tester);
+      expect(h.chat.screenshots, isEmpty);
+      // 고르기를 취소하면 다시 방.
+      picker.open!.complete(null);
+      await tester.pumpAndSettle();
+      expect(visible.current, 'r');
+      await shoot(tester);
+      expect(h.chat.screenshots, ['r']);
+    });
+
+    testWidgets('screenshot_picker_error_restores_visible_room', (
+      tester,
+    ) async {
+      final picker = _HeldPicker();
+      h.plugins.photos = picker;
+      h.backend.photos = _FakePhotos();
+      await show(tester);
+      await enter(tester, 'r');
+      await tester.tap(_k('room.photo'));
+      await tester.pump();
+      picker.open!.completeError(StateError('denied'));
+      await tester.pumpAndSettle();
+      expect(visible.current, 'r');
+    });
+  });
+
+  // S9b 넓은 검정 4번: 길 바꾸기(pushReplacement·removeRoute·pushAndRemoveUntil)·첫 길.
+  group('보이는 방 길', () {
+    testWidgets('visible_room_after_push_replacement', (tester) async {
+      await show(tester);
+      await tester.tap(_k('open.scan'));
+      await tester.pumpAndSettle();
+      expect(visible.current, isNull);
+      await tester.tap(_k('scan.toRoom'));
+      await tester.pumpAndSettle();
+      expect(find.byType(RoomScreen), findsOneWidget);
+      expect(visible.current, 'r');
+      await shoot(tester);
+      expect(h.chat.screenshots, ['r']);
+      await back(tester);
+      expect(visible.current, isNull, reason: '목록으로 돌아오면 없음');
+    });
+
+    testWidgets('visible_room_remove_route_and_push_and_remove_until', (
+      tester,
+    ) async {
+      await show(tester);
+      final nav = tester.state<NavigatorState>(find.byType(Navigator).first);
+      final room = MaterialPageRoute<void>(
+        builder: (_) => const RoomScreen(roomId: 'r'),
+      );
+      nav.push(room);
+      await tester.pumpAndSettle();
+      expect(visible.current, 'r');
+      nav.push(MaterialPageRoute<void>(builder: (_) => const Text('settings')));
+      await tester.pumpAndSettle();
+      expect(visible.current, isNull);
+      nav.removeRoute(room);
+      await tester.pumpAndSettle();
+      expect(visible.current, isNull);
+      nav.pop();
+      await tester.pumpAndSettle();
+      expect(visible.current, isNull);
+      nav.pushAndRemoveUntil(
+        MaterialPageRoute<void>(builder: (_) => const RoomScreen(roomId: 'r')),
+        (_) => false,
+      );
+      await tester.pumpAndSettle();
+      expect(visible.current, 'r');
+      await shoot(tester);
+      expect(h.chat.screenshots, ['r']);
+    });
+
+    testWidgets('visible_room_when_room_is_first_route', (tester) async {
+      await tester.pumpWidget(
+        Provider<Clock>.value(
+          value: h.clock,
+          child: MaterialApp(
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            navigatorObservers: [visible],
+            builder: (context, child) => VisibleRoomScope(
+              visible: visible,
+              child: Provider<PairingScope?>.value(
+                value: PairingScope(
+                  backend: h.backend,
+                  plugins: h.plugins.plugins,
+                ),
+                child: child,
+              ),
+            ),
+            home: const RoomScreen(roomId: 'r'),
+          ),
+        ),
+      );
+      await tester.pump();
+      expect(visible.current, 'r');
+    });
+  });
+
+  // S9b 넓은 검정 4·5번: 실제 ContactApp 연결(관찰자·VisibleRoomScope·reporter 시작), 감시 바꾸기.
+  group('ContactApp 연결', () {
+    Future<Harness> appHarness(WidgetTester tester) async {
+      final store = MemoryProfileStore();
+      await tester.runAsync(() async {
+        await store.saveKeys(await IdentityKeys.generate());
+      });
+      store.profile = MyProfile(
+        name: 'Mina',
+        deliveryToken: randomBytes(32),
+        registered: true,
+      );
+      return Harness(
+        session: FakeSession(profile: store),
+        backend: h.backend,
+        plugins: h.plugins.plugins,
+      );
+    }
+
+    Widget app(Harness ah, FakeScreenGuard g) => ContactApp(
+      controller: ah.controller,
+      clock: ah.session.clock,
+      locale: const Locale('en'),
+      plugins: h.plugins.plugins,
+      screenGuard: g,
+    );
+
+    testWidgets('contact_app_reports_only_in_room', (tester) async {
+      final ah = await appHarness(tester);
+      // 시험 바인딩의 생명주기는 null 로 시작한다 → 실제 iPhone 처럼 resumed 로 맞춘다(아니면 "안 보냄"이
+      // 거짓으로 통과할 수 있음).
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pumpWidget(app(ah, guard));
+      await Harness.settle(tester);
+      expect(find.byType(ChatsScreen), findsOneWidget);
+      guard.emit(const ScreenshotTaken());
+      await Harness.settle(tester);
+      expect(h.chat.screenshots, isEmpty, reason: '목록에서는 보내지 않음');
+      await tester.tap(find.text('Mia'));
+      await Harness.settle(tester);
+      expect(find.byType(RoomScreen), findsOneWidget);
+      guard.emit(const ScreenshotTaken());
+      await Harness.settle(tester);
+      expect(h.chat.screenshots, ['r']);
+    });
+
+    testWidgets('contact_app_reporter_follows_new_guard', (tester) async {
+      final ah = await appHarness(tester);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pumpWidget(app(ah, guard));
+      await Harness.settle(tester);
+      await tester.tap(find.text('Mia'));
+      await Harness.settle(tester);
+      final g2 = FakeScreenGuard();
+      addTearDown(g2.close);
+      await tester.pumpWidget(app(ah, g2));
+      await Harness.settle(tester);
+      expect(find.byType(RoomScreen), findsOneWidget);
+      guard.emit(const ScreenshotTaken());
+      await Harness.settle(tester);
+      expect(h.chat.screenshots, isEmpty, reason: '옛 감시는 듣지 않음');
+      g2.emit(const ScreenshotTaken());
+      await Harness.settle(tester);
+      expect(h.chat.screenshots, ['r']);
     });
   });
 
@@ -280,6 +550,48 @@ void main() {
       await h.advance(tester, const Duration(minutes: 1));
       expect(find.text('Mia took a screenshot'), findsNothing);
       expect(find.byType(ScreenshotLine), findsNothing);
+    });
+
+    // S9b 넓은 검정 1번: 받는 쪽 도배 막기 — 이어진 캡처 줄은 가장 최근 하나만(제안).
+    testWidgets('screenshot_lines_in_a_row_collapse_to_one', (tester) async {
+      final base = h.chat.nowMs;
+      for (var i = 0; i < 200; i++) {
+        h.chat.roomMessages['r']!.add(
+          h.chat.msg(
+            's$i',
+            kind: 'screenshot',
+            body: '',
+            sortAt: base + i,
+            expiresAt: base + 3600 * 1000 + i,
+          ),
+        );
+      }
+      await h.show(tester, const RoomScreen(roomId: 'r'));
+      expect(find.byType(ScreenshotLine), findsOneWidget);
+      expect(_k('room.msg.s199'), findsOneWidget);
+    });
+
+    testWidgets('screenshot_lines_split_by_message_stay_apart', (tester) async {
+      final base = h.chat.nowMs;
+      ChatMessage at(String id, int d, {String kind = 'screenshot'}) =>
+          h.chat.msg(
+            id,
+            kind: kind,
+            body: kind == 'text' ? 'after' : '',
+            sortAt: base + d,
+            expiresAt: base + 3600 * 1000 + d,
+          );
+      h.chat.roomMessages['r']!.addAll([
+        at('s1', 1),
+        at('s2', 2),
+        at('t1', 3, kind: 'text'),
+        at('s3', 4),
+      ]);
+      await h.show(tester, const RoomScreen(roomId: 'r'));
+      expect(find.byType(ScreenshotLine), findsNWidgets(2));
+      expect(_k('room.msg.s1'), findsNothing);
+      expect(_k('room.msg.s2'), findsOneWidget);
+      expect(_k('room.msg.s3'), findsOneWidget);
     });
 
     testWidgets('대화 목록 미리보기: 마지막이 캡처 줄이면 같은 글(제안)', (tester) async {

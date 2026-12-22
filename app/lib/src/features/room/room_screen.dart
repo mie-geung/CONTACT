@@ -373,7 +373,8 @@ class _RoomScreenState extends State<RoomScreen>
     try {
       final Uint8List? picked;
       try {
-        picked = await picker.pick();
+        // 시스템 사진 고르기 창이 떠 있는 동안 찍은 캡처는 알리지 않는다(내 보관함 화면 — S9b 넓은 검정 3번).
+        picked = await whileVisibleRoomSuspended(picker.pick);
       } on PhotoPrepareException {
         rethrow;
       } catch (_) {

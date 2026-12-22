@@ -95,3 +95,39 @@ class MonotonicClock implements Clock {
     }
   }
 }
+
+/// 앱이 켜진 뒤 흐른 시간(멈추거나 뒤로 가지 않는 시계).
+///
+/// "10초 안 여러 번은 한 번" 같은 짧은 간격은 벽시계(기기 시계·[MonotonicClock])로 재면 안 된다. 사용자가
+/// 기기 시계를 앞으로 옮겼다 되돌리면 [MonotonicClock] 은 최고 시각에서 **멈춰** 그동안 간격이 끝나지 않는다
+/// (S9b 넓은 검정 2번). 그래서 기기 시계 설정과 상관없이 흐르는 경과 시간으로 잰다. 테스트는 [FakeElapsed].
+abstract interface class Elapsed {
+  /// 이 시계를 만든 뒤 흐른 시간.
+  Duration get elapsed;
+}
+
+/// 실제 경과 시간: Dart [Stopwatch](OS 의 단조 시계 — 기기 시계를 바꿔도 영향 없음).
+class StopwatchElapsed implements Elapsed {
+  StopwatchElapsed() : _sw = Stopwatch()..start();
+
+  final Stopwatch _sw;
+
+  @override
+  Duration get elapsed => _sw.elapsed;
+}
+
+/// 테스트용 경과 시간: 사람이 앞으로만 보낸다.
+class FakeElapsed implements Elapsed {
+  Duration _elapsed = Duration.zero;
+
+  @override
+  Duration get elapsed => _elapsed;
+
+  /// [by] 만큼 앞으로 보낸다. 음수는 받지 않는다.
+  void advance(Duration by) {
+    if (by.isNegative) {
+      throw ArgumentError.value(by, 'by', '음수는 안 됩니다');
+    }
+    _elapsed += by;
+  }
+}

@@ -67,7 +67,9 @@ class _ContactAppState extends State<ContactApp> {
 
   // 캡처 알림(S9b): 맨 위 화면이 어느 방인지 따라가고, 캡처되면 그 방 상대에게 알린다.
   final VisibleRoom _visible = VisibleRoom();
-  late final ScreenshotReporter _reporter = ScreenshotReporter(
+  late ScreenshotReporter _reporter = _newReporter();
+
+  ScreenshotReporter _newReporter() => ScreenshotReporter(
     guard: _guard,
     visible: _visible,
     chat: () => _scope?.chat,
@@ -86,6 +88,16 @@ class _ContactAppState extends State<ContactApp> {
       r.start();
     }
     widget.controller.start();
+  }
+
+  @override
+  void didUpdateWidget(ContactApp oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // 감시가 바뀌면 캡처 알림도 새 감시를 듣는다(가림 [CaptureCover] 처럼 — S9b 넓은 검정 5번).
+    if (!identical(oldWidget.screenGuard, widget.screenGuard)) {
+      unawaited(_reporter.dispose());
+      _reporter = _newReporter()..start();
+    }
   }
 
   PairingScope? _scope;
