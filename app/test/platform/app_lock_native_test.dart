@@ -15,7 +15,7 @@ String _code(String source) => source
     .map((l) => l.replaceFirst(RegExp(r'//.*$'), ''))
     .join('\n');
 
-const _kt = 'android/app/src/main/kotlin/app/mie/contact';
+const _kt = 'android/app/src/main/kotlin/app/mie/connect';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();

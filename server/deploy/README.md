@@ -154,7 +154,7 @@ curl -s  http://127.0.0.1:8080/.well-known/assetlinks.json
      "apns_key_path": "${CREDENTIALS_DIRECTORY}/apns.p8",
      "apns_key_id": "XXXXXXXXXX",
      "apns_team_id": "YYYYYYYYYY",
-     "apns_topic": "app.mie.contact",
+     "apns_topic": "app.mie.connect",
      "fcm_credentials_path": "${CREDENTIALS_DIRECTORY}/fcm.json",
    ```
 

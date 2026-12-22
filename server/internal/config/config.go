@@ -256,7 +256,7 @@ func (c Config) validatePush() error {
 			return fmt.Errorf("%w: apns_team_id 는 영문 대문자·숫자 10자여야 합니다", ErrUsage)
 		}
 		if !validTopic(c.APNSTopic) {
-			return fmt.Errorf("%w: apns_topic 모양이 틀렸습니다(번들 ID, 예: app.mie.contact)", ErrUsage)
+			return fmt.Errorf("%w: apns_topic 모양이 틀렸습니다(번들 ID, 예: app.mie.connect)", ErrUsage)
 		}
 	}
 	if c.FCMProjectID != "" && c.FCMCredentialsPath == "" {

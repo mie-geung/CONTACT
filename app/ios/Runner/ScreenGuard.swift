@@ -34,8 +34,8 @@ final class ScreenGuard: NSObject, FlutterStreamHandler {
   static let shared = ScreenGuard()
 
   /// Dart 의 MethodChannelScreenGuard 와 같은 이름이어야 한다.
-  static let methodChannelName = "app.mie.contact/screen_guard"
-  static let eventChannelName = "app.mie.contact/screen_guard/events"
+  static let methodChannelName = "app.mie.connect/screen_guard"
+  static let eventChannelName = "app.mie.connect/screen_guard/events"
 
   /// 보안 칸 방식 빌드 스위치(Info.plist). 사용자 설정이 아니다.
   static let secureLayerInfoKey = "ContactSecureLayer"

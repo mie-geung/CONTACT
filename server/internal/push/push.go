@@ -81,7 +81,7 @@ type Options struct {
 }
 
 // RecommendedTopic 은 이 앱의 iOS 번들 ID 다. apns_topic 이 다르면 경고만 한다.
-const RecommendedTopic = "app.mie.contact"
+const RecommendedTopic = "app.mie.connect"
 
 // Service 는 APNs·FCM 으로 알림을 보내는 Notifier 다. Stop 으로 멈춘다.
 type Service struct {
@@ -169,7 +169,7 @@ func newService(o Options, ep endpoints) (*Service, error) {
 		}
 		if s.APNSTopic != RecommendedTopic {
 			// 값은 찍지 않는다.
-			log.Warn("경고: apns_topic 이 이 앱의 번들 ID(app.mie.contact)와 다릅니다. 알림이 가지 않을 수 있습니다")
+			log.Warn("경고: apns_topic 이 이 앱의 번들 ID(app.mie.connect)와 다릅니다. 알림이 가지 않을 수 있습니다")
 		}
 		svc.apns = &apnsClient{
 			key: key, keyID: s.APNSKeyID, teamID: s.APNSTeamID, topic: s.APNSTopic,

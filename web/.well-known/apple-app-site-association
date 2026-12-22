@@ -2,7 +2,7 @@
   "applinks": {
     "details": [
       {
-        "appIDs": ["TEAMID.app.mie.contact"],
+        "appIDs": ["TEAMID.app.mie.connect"],
         "components": [{ "/": "/contact/i/*" }]
       }
     ]

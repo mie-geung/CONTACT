@@ -310,7 +310,7 @@ void main() {
       h.auth.answers.add(false);
       await h.show(tester, const SettingsScreen(), locale: const Locale('ko'));
       expect(find.text('잠금 풀기'), findsOneWidget);
-      expect(h.auth.lastTexts!.androidTitle, 'CONTACT 잠금 풀기');
+      expect(h.auth.lastTexts!.androidTitle, 'CONNECT 잠금 풀기');
       expect(h.auth.lastTexts!.androidHint, '본인 확인');
       expect(h.auth.lastTexts!.androidCancel, '취소');
     });
@@ -382,10 +382,10 @@ void main() {
       expect(uri.scheme, 'mailto');
       expect(uri.path, 'help@example.com');
       final body = Uri.decodeComponent(uri.query.split('&body=').last);
-      expect(body, 'Messages I received in CONTACT:\n\nsecond');
+      expect(body, 'Messages I received in CONNECT:\n\nsecond');
       expect(body, isNot(contains('Mia')), reason: '이름은 넣지 않음');
       expect(body, isNot(contains('first')));
-      expect(uri.query, contains('subject=CONTACT%20report'));
+      expect(uri.query, contains('subject=CONNECT%20report'));
       expect(find.byType(ReportScreen), findsNothing, reason: '열면 닫힘');
     });
 
@@ -695,8 +695,8 @@ void main() {
     test('report_mail_limit_bounds', () {
       final one = reportMailUri(
         to: 'help@example.com',
-        subject: 'CONTACT 신고',
-        intro: 'CONTACT에서 받은 메시지:',
+        subject: 'CONNECT 신고',
+        intro: 'CONNECT에서 받은 메시지:',
         texts: ['가' * 4000],
       );
       expect(one.toString().length, lessThan(reportMailMaxChars));

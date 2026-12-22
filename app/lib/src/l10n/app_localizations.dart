@@ -101,7 +101,7 @@ abstract class AppLocalizations {
   /// 앱 이름. 시작 화면 로고와 OS 작업 전환 화면에 쓴다.
   ///
   /// In en, this message translates to:
-  /// **'CONTACT'**
+  /// **'CONNECT'**
   String get appTitle;
 
   /// 시작 화면 아래 작은 한 줄(디자인 그대로, 한국어도 영어로 둔다).
@@ -200,7 +200,7 @@ abstract class AppLocalizations {
   /// **'Try again'**
   String get tryAgain;
 
-  /// (제안) 시작 실패 화면의 작은 글자 버튼. 확인 뒤 기기 안 CONTACT 데이터를 모두 지운다.
+  /// (제안) 시작 실패 화면의 작은 글자 버튼. 확인 뒤 기기 안 CONNECT 데이터를 모두 지운다.
   ///
   /// In en, this message translates to:
   /// **'Start over'**
@@ -233,7 +233,7 @@ abstract class AppLocalizations {
   /// (제안) 설정 오류(서버 주소가 없거나 잘못됨) 시작 실패 화면 한 줄. 지워도 고쳐지지 않으므로 버튼이 없다.
   ///
   /// In en, this message translates to:
-  /// **'This version of CONTACT can\'t connect. Please update the app.'**
+  /// **'This version of CONNECT can\'t connect. Please update the app.'**
   String get configError;
 
   /// (제안 영어) 화면 4(친구 연결) 큰 제목. 한국어는 디자인 그대로.
@@ -290,7 +290,7 @@ abstract class AppLocalizations {
   /// **'Can\'t use the camera. Connect with an invite link instead.'**
   String get cameraUnavailable;
 
-  /// (제안) 찍은 코드·연 링크가 CONTACT 코드가 아니거나 틀렸을 때 작은 한 줄.
+  /// (제안) 찍은 코드·연 링크가 CONNECT 코드가 아니거나 틀렸을 때 작은 한 줄.
   ///
   /// In en, this message translates to:
   /// **'This code can\'t be used.'**
@@ -647,7 +647,7 @@ abstract class AppLocalizations {
   /// 설정 행·사용법 화면 제목(디자인).
   ///
   /// In en, this message translates to:
-  /// **'How to use CONTACT'**
+  /// **'How to use CONNECT'**
   String get settingsHowTo;
 
   /// 설정 행: 처리방침 웹 페이지 열기(디자인).
@@ -665,13 +665,13 @@ abstract class AppLocalizations {
   /// 설정 맨 아래 작은 회색 글자(디자인). version = 앱 판(예: 1.0.0).
   ///
   /// In en, this message translates to:
-  /// **'CONTACT {version} · geung'**
+  /// **'CONNECT {version} · geung'**
   String settingsFooter(String version);
 
   /// 판을 읽지 못했을 때 설정 맨 아래 글자.
   ///
   /// In en, this message translates to:
-  /// **'CONTACT · geung'**
+  /// **'CONNECT · geung'**
   String get settingsFooterNoVersion;
 
   /// (제안) 처리방침 웹 페이지를 열지 못했을 때 한 줄.
@@ -839,7 +839,7 @@ abstract class AppLocalizations {
   /// (제안, S11b) Android 인증 창 제목.
   ///
   /// In en, this message translates to:
-  /// **'Unlock CONTACT'**
+  /// **'Unlock CONNECT'**
   String get appLockTitle;
 
   /// (제안, S11b) 인증 창 안 설명(iOS·Android).
@@ -875,7 +875,7 @@ abstract class AppLocalizations {
   /// (제안, S11b) 신고 화면 회색 한 줄: 앱 밖으로 평문이 나가는 유일한 길.
   ///
   /// In en, this message translates to:
-  /// **'Only the messages you pick leave CONTACT, in an email you send yourself.'**
+  /// **'Only the messages you pick leave CONNECT, in an email you send yourself.'**
   String get reportNotice;
 
   /// (제안, S11b) 신고 화면: 고를 받은 글이 없음.
@@ -905,13 +905,13 @@ abstract class AppLocalizations {
   /// (제안, S11b) 신고 메일 제목.
   ///
   /// In en, this message translates to:
-  /// **'CONTACT report'**
+  /// **'CONNECT report'**
   String get reportMailSubject;
 
   /// (제안, S11b) 신고 메일 본문 첫 줄(그 아래 고른 글).
   ///
   /// In en, this message translates to:
-  /// **'Messages I received in CONTACT:'**
+  /// **'Messages I received in CONNECT:'**
   String get reportMailIntro;
 
   /// (제안, S11b) 알림 안내 화면 강조 버튼: 휴대폰 알림 설정 열기.

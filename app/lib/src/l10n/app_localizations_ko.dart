@@ -9,7 +9,7 @@ class AppLocalizationsKo extends AppLocalizations {
   AppLocalizationsKo([String locale = 'ko']) : super(locale);
 
   @override
-  String get appTitle => 'CONTACT';
+  String get appTitle => 'CONNECT';
 
   @override
   String get tagline => 'Make talk easy';
@@ -75,7 +75,7 @@ class AppLocalizationsKo extends AppLocalizations {
   String get startOverFailed => '지우지 못했어요. 다시 시도해 주세요.';
 
   @override
-  String get configError => '이 CONTACT 판은 연결할 수 없어요. 앱을 업데이트해 주세요.';
+  String get configError => '이 CONNECT 판은 연결할 수 없어요. 앱을 업데이트해 주세요.';
 
   @override
   String get pairTitle => '친구 연결';
@@ -357,7 +357,7 @@ class AppLocalizationsKo extends AppLocalizations {
   String get settingsHideContent => '내용 숨김';
 
   @override
-  String get settingsHowTo => 'CONTACT 사용법';
+  String get settingsHowTo => 'CONNECT 사용법';
 
   @override
   String get settingsPrivacy => '개인정보 처리방침';
@@ -367,11 +367,11 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String settingsFooter(String version) {
-    return 'CONTACT $version · geung';
+    return 'CONNECT $version · geung';
   }
 
   @override
-  String get settingsFooterNoVersion => 'CONTACT · geung';
+  String get settingsFooterNoVersion => 'CONNECT · geung';
 
   @override
   String get pageOpenFailed => '페이지를 열지 못했어요.';
@@ -462,7 +462,7 @@ class AppLocalizationsKo extends AppLocalizations {
   String get appLockUnavailable => '휴대폰에 화면 잠금을 먼저 설정해 주세요.';
 
   @override
-  String get appLockTitle => 'CONTACT 잠금 풀기';
+  String get appLockTitle => 'CONNECT 잠금 풀기';
 
   @override
   String get appLockReason => '얼굴·지문 또는 휴대폰 암호로 풀어요.';
@@ -480,7 +480,7 @@ class AppLocalizationsKo extends AppLocalizations {
   String get reportTitle => '신고';
 
   @override
-  String get reportNotice => '고른 메시지만 내가 보내는 메일로 CONTACT 밖에 나가요.';
+  String get reportNotice => '고른 메시지만 내가 보내는 메일로 CONNECT 밖에 나가요.';
 
   @override
   String get reportEmpty => '신고할 수 있는 받은 메시지가 없어요.';
@@ -495,10 +495,10 @@ class AppLocalizationsKo extends AppLocalizations {
   String get reportTooLong => '메일 한 통에 담기에 너무 길어요. 조금만 골라 주세요.';
 
   @override
-  String get reportMailSubject => 'CONTACT 신고';
+  String get reportMailSubject => 'CONNECT 신고';
 
   @override
-  String get reportMailIntro => 'CONTACT에서 받은 메시지:';
+  String get reportMailIntro => 'CONNECT에서 받은 메시지:';
 
   @override
   String get notificationsOpenSettings => '설정 열기';

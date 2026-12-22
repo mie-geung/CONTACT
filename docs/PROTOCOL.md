@@ -1,5 +1,7 @@
 # CONTACT 프로토콜 v1
 
+> 앱 이름은 CONNECT 로 정해졌지만(2026-12-22), 이 문서의 라벨·헤더·경로(`CONTACT-v1 …`, `X-Contact-…`, `/contact/…`, `miecontact://`)는 **그대로** 쓴다(내부 식별자는 CONTACT 유지 — `docs/PLAN.md` 0.1). 바뀐 것은 번들 ID(`app.mie.connect`)뿐이다.
+
 이 문서가 서버·앱 구현의 기준이다. 코드와 이 문서가 다르면 둘 중 하나를 고치는 PR을 낸다(몰래 다르게 두지 않음).
 모든 새 결정은 (제안)이다(계획 확인 2026-12-21).
 
@@ -282,7 +284,7 @@ sig       64   Ed25519(R.sign_priv, "CONTACT-v1-card" || 위의 모든 바이트
 - 초대 링크·QR 모두: `<CONTACT_WEB_BASE>/i/#` + b64u(card) (예: `https://mie-geung.github.io/contact/i/#…`)
   - `#` 뒤는 브라우저가 어떤 서버에도 보내지 않는다. 웹 페이지 주소는 설정값 `CONTACT_WEB_BASE`. 비어 있으면 `<CONTACT_SERVER origin>/contact`(대안 B — 서버가 `web/`을 직접 제공, PLAN 2.4. S5 계획 확인에서 기본을 B로 바꿈, 제안). A(GitHub Pages)면 빌드 때 `https://mie-geung.github.io/contact`를 넣는다. 경로는 어느 쪽이든 `/contact`로 고정(Android 앱 링크 경로 `/contact/i/`·AASA·`web/` 배치가 `/contact/i`로 정해져 있음). 앱은 이 값의 호스트·경로로 만든 주소만 초대 링크로 받아들인다.
 - 앱 직접 열기(웹 페이지의 "앱 열기" 버튼): `miecontact://i?c=` + b64u(card)
-  - Android 웹 버튼은 `intent://i?c=<card>#Intent;scheme=miecontact;package=app.mie.contact;end` 로 우리 앱에만 전달(다른 앱이 같은 scheme을 가로채지 못하게).
+  - Android 웹 버튼은 `intent://i?c=<card>#Intent;scheme=miecontact;package=app.mie.connect;end` 로 우리 앱에만 전달(다른 앱이 같은 scheme을 가로채지 못하게).
 - 앱은 세 형식(https 링크, miecontact 링크, QR 글자)을 모두 같은 해석기로 읽는다. 그 밖의 주소는 무시.
   - 해석 규칙(S2, (제안)): 글자 전체가 600글자 이하, `<CONTACT_WEB_BASE(끝 / 없앰)>/i/#<b64u>` 또는 `miecontact://i?c=<b64u>` 와 **글자 그대로** 앞부분이 같고 뒤는 정규형 b64u 뿐이어야 한다(대소문자·퍼센트 인코딩·쿼리·포트 변형은 받지 않음). QR 글자는 https 링크와 같은 글자다.
 - 웹 페이지는 카드에서 이름만 꺼내 `textContent`로 보여 준다(HTML로 넣지 않음). 서명 검사는 하지 않는다(표시용).

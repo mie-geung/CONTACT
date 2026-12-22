@@ -1,4 +1,4 @@
-// 화면 1: 시작 화면. 가운데 밑줄 친 "CONTACT" 로고, 아래쪽에 작은 "Make talk easy".
+// 화면 1: 시작 화면. 가운데 밑줄 친 "CONNECT" 로고, 아래쪽에 작은 "Make talk easy".
 // 로고는 그림이 아니라 글자(Inter 700) + 밑줄 막대로 그린다.
 import 'package:flutter/material.dart';
 

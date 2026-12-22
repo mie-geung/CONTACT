@@ -48,8 +48,8 @@ void main() {
   });
 
   test('필수 글자: 앱 이름과 시작 화면 한 줄', () {
-    expect(en['appTitle'], 'CONTACT');
-    expect(ko['appTitle'], 'CONTACT');
+    expect(en['appTitle'], 'CONNECT');
+    expect(ko['appTitle'], 'CONNECT');
     expect(en['tagline'], 'Make talk easy');
     expect(ko['tagline'], 'Make talk easy');
   });

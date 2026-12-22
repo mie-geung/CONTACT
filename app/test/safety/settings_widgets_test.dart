@@ -96,7 +96,7 @@ void main() {
       'Blocked',
       'Notifications',
       'Help',
-      'How to use CONTACT',
+      'How to use CONNECT',
       'Privacy Policy',
       'Delete everything',
     ]) {
@@ -111,11 +111,11 @@ void main() {
     expect(y('Name') < y('Default timer'), isTrue);
     expect(y('Default timer') < y('Blocked'), isTrue);
     expect(y('Blocked') < y('Notifications'), isTrue);
-    expect(y('Notifications') < y('How to use CONTACT'), isTrue);
-    expect(y('How to use CONTACT') < y('Privacy Policy'), isTrue);
+    expect(y('Notifications') < y('How to use CONNECT'), isTrue);
+    expect(y('How to use CONNECT') < y('Privacy Policy'), isTrue);
     expect(y('Privacy Policy') < y('Delete everything'), isTrue);
     await tester.scrollUntilVisible(_k('settings.footer'), 200);
-    expect(find.text('CONTACT 1.0.0 · geung'), findsOneWidget);
+    expect(find.text('CONNECT 1.0.0 · geung'), findsOneWidget);
 
     await tester.pumpWidget(const SizedBox());
     h = _H()..version = null;
@@ -130,7 +130,7 @@ void main() {
       '차단한 사람',
       '알림',
       '도움',
-      'CONTACT 사용법',
+      'CONNECT 사용법',
       '개인정보 처리방침',
       '모두 지우기',
     ]) {
@@ -141,7 +141,7 @@ void main() {
     expect(_valueOf(tester, 'settings.blocked'), '0명');
     expect(_valueOf(tester, 'settings.notifications'), '내용 숨김');
     await tester.scrollUntilVisible(_k('settings.footer'), 200);
-    expect(find.text('CONTACT · geung'), findsOneWidget, reason: '판을 못 읽음');
+    expect(find.text('CONNECT · geung'), findsOneWidget, reason: '판을 못 읽음');
   });
 
   testWidgets('settings_gear_opens_settings', (tester) async {
@@ -437,7 +437,7 @@ void main() {
     expect(find.text('알림'), findsOneWidget);
     expect(find.textContaining('새 메시지'), findsOneWidget);
     await h.show(tester, const HowToScreen(), locale: const Locale('ko'));
-    expect(find.text('CONTACT 사용법'), findsOneWidget);
+    expect(find.text('CONNECT 사용법'), findsOneWidget);
     expect(find.textContaining('친구 목록도 사라지니'), findsOneWidget);
   });
 }

@@ -1,4 +1,4 @@
-package app.mie.contact
+package app.mie.connect
 
 import android.Manifest
 import android.app.ActivityManager

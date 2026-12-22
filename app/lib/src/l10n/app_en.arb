@@ -1,6 +1,6 @@
 {
   "@@locale": "en",
-  "appTitle": "CONTACT",
+  "appTitle": "CONNECT",
   "@appTitle": {
     "description": "앱 이름. 시작 화면 로고와 OS 작업 전환 화면에 쓴다."
   },
@@ -70,7 +70,7 @@
   },
   "startOver": "Start over",
   "@startOver": {
-    "description": "(제안) 시작 실패 화면의 작은 글자 버튼. 확인 뒤 기기 안 CONTACT 데이터를 모두 지운다."
+    "description": "(제안) 시작 실패 화면의 작은 글자 버튼. 확인 뒤 기기 안 CONNECT 데이터를 모두 지운다."
   },
   "startOverConfirmTitle": "Start over?",
   "@startOverConfirmTitle": {
@@ -88,7 +88,7 @@
   "@startOverFailed": {
     "description": "(제안) 처음부터 다시 지우기가 실패했을 때 같은 화면의 작은 한 줄."
   },
-  "configError": "This version of CONTACT can't connect. Please update the app.",
+  "configError": "This version of CONNECT can't connect. Please update the app.",
   "@configError": {
     "description": "(제안) 설정 오류(서버 주소가 없거나 잘못됨) 시작 실패 화면 한 줄. 지워도 고쳐지지 않으므로 버튼이 없다."
   },
@@ -130,7 +130,7 @@
   },
   "codeInvalid": "This code can't be used.",
   "@codeInvalid": {
-    "description": "(제안) 찍은 코드·연 링크가 CONTACT 코드가 아니거나 틀렸을 때 작은 한 줄."
+    "description": "(제안) 찍은 코드·연 링크가 CONNECT 코드가 아니거나 틀렸을 때 작은 한 줄."
   },
   "codeOwn": "This is your code.",
   "@codeOwn": {
@@ -450,7 +450,7 @@
   "@settingsHideContent": {
     "description": "설정 행 '알림' 오른쪽 값(디자인, 늘 같음 — 알림에는 내용이 없음)."
   },
-  "settingsHowTo": "How to use CONTACT",
+  "settingsHowTo": "How to use CONNECT",
   "@settingsHowTo": {
     "description": "설정 행·사용법 화면 제목(디자인)."
   },
@@ -462,7 +462,7 @@
   "@settingsDeleteAll": {
     "description": "(제안) 설정 맨 아래 묶음의 한 행(S11a)."
   },
-  "settingsFooter": "CONTACT {version} · geung",
+  "settingsFooter": "CONNECT {version} · geung",
   "@settingsFooter": {
     "description": "설정 맨 아래 작은 회색 글자(디자인). version = 앱 판(예: 1.0.0).",
     "placeholders": {
@@ -471,7 +471,7 @@
       }
     }
   },
-  "settingsFooterNoVersion": "CONTACT · geung",
+  "settingsFooterNoVersion": "CONNECT · geung",
   "@settingsFooterNoVersion": {
     "description": "판을 읽지 못했을 때 설정 맨 아래 글자."
   },
@@ -593,7 +593,7 @@
   "@appLockUnavailable": {
     "description": "(제안, S11b) 앱 잠금 행 아래 회색 한 줄: 기기에 화면 잠금(암호·생체)이 없어 켤 수 없음."
   },
-  "appLockTitle": "Unlock CONTACT",
+  "appLockTitle": "Unlock CONNECT",
   "@appLockTitle": {
     "description": "(제안, S11b) Android 인증 창 제목."
   },
@@ -617,7 +617,7 @@
   "@reportTitle": {
     "description": "(제안, S11b) 신고 화면 제목."
   },
-  "reportNotice": "Only the messages you pick leave CONTACT, in an email you send yourself.",
+  "reportNotice": "Only the messages you pick leave CONNECT, in an email you send yourself.",
   "@reportNotice": {
     "description": "(제안, S11b) 신고 화면 회색 한 줄: 앱 밖으로 평문이 나가는 유일한 길."
   },
@@ -637,11 +637,11 @@
   "@reportTooLong": {
     "description": "(제안, S11b 넓은 검정 1번) 신고 화면 버튼 위 회색 한 줄: 고른 글이 메일 한 통에 너무 김(버튼 꺼짐)."
   },
-  "reportMailSubject": "CONTACT report",
+  "reportMailSubject": "CONNECT report",
   "@reportMailSubject": {
     "description": "(제안, S11b) 신고 메일 제목."
   },
-  "reportMailIntro": "Messages I received in CONTACT:",
+  "reportMailIntro": "Messages I received in CONNECT:",
   "@reportMailIntro": {
     "description": "(제안, S11b) 신고 메일 본문 첫 줄(그 아래 고른 글)."
   },

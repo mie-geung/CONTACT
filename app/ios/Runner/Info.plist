@@ -9,7 +9,7 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>
-	<string>CONTACT</string>
+	<string>CONNECT</string>
 	<key>CFBundleLocalizations</key>
 	<array>
 		<string>en</string>
@@ -22,7 +22,7 @@
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
 	<key>CFBundleName</key>
-	<string>contact</string>
+	<string>CONNECT</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
@@ -35,7 +35,7 @@
 	<array>
 		<dict>
 			<key>CFBundleURLName</key>
-			<string>app.mie.contact.invite</string>
+			<string>app.mie.connect.invite</string>
 			<key>CFBundleURLSchemes</key>
 			<array>
 				<string>miecontact</string>
@@ -47,7 +47,7 @@
 	<key>NSCameraUsageDescription</key>
 	<string>The camera is used only to scan a friend's QR code. Nothing is recorded or saved.</string>
 	<key>NSFaceIDUsageDescription</key>
-	<string>Face ID is used only to unlock CONTACT when you turn on App lock.</string>
+	<string>Face ID is used only to unlock CONNECT when you turn on App lock.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>Photos you pick are sent only to your friend and disappear after the chat's time. The app doesn't read your other photos.</string>
 	<key>LSRequiresIPhoneOS</key>

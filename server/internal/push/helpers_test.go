@@ -29,7 +29,7 @@ var t0 = time.Date(2026, 12, 21, 9, 0, 0, 0, time.UTC)
 const (
 	testKeyID  = "ABCDE12345"
 	testTeamID = "TEAM123456"
-	testTopic  = "app.mie.contact"
+	testTopic  = "app.mie.connect"
 	testEmail  = "push@contact-test.iam.gserviceaccount.com"
 	testProj   = "contact-test"
 	// 기기 토큰(16진)과 FCM 토큰.
