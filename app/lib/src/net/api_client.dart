@@ -18,6 +18,8 @@
 // - 서버 시각으로 최고 시각을 고치는 일(sweep 포함)은 응답 본문을 다 읽은 **뒤**에 한다
 //   (시간 한도 밖). 오래 걸려도 서버가 이미 처리한 요청이 시간 초과로 실패하지 않게.
 // - 요청·응답 내용·헤더·ID 는 로그에 찍지 않는다. 오류는 종류만 담는다.
+// - 사진 blob(S7): 올리기는 `application/octet-stream`, 받기는 응답을 기대 크기까지만 읽는다. 둘 다 시간 한도
+//   [blobRequestTimeout](2분). 그 밖 규칙(시각·clock_skew·재등록)은 다른 요청과 같다.
 
 import 'dart:async';
 import 'dart:convert';
@@ -65,6 +67,11 @@ enum ApiErrorKind {
 
   /// 위에 없는 서버 오류 코드(이 단계에서 쓰지 않는 경로의 코드 등).
   other,
+
+  /// 서버가 `application/octet-stream` 으로 준 성공 응답 본문이 기대 크기(사진 받기의 `size`)보다 큼(S7 고침).
+  /// 다시 받아도 같은 바이트이므로 받는 쪽은 영구 실패로 본다. 종속 포털·프록시의 HTML 같은 다른 응답은
+  /// [badResponse](일시 실패).
+  tooLarge,
 }
 
 const Map<String, ApiErrorKind> _codes = {
@@ -173,6 +180,23 @@ class SentEnvelopeInfo {
   final int expiresAt;
 }
 
+/// 사진 올리기 결과(`POST /v1/blobs` 201).
+class UploadedBlob {
+  const UploadedBlob({required this.id, required this.expiresAt});
+
+  /// blob ID(b64u 16바이트).
+  final String id;
+
+  /// 서버 만료(서버 시계 ms).
+  final int expiresAt;
+
+  @override
+  String toString() => 'UploadedBlob(…)';
+}
+
+/// 사진 요청(올리기·받기) 하나의 시간 한도(S7, 제안 — 서버는 5분까지 기다림). 글 요청보다 길다.
+const Duration blobRequestTimeout = Duration(minutes: 2);
+
 /// 가져오기 한 페이지.
 class EnvelopePage {
   const EnvelopePage({required this.envelopes, required this.more});
@@ -216,6 +240,26 @@ abstract interface class ApiClient {
     required List<int> body,
   });
 
+  /// `POST /v1/blobs?to=&ttl=`(배달 토큰, S7). [blob] 은 봉한 사진 1~10MiB. 서버가 정한 blob ID 와 만료
+  /// (서버 시계 ms). 받는 사람이 없거나 토큰이 틀리면 [ApiErrorKind.unknownRecipient].
+  Future<UploadedBlob> uploadBlob({
+    required List<int> token,
+    required String to,
+    required int ttl,
+    required List<int> blob,
+  });
+
+  /// `GET /v1/blobs/{id}`(서명, S7). 응답이 [maxBytes] 를 넘으면 끊고 [ApiErrorKind.badResponse].
+  /// 없음·만료·내 것이 아님은 [ApiErrorKind.notFound].
+  Future<Uint8List> getBlob(
+    DeviceAuth auth,
+    String id, {
+    required int maxBytes,
+  });
+
+  /// `DELETE /v1/blobs/{id}`(서명, S7). 없어도 성공(204).
+  Future<void> deleteBlob(DeviceAuth auth, String id);
+
   /// `PUT /v1/devices/me/push {"kind","token"}`(서명, S10b). 204. [kind] 는 `apns`·`apns_sandbox`·`fcm`,
   /// [token] 은 1~4,096바이트 출력 가능 ASCII(아니면 [ArgumentError], 보내지 않음).
   /// `unknown_device` 면 재등록 뒤 한 번 다시 보낸다(다른 서명 요청과 같음).
@@ -235,6 +279,9 @@ abstract interface class ApiClient {
 /// 재등록 쉬기: 처음 1분, 실패할 때마다 두 배, 최대 1시간.
 const Duration reregisterBackoffMin = Duration(minutes: 1);
 const Duration reregisterBackoffMax = Duration(hours: 1);
+
+/// 사진 blob 최대 크기(10MiB, PROTOCOL 3.2).
+const int maxBlobBytes = 10 * 1024 * 1024;
 
 /// 가져오기 한 번의 최대 개수.
 const int maxFetchLimit = 100;
@@ -481,6 +528,69 @@ class HttpApiClient implements ApiClient {
     return SentEnvelopeInfo(id: id, serverTs: ts, expiresAt: exp);
   }
 
+  @override
+  Future<UploadedBlob> uploadBlob({
+    required List<int> token,
+    required String to,
+    required int ttl,
+    required List<int> blob,
+  }) async {
+    if (token.length != 32 ||
+        !isB64u(to, 16) ||
+        blob.isEmpty ||
+        blob.length > maxBlobBytes) {
+      throw ArgumentError('blob 모양');
+    }
+    // 값은 b64u·10진수뿐이라 퍼센트 인코딩이 필요 없다.
+    final r = await _send(
+      'POST',
+      '/v1/blobs?to=$to&ttl=$ttl',
+      Uint8List.fromList(blob),
+      {'X-Contact-Delivery': b64uEncode(token)},
+      contentType: 'application/octet-stream',
+      timeoutOverride: blobRequestTimeout,
+    );
+    if (r.status != 201) throw _errorOf(r);
+    final m = _decodeObject(r.body);
+    final id = m['id'];
+    final exp = m['expires_at'];
+    if (id is! String || !isB64u(id, 16) || exp is! int) {
+      throw const ApiException(ApiErrorKind.badResponse);
+    }
+    return UploadedBlob(id: id, expiresAt: exp);
+  }
+
+  @override
+  Future<Uint8List> getBlob(
+    DeviceAuth auth,
+    String id, {
+    required int maxBytes,
+  }) async {
+    if (!isB64u(id, 16) || maxBytes < 1 || maxBytes > maxBlobBytes) {
+      throw ArgumentError('blob 요청 모양');
+    }
+    final r = await _signed(
+      auth,
+      'GET',
+      '/v1/blobs/$id',
+      Uint8List(0),
+      maxBytes: maxBytes,
+      timeoutOverride: blobRequestTimeout,
+    );
+    // 서버의 blob 응답은 늘 200 + `application/octet-stream`. 그 밖의 성공 응답(종속 포털의 HTML 등)은 일시 실패.
+    if (r.status != 200 || !isOctetStream(r.headers)) {
+      throw const ApiException(ApiErrorKind.badResponse);
+    }
+    return r.body;
+  }
+
+  @override
+  Future<void> deleteBlob(DeviceAuth auth, String id) async {
+    if (!isB64u(id, 16)) throw ArgumentError('blob ID 모양');
+    final r = await _signed(auth, 'DELETE', '/v1/blobs/$id', Uint8List(0));
+    if (r.status != 204) throw const ApiException(ApiErrorKind.badResponse);
+  }
+
   // ------------------------------------------------------------ 보내기
 
   Uint8List _json(Object value) =>
@@ -494,12 +604,21 @@ class HttpApiClient implements ApiClient {
     Uint8List body, {
     bool register = false,
     bool reregister = true,
+    int? maxBytes,
+    Duration? timeoutOverride,
   }) async {
     var skewRetried = false;
     var reregistered = false;
     while (true) {
       final generation = _registrations[auth.deviceId] ?? 0;
-      final r = await _once(auth, method, requestUri, body);
+      final r = await _once(
+        auth,
+        method,
+        requestUri,
+        body,
+        maxBytes: maxBytes,
+        timeoutOverride: timeoutOverride,
+      );
       if (r.status >= 200 && r.status < 300) {
         if (reregistered) _clearReregisterBackoff(auth.deviceId);
         return r;
@@ -572,15 +691,24 @@ class HttpApiClient implements ApiClient {
     DeviceAuth auth,
     String method,
     String requestUri,
-    Uint8List body,
-  ) async {
+    Uint8List body, {
+    int? maxBytes,
+    Duration? timeoutOverride,
+  }) async {
     final headers = await RequestSigner(auth.keys).sign(
       method: method,
       requestUri: requestUri,
       tsMs: _time.serverNowMs(),
       body: body,
     );
-    return _send(method, requestUri, body, headers);
+    return _send(
+      method,
+      requestUri,
+      body,
+      headers,
+      maxBytes: maxBytes,
+      timeoutOverride: timeoutOverride,
+    );
   }
 
   /// 서명 없는 요청(초대 claim·봉투 보내기)을 한 번 보낸다. `clock_skew`·재등록이 없는 경로다.
@@ -592,12 +720,18 @@ class HttpApiClient implements ApiClient {
     Map<String, String> headers,
   ) => _send(method, requestUri, body, headers);
 
+  // [contentType] 은 본문이 있을 때 넣는 값(사진 올리기는 octet-stream). [maxBytes] 는 응답 본문 한도(없으면
+  // [maxResponseBytes] — 사진 받기는 기대 크기), [timeoutOverride] 는 시간 한도(없으면 [timeout]).
   Future<_Resp> _send(
     String method,
     String requestUri,
     Uint8List body,
-    Map<String, String> headers,
-  ) async {
+    Map<String, String> headers, {
+    String contentType = 'application/json',
+    int? maxBytes,
+    Duration? timeoutOverride,
+  }) async {
+    final timeout = timeoutOverride ?? this.timeout;
     final abort = Completer<void>();
     final req = http.AbortableRequest(
       method,
@@ -608,7 +742,7 @@ class HttpApiClient implements ApiClient {
     req.maxRedirects = 0;
     req.headers.addAll(headers);
     if (body.isNotEmpty) {
-      req.headers['Content-Type'] = 'application/json';
+      req.headers['Content-Type'] = contentType;
       req.bodyBytes = body;
     }
     final timer = Timer(timeout, () {
@@ -620,11 +754,25 @@ class HttpApiClient implements ApiClient {
       final rttMs = (_ticker() - started) ~/ 1000;
       // 시각은 머리를 받은 때 재고, 최고 시각 고치기는 본문을 다 읽은 뒤에 한다.
       final now = parseServerNow(streamed.headers['x-contact-now']);
+      // 기대 크기 한도는 성공 응답의 본문에만(오류 응답의 JSON 은 기본 한도).
+      // 기대 크기 한도는 서버의 바이트 응답(`application/octet-stream`)에만 — 종속 포털·프록시가 끼워 넣은 다른
+      // 응답(HTML 등)은 기본 한도로 읽고 부르는 쪽이 모양을 보고 일시 실패로 다룬다(S7 고침).
+      final ok = streamed.statusCode >= 200 && streamed.statusCode < 300;
+      final sized = ok && maxBytes != null && isOctetStream(streamed.headers);
+      final limit = sized ? maxBytes : maxResponseBytes;
+      final tooBig = ApiException(
+        sized ? ApiErrorKind.tooLarge : ApiErrorKind.badResponse,
+        status: sized ? streamed.statusCode : null,
+      );
       final declared = streamed.contentLength;
-      if (declared != null && declared > maxResponseBytes) {
-        throw const ApiException(ApiErrorKind.badResponse);
+      if (declared != null && declared > limit) throw tooBig;
+      final Uint8List bytes;
+      try {
+        bytes = await _readCapped(streamed.stream, limit).timeout(timeout);
+      } on ApiException catch (e) {
+        if (e.kind == ApiErrorKind.badResponse) throw tooBig;
+        rethrow;
       }
-      final bytes = await _readCapped(streamed.stream).timeout(timeout);
       timer.cancel();
       if (now != null) {
         try {
@@ -648,11 +796,11 @@ class HttpApiClient implements ApiClient {
     }
   }
 
-  // 본문을 [maxResponseBytes] 까지만 읽는다. 넘으면 끊고 오류.
-  Future<Uint8List> _readCapped(Stream<List<int>> stream) async {
+  // 본문을 [limit] 바이트까지만 읽는다. 넘으면 끊고 오류.
+  Future<Uint8List> _readCapped(Stream<List<int>> stream, int limit) async {
     final out = BytesBuilder(copy: false);
     await for (final chunk in stream) {
-      if (out.length + chunk.length > maxResponseBytes) {
+      if (out.length + chunk.length > limit) {
         // await for 를 빠져나가면 구독이 취소되어 연결이 끊긴다.
         throw const ApiException(ApiErrorKind.badResponse);
       }
@@ -703,6 +851,12 @@ class HttpApiClient implements ApiClient {
       retryAfter: retryAfter,
     );
   }
+}
+
+/// 응답 머리의 Content-Type 이 `application/octet-stream`(매개변수 없음, 대소문자 무시)인지.
+bool isOctetStream(Map<String, String> headers) {
+  final v = headers['content-type'];
+  return v != null && v.trim().toLowerCase() == 'application/octet-stream';
 }
 
 Map<String, dynamic> _decodeObject(List<int> body) {

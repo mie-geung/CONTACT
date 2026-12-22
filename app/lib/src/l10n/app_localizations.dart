@@ -829,6 +829,36 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Couldn\'t save. Try again.'**
   String get defaultTimerSaveFailed;
+
+  /// 화면 6(사진 보내기) 사진 아래 작은 한 줄. ttl = 방 시간(hour·day·week). 디자인 문구(24시간).
+  ///
+  /// In en, this message translates to:
+  /// **'Disappears after {ttl, select, hour{1 hour} week{7 days} other{24 hours}}. It can\'t be saved.'**
+  String photoSendNotice(String ttl);
+
+  /// 화면 6(사진 보내기)의 흰 강조 버튼. 디자인 문구.
+  ///
+  /// In en, this message translates to:
+  /// **'Send'**
+  String get photoSend;
+
+  /// 화면 6·7 왼쪽 위 X 버튼 이름표(화면 읽기용). (제안)
+  ///
+  /// In en, this message translates to:
+  /// **'Close'**
+  String get photoClose;
+
+  /// 화면 7(사진 보기) 사진 아래 작은 한 줄. 디자인 문구(한국어), 영어는 (제안).
+  ///
+  /// In en, this message translates to:
+  /// **'Can\'t be saved or shared'**
+  String get photoViewNotice;
+
+  /// 방 입력 줄 위 작은 한 줄: 고른 사진을 읽을 수 없거나(HEIC 등) 너무 큼. (제안)
+  ///
+  /// In en, this message translates to:
+  /// **'This photo can\'t be sent.'**
+  String get photoUnsupported;
 }
 
 class _AppLocalizationsDelegate

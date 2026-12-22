@@ -46,6 +46,8 @@
 	<false/>
 	<key>NSCameraUsageDescription</key>
 	<string>The camera is used only to scan a friend's QR code. Nothing is recorded or saved.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>Photos you pick are sent only to your friend and disappear after the chat's time. The app doesn't read your other photos.</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>UIApplicationSceneManifest</key>

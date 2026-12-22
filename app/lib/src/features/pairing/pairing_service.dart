@@ -36,6 +36,7 @@ import '../../net/realtime.dart';
 import '../../net/server_time.dart';
 import '../../net/signer.dart';
 import '../../net/sync_service.dart';
+import '../photo/photo_service.dart';
 import '../room/chat_service.dart';
 import '../safety/safety_service.dart';
 
@@ -191,6 +192,9 @@ abstract interface class PairingBackend {
   /// 이름 바꾸기·차단·안전 번호(S11a). 없으면(화면 시험의 가짜) null.
   SafetyService? get safety;
 
+  /// 사진 보내기·열기(S7). 없으면(화면 시험의 가짜) null — 방 화면이 + 버튼을 숨긴다.
+  PhotoService? get photos;
+
   /// 앱이 앞/뒤로 갈 때(가져오기·실시간 연결·다시 보내기를 켜고 끔).
   void setForeground(bool foreground);
 
@@ -230,6 +234,7 @@ class StoragePairingBackend implements PairingBackend {
       offsetMs: () => _time.offsetMs,
       serverNowMs: _time.serverNowMs,
       onChange: _emit,
+      onPhotoBlobsDropped: (ids) => _photos.dropBlobs(ids),
     );
     final origin = serverOrigin;
     _sync = SyncService(
@@ -265,6 +270,15 @@ class StoragePairingBackend implements PairingBackend {
       roomChanges: _changes.stream,
       expiryChanges: expiryChanges,
     );
+    _photos = StoragePhotoService(
+      storage: storage,
+      store: _store,
+      profile: profile,
+      api: api,
+      flush: _sender.flush,
+      onChange: _emit,
+      loadAuth: _downloadAuth,
+    );
     if (startPolling) _sync.setReady(true);
   }
 
@@ -292,6 +306,8 @@ class StoragePairingBackend implements PairingBackend {
   late final SyncService _sync;
   late final StorageChatService _chat;
   late final StorageSafetyService _safety;
+
+  late final StoragePhotoService _photos;
   final StreamController<RoomChange> _changes =
       StreamController<RoomChange>.broadcast();
 
@@ -313,6 +329,9 @@ class StoragePairingBackend implements PairingBackend {
 
   @override
   SafetyService get safety => _safety;
+
+  @override
+  StoragePhotoService get photos => _photos;
 
   // 실시간 연결 업그레이드 요청 서명(GET /v1/ws, 빈 본문). 열쇠는 쓰고 바로 지운다.
   Future<Map<String, String>> _signRealtime() async {
@@ -639,10 +658,28 @@ class StoragePairingBackend implements PairingBackend {
     final token = SecretBytes.adopt(me.deliveryToken!);
     try {
       final auth = await DeviceAuth.fromToken(keys, token);
-      return await _receiver.fetchOnce(_api, auth);
+      final n = await _receiver.fetchOnce(_api, auth);
+      // 받은 사진의 blob 은 ack 까지 끝난 뒤 내려받는다(S7). 부탁만 하고 기다리지 않는다 — 느린 사진 내려받기가
+      // 다음 가져오기(새 글)를 막지 않게(S7 넓은 검정 문제 5). 내려받기는 자기 열쇠를 따로 불러 쓴다.
+      _photos.requestDownloads();
+      return n;
     } finally {
       token.destroy();
       keys.destroy();
+    }
+  }
+
+  // 사진 내려받기 한 차례의 서명 정보(가져오기와 따로 불러 쓰고 지움).
+  Future<DownloadAuth> _downloadAuth() async {
+    final (keys, me) = await _me();
+    final token = SecretBytes.adopt(me.deliveryToken!);
+    try {
+      return (await DeviceAuth.fromToken(keys, token), keys.destroy);
+    } catch (_) {
+      keys.destroy();
+      rethrow;
+    } finally {
+      token.destroy();
     }
   }
 
@@ -652,6 +689,7 @@ class StoragePairingBackend implements PairingBackend {
   @override
   Future<void> close() async {
     await _sync.dispose();
+    await _photos.close();
     await _chat.dispose();
     await _safety.dispose();
     await _changes.close();

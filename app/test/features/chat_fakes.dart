@@ -184,6 +184,7 @@ class FakeChatService implements ChatService {
     String? status,
     int? sendingSince,
     String kind = 'text',
+    ChatPhoto? photo,
   }) {
     final at = sortAt ?? nowMs;
     return ChatMessage(
@@ -197,6 +198,7 @@ class FakeChatService implements ChatService {
       ttl: ttl,
       status: status ?? (fromMe ? MessageStatus.sent : MessageStatus.received),
       sendingSince: fromMe ? (sendingSince ?? at) : null,
+      photo: photo,
     );
   }
 

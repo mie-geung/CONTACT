@@ -59,7 +59,21 @@
     - 두 기기의 화면 순서가 조금 다를 수 있음: 거의 동시에 보낸 글은 각자 자기 글이 먼저 보일 수 있고, 실패해 다시 보낸 글은 보낸 쪽에서는 처음 쓴 자리에, 받는 쪽에서는 뒤에 보임(내용이 바뀌거나 빠지지는 않음 — PROTOCOL 9장)
     - "보내지 못했어요" 한 줄은 보내기를 시작한(또는 다시 보내기를 누른) 때부터 30초가 지나야 보임
     - "모두에게서 지우기"가 기기 안 저장 오류로 지우기 신호를 저장하지 못하면 내 화면에서도 지우지 않음(지운 줄 알았는데 상대에게 남는 일을 막기 위해)
-  - 받기 전 사진 회색 상자(S7)
+  - 사진(S7, 자세히는 `docs/stages/S7.md`):
+    - 받기 전·받을 수 없는 사진은 같은 크기의 회색 상자(받을 수 없음은 서버에서 이미 사라졌거나 변조된 경우 — 만료까지 그대로, 따로 글자 없음)
+    - 사진 말풍선 크기: 너비 = 화면의 50%(디자인 비율), 높이는 사진 비율을 너비의 0.75~1.33배로 자름
+    - 사진 보기 화면의 두 손가락 확대(최대 4배), 화면 7 영어 문구 "Can't be saved or shared"(디자인은 한국어만), X 버튼 화면 읽기 이름 "Close"/"닫기"
+    - 고른 사진을 읽을 수 없을 때(HEIC 를 바꾸지 못함 등) 입력 줄 위 한 줄 "This photo can't be sent."/"이 사진은 보낼 수 없어요"
+    - 사진 보내기 화면에서 올리기가 끝날 때까지 기다림(그동안 버튼이 꺼지고 닫을 수 없음). 실패하면 "Couldn't send"/"보내지 못했어요" 한 줄, 상대가 서버에 없으면 "더 보낼 수 없어요"
+    - 화면 6 안내 문구는 방 시간에 따라 "Disappears after 1 hour / 24 hours / 7 days. It can't be saved."
+    - iOS 사진 권한 문구(OS 창, PHPicker 라 실제로는 거의 안 뜸): "Photos you pick are sent only to your friend and disappear after the chat's time. The app doesn't read your other photos." / "고른 사진만 친구에게 보내고, 대화의 시간이 지나면 사라져요. 다른 사진은 읽지 않아요."
+    - 투명한 그림(PNG)은 흰 바탕으로 보냄, 움직이는 그림(GIF)은 첫 장만. 보낼 수 있는 형식은 JPEG·PNG·GIF·WebP·BMP(+ 고르기가 JPEG 로 바꿔 주는 HEIC). TIFF·PSD 같은 드문 형식은 "이 사진은 보낼 수 없어요"
+    - 모두에게서 지운 사진을 상대가 아직 받지 않았으면, 상대 앱이 지우기 신호를 받을 때 서버의 암호화된 사진도 지움. 상대 앱이 그때까지 열리지 않으면 서버 만료(보낸 때 + 방 시간)까지 남음(받는 사람만 받을 수 있는 암호문)
+    - 보내지 못한 사진을 방 시간을 바꾼 뒤 다시 보내면, 바뀐 시간이 아니라 처음 보낸 때의 시간으로 사라짐(서버의 사진과 같은 때 사라지게 — S7 넓은 검정 8번)
+    - 사진 보기 화면(화면 7) 위 이름: 받은 사진은 상대 이름, **내가 보낸 사진은 이름 칸을 비움**(상대 이름이 보이면 상대가 보낸 것처럼 읽혀서. 디자인에는 받은 사진만 있음) — "나"/"You" 로 쓸지 정해 주세요
+    - 넓은 색 영역(아이폰 기본 Display P3) 사진은 색 정보(ICC)를 지우고 보내므로 받는 쪽에서 색이 조금 옅어 보일 수 있음(위치·기기 정보를 확실히 지우는 쪽을 택함)
+    - 고른 뒤 사진을 다듬는 몇 초 동안 화면에 표시가 없음(디자인에 없는 로딩 표시는 넣지 않음)
+    - 받는 쪽은 사진이 정말 작은 JPEG(메타의 가로·세로와 같음, 최대 4,000)인지 확인하고 아니면 회색 상자(받을 수 없음). 보기 화면은 화면 크기 × 2 까지만 풀어서 보여 줌(아주 크게 확대하면 조금 흐릴 수 있음)
   - 시간 바꾸기(S8, 자세히는 `docs/stages/S8.md`):
     - 시트 여는 곳: 방 머리 오른쪽 링(누르는 영역 48). 상대가 서버에서 사라진 방에서는 열리지 않음
     - 시트를 열면 아무 칸도 골라져 있지 않음(지금 시간 칸은 아래 "지금"/"Current", 누를 수 없음) → 칸을 골라야 "변경 요청 보내기" 버튼이 켜짐
@@ -151,4 +165,5 @@ GitHub Actions가 결제 문제로 멈춘 동안(2026-12-21~) 로컬에서 할 �
 - ☐ PR #8(S5 친구 연결) Android/iOS 빌드 미확인: 매니페스트(앱 링크 `contactLinkHost`·miecontact·CAMERA·ML Kit 통계 통로 빼기)·`build.gradle.kts`(dart-defines 해석, 호스트 소문자 — 넓은 검정 4번)·앱 링크 경로 `android:path="/contact/i/"`(넓은 검정 5번), iOS entitlements·Info.plist·InfoPlist.strings·pbxproj 변경. CI `android-build`(합쳐진 매니페스트 검사 포함)·`ios-build` 초록인지.
 - ☐ PR #7(S9a 캡처 막기) Android/iOS 빌드 미확인. Android 빌드(android-build)는 한 번도 못 돌았고, iOS 빌드는 cbdebb5 에서 통과했으나 넓은 검정 고침(dd948f4)으로 `ScreenGuard.swift` 가 바뀌었고 S5(PR #8)와 합치며 Info.plist·pbxproj·매니페스트가 함께 바뀌어 iOS 빌드(ios-build)도 다시 확인 필요.
 - ☐ PR #15(S11a 설정·안전) Android/iOS 빌드 미확인 — 네이티브 파일은 바꾸지 않았지만 새 플러그인 `url_launcher` 6.3.3·`package_info_plus` 10.2.2 의 네이티브 코드가 빌드에 들어감. CI `android-build`·`ios-build` 초록인지.
+- ☐ PR #14(S7 사진) Android/iOS 빌드 미확인: 새 플러그인 `image_picker` 1.2.4(image_picker_android·image_picker_ios), iOS `Info.plist`·`InfoPlist.strings`(en·ko)에 `NSPhotoLibraryUsageDescription`. CI `android-build`·`ios-build` 초록인지.
 - ☐ PR #12(S10b 앱 알림) Android/iOS 빌드 미확인 — firebase-messaging BoM 35.3.0(26.0.3)·`androidx.core:core-ktx:1.16.0`, resValue(AGP 9.1 `buildFeatures.resValues`)·일부 속성이면 빌드 실패, `res/raw/keep.xml`, cct 제거 매니페스트 검사(새 CI 단계 "알림 매니페스트·자원 검사"·"가짜 Firebase 속성으로 빌드"), `PushService.kt`·`PushChannel.kt`·`MainActivity.kt`(권한 결과 넘김), `Push.swift`·`AppDelegate.swift`·`Runner.entitlements`(aps-environment)·pbxproj(Push.swift·Localizable.strings). CI `android-build`·`ios-build` 초록인지, Kotlin/Swift 경고(토큰 API deprecated 외) 없는지.

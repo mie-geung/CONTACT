@@ -191,6 +191,10 @@ class Bootstrap {
       // 5. 칸 열쇠와 DB 맞추기 → 6. 첫 sweep → 다음 만료 타이머.
       await e.reconcileKeys();
       await e.sweep();
+      // 어느 메시지도 가리키지 않는 사진 파일(쓰다 꺼짐) 지우기(S7). 실패해도 시작은 계속.
+      try {
+        await s.fileTrash.removeUnreferencedMedia();
+      } catch (_) {}
       await e.scheduleNext();
 
       final keeper = HighWaterKeeper(clock, s.settings);

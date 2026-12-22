@@ -1,4 +1,6 @@
 // 앱 시작점.
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
@@ -29,6 +31,10 @@ void main() {
   // 세로만 허용한다. iPad 는 화면 나누기(멀티태스킹) 때문에 OS 가 이 요청을 무시할 수 있다.
   SystemChrome.setPreferredOrientations(appOrientations);
 
+  // 사진 고르기(S7)가 지난번에 남긴 임시 파일을 지운다(최선 노력, 기다리지 않음).
+  final plugins = PairingPlugins.platform();
+  unawaited(plugins.photos?.cleanTemp());
+
   const deviceClock = SystemClock();
   final controller = productionController(deviceClock);
 
@@ -37,7 +43,7 @@ void main() {
     ContactApp(
       controller: controller,
       clock: deviceClock,
-      plugins: PairingPlugins.platform(),
+      plugins: plugins,
       screenGuard: MethodChannelScreenGuard(),
     ),
   );

@@ -10,6 +10,8 @@ import 'package:contact/src/crypto/card.dart';
 import 'package:contact/src/crypto/identity.dart';
 import 'package:contact/src/crypto/primitives.dart';
 import 'package:contact/src/features/pairing/pairing_scope.dart';
+import 'package:contact/src/features/photo/photo_picker.dart';
+import 'package:contact/src/features/photo/photo_service.dart';
 import 'package:contact/src/features/room/chat_service.dart';
 import 'package:contact/src/features/safety/safety_service.dart';
 import 'package:contact/src/features/pairing/pairing_service.dart';
@@ -95,6 +97,10 @@ class FakeBackend implements PairingBackend {
   /// 안전·설정(S11a). 시험이 넣으면 대화 목록 톱니·방 머리 메뉴가 생긴다.
   @override
   SafetyService? safety;
+
+  /// 사진(S7). 없으면 방 화면이 + 버튼을 숨긴다.
+  @override
+  PhotoService? photos;
 
   @override
   Future<String> myName() async => name;
@@ -225,8 +231,15 @@ class FakePlugins {
   final FakeShare share = FakeShare();
   final FakeLinks links;
 
-  PairingPlugins get plugins =>
-      PairingPlugins(scanner: scanner, share: share, links: links);
+  /// 사진 고르기(S7). 없으면 방 화면이 + 버튼을 숨긴다.
+  PhotoPicker? photos;
+
+  PairingPlugins get plugins => PairingPlugins(
+    scanner: scanner,
+    share: share,
+    links: links,
+    photos: photos,
+  );
 }
 
 /// 화면 하나를 친구 연결 기능과 함께 띄운다(Navigator 바깥에 PairingScope).

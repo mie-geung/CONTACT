@@ -26,6 +26,10 @@ dependencies:
   flutter_secure_storage: ^11.2.0
   # 서버와 HTTPS 로 이야기하기(S4, lib/src/net/api_client.dart). 리디렉트를 따라가지 않고 본문 크기를 직접 제한한다.
   http: ^1.7.0
+  # 사진 다시 인코드(순수 Dart, S7): 방향 굽기·EXIF·ICC 비우기·긴 변 2000·JPEG 80(features/photo/photo_prepare.dart).
+  image: ^4.13.1
+  # 사진 고르기(S7, features/photo/photo_picker.dart 뒤). iOS PHPicker·Android 사진 선택기라 권한 창이 없다.
+  image_picker: ^1.2.4
   intl: ^0.20.2
   # `@visibleForTesting` 표시(테스트 전용 함수를 앱 코드가 쓰면 분석기가 막음, S2 고침).
   # Flutter SDK 가 이미 쓰는 패키지라 새 코드가 들어오지 않는다.

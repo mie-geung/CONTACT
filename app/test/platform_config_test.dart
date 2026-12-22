@@ -104,6 +104,8 @@ void main() {
     expect(_plistArray(plist, 'CFBundleURLSchemes'), ['miecontact']);
     expect(plist, contains('<key>FlutterDeepLinkingEnabled</key>\n\t<false/>'));
     expect(plist, contains('<key>NSCameraUsageDescription</key>'));
+    // S7: 사진 고르기(PHPicker 라 실제 요청은 없지만 심사 대비).
+    expect(plist, contains('<key>NSPhotoLibraryUsageDescription</key>'));
     final ent = File('ios/Runner/Runner.entitlements').readAsStringSync();
     expect(_plistArray(ent, 'com.apple.developer.associated-domains'), [
       r'applinks:$(CONTACT_LINK_HOST)',
@@ -128,6 +130,10 @@ void main() {
     for (final lang in ['en', 'ko']) {
       final f = File('ios/Runner/$lang.lproj/InfoPlist.strings');
       expect(f.readAsStringSync(), contains('"NSCameraUsageDescription" = "'));
+      expect(
+        f.readAsStringSync(),
+        contains('"NSPhotoLibraryUsageDescription" = "'),
+      );
       expect(proj, contains('path = $lang.lproj/InfoPlist.strings;'));
     }
   });

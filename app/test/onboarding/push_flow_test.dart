@@ -9,6 +9,7 @@ import 'package:contact/src/crypto/primitives.dart';
 import 'package:contact/src/data/repos/identity_repo.dart';
 import 'package:contact/src/data/repos/settings_repo.dart';
 import 'package:contact/src/features/pairing/pairing_service.dart';
+import 'package:contact/src/features/photo/photo_service.dart';
 import 'package:contact/src/features/room/chat_service.dart';
 import 'package:contact/src/features/safety/safety_service.dart';
 import 'package:contact/src/net/fake_api_client.dart';
@@ -49,6 +50,9 @@ class _Backend implements PairingBackend {
 
   @override
   SafetyService? get safety => null;
+
+  @override
+  PhotoService? get photos => null;
 
   @override
   void setForeground(bool foreground) {}
