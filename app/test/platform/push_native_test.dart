@@ -15,7 +15,7 @@ String _code(String source) => source
     .map((l) => l.replaceFirst(RegExp(r'//.*$'), ''))
     .join('\n');
 
-const _kt = 'android/app/src/main/kotlin/app/mie/contact';
+const _kt = 'android/app/src/main/kotlin/app/mie/connect';
 
 void main() {
   test('channel_and_method_names_match_dart', () {
@@ -109,7 +109,7 @@ void main() {
   test('android_delete_token_also_deletes_firebase_installation', () {
     // S12 넓은 검정 10번: 모두 지우기는 FCM 토큰을 지운 뒤 Firebase 설치 ID 도 지우고, 그 뒤에야 답한다.
     final kt = _read(
-      'android/app/src/main/kotlin/app/mie/contact/PushChannel.kt',
+      'android/app/src/main/kotlin/app/mie/connect/PushChannel.kt',
     );
     final del = kt.indexOf('messaging.deleteToken()');
     final inst = kt.indexOf('deleteInstallation {', del);

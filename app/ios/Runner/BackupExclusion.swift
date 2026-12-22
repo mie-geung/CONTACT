@@ -9,7 +9,7 @@ import Foundation
 
 enum BackupExclusion {
   /// Dart 의 MethodChannelBackupExclusion.channel 과 같은 이름.
-  static let channelName = "app.mie.contact/backup_exclusion"
+  static let channelName = "app.mie.connect/backup_exclusion"
 
   static func register(with messenger: FlutterBinaryMessenger) {
     let channel = FlutterMethodChannel(name: channelName, binaryMessenger: messenger)

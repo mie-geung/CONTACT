@@ -17,7 +17,7 @@ S12(출시 준비)에서 다시 묶었다 — 단계별로 흩어져 있던 (제
 ### 1.1 꼭 정해야 하는 것 (물음)
 정하기 전까지는 괄호 안의 지금 상태로 둔다. 답은 번호로 알려 주면 된다.
 
-1. ☐ **앱 이름**(지금 CONTACT 가칭). 정하면 `docs/release.md` 9절의 곳을 바꾼다. 번들 ID `app.mie.contact` 는 그대로.
+1. ☑ **앱 이름**: **CONNECT**, 스토어 이름 "CONNECT: Make it easy", 홈 화면 이름 "CONNECT", 번들 ID `app.mie.connect`(사용자 결정 2026-12-22). 바꾼 곳·그대로 둔 내부 식별자는 `docs/release.md` 9절.
 2. ☐ **지원·신고 메일 주소**. 릴리스 빌드에 `--dart-define=CONTACT_SUPPORT_EMAIL=<주소>`(없으면 이제 **빌드가 실패**함, S12)와 웹 `web/contact/privacy.html`·`support.html` 의 `support@example.com` 자리에 넣는다. 공개 저장소에 올라가도 괜찮은 주소로.
 3. ☐ **웹 페이지 호스팅**: B. 라즈베리파이 서버가 `-web-dir` 로 직접(지금 기본, 웹 주소 = 서버 도메인) / A. GitHub Pages(`<사용자>.github.io/contact`, 서버가 꺼져도 안내가 보임 — 사용자 사이트 저장소에 복사, `web/README.md` A). 경로는 어느 쪽이든 `/contact` 고정.
 4. ☐ **봉투 크기 칸 누출을 받아들일지**(출시 전에 정해야 함 — 출시 뒤 바꾸면 옛 앱과 호환이 깨짐): 지금은 패딩 규칙(봉투 안쪽 256바이트 단위)을 그대로 두고 서버가 "가장 작은(329바이트) 봉투 = 새 연결이 아님"만 알 수 있는 것을 받아들임. 막으려면 짧은 글 봉투가 모두 두 배(585바이트 이상)로 커짐. 내용·보낸 사람은 어느 쪽이든 드러나지 않음.
@@ -30,8 +30,8 @@ S12(출시 준비)에서 다시 묶었다 — 단계별로 흩어져 있던 (제
 11. ☐ **차단 문구**(S11a 넓은 검정 9번): "이 사람의 메시지가 보이지 않아요. 상대에게는 알리지 않아요."(내용 없는 알림은 올 수 있음) — 이 문구로 충분한지.
 12. ☐ **iPhone 보안 칸 방식 심사 대응**(S9): 2.5.1(또는 비공개 API 이름 문자열 자동 검사)로 거절되면 `app/ios/Runner/Info.plist` 의 `ContactSecureLayer` 를 false 로 바꿔 다시 낼지(캡처 알림·녹화 가림·앱 전환 가림은 남음).
 13. ☐ **Android ML Kit 사용 통계**(S5): 4절 확인 결과에 따라 처리방침·Play 데이터 보안에 "앱 상호작용·진단(Google ML Kit)"을 적을지. 안 보여도 안전하게 적어 둘지.
-14. ☐ **처리방침·지원 페이지 최종 문구**(`web/contact/privacy.html`·`support.html`, 지금 "(초안)"): 신고 절의 "신고를 받는 담당자는 보낸 사람의 메일 주소를 봐요. 메일로 보낸 글은 CONTACT에서 시간이 지나도 메일(보낸 편지함)에는 남아요." 포함. 확정하면 "(초안)" 표시를 뗀다.
-15. ☐ **앱 아이콘**(S12): 디자인에 없어 지금은 Flutter 기본 아이콘. 1024×1024 그림 준비 — (제안) 흰 바탕에 CONTACT 밑줄 로고 축소형. 바꾸는 법은 `docs/release.md` 8절.
+14. ☐ **처리방침·지원 페이지 최종 문구**(`web/contact/privacy.html`·`support.html`, 지금 "(초안)"): 신고 절의 "신고를 받는 담당자는 보낸 사람의 메일 주소를 봐요. 메일로 보낸 글은 CONNECT에서 시간이 지나도 메일(보낸 편지함)에는 남아요." 포함. 확정하면 "(초안)" 표시를 뗀다.
+15. ☐ **앱 아이콘**(S12): 디자인에 없어 지금은 Flutter 기본 아이콘. 1024×1024 그림 준비 — (제안) 흰 바탕에 CONNECT 밑줄 로고 축소형. 바꾸는 법은 `docs/release.md` 8절.
 16. ☐ **오픈소스 라이선스 화면**(S12 보안 점검 8번, 제안): 앱 안에 라이선스를 볼 곳이 없다. 설정 "도움" 묶음에 "Open-source licenses"/"오픈소스 라이선스" 한 행(Flutter 기본 화면)을 넣을지(BSD·MIT 계열 패키지의 고지 조건 때문에 넣는 것을 권함).
 17. ☐ **스토어 글·개인정보 라벨**(S12): 스토어 글은 "서버는 누가 보냈는지 **남기지 않는다**"까지만 말한다(서버를 고친 운영자·Cloudflare 는 IP·시각으로 짐작할 수 있음 — `docs/THREAT_MODEL.md` 3절, S12 넓은 검정 3번). 처리방침의 같은 (초안) 문장(Cloudflare·알림 시각·Firebase 설치 ID·`next_seq` 뜻)도 14번과 함께 확인. `docs/release.md` 6절(영어 기본 + 한국어 초안)·7절(App Store "Identifiers — App Functionality, 연결 안 됨"·Play "기기 ID — 앱 기능" 제안) 확인. 스크린샷은 캡처 막기 때문에 Figma v2 시안 이미지를 쓸지(제안).
 18. ☐ **수출 규정(암호 사용) 답**(S12 넓은 검정 2번 — 정하기 전에는 TestFlight·심사로 넘어가지 않음): 앱은 공개 표준 알고리즘(X25519·Ed25519·XChaCha20-Poly1305·HKDF·HMAC-SHA256)으로 자체 종단간 암호를 쓴다. App Store Connect 의 "암호를 쓰는가 / 면제 대상인가" 질문에 어떻게 답할지, 연간 보고·국가별 신고 같은 서류가 필요한지를 정한다(필요하면 전문가 확인). 자세한 사실과 Apple 문서는 `docs/release.md` 4.1절. 답을 정하면 `Info.plist` 에 `ITSAppUsesNonExemptEncryption` 을 그 답대로 넣어 빌드마다 묻지 않게 할 수 있다 — **지금은 답을 몰래 고르지 않으려고 넣지 않았다**.
@@ -62,8 +62,8 @@ Figma 에 없는 작은 화면·문구는 v2 스타일로 만들고 (제안)으�
 ## 2. 계정·열쇠 준비
 값은 내 컴퓨터·라즈베리파이·비밀번호 관리자에만 둔다(저장소·메신저 금지). 순서는 `docs/release.md`.
 - ☐ **도메인** 하나와 **Cloudflare** 계정(Tunnel). 서버 주소 예: `https://contact.<도메인>`.
-- ☐ **Apple Developer**(유료 — Push 때문에 무료 팀은 서명 실패): 번들 ID `app.mie.contact` 등록, Associated Domains·Push Notifications 켜기, **APNs 키(.p8)**·Key ID·Team ID(키 환경을 고르게 되어 있으면 Sandbox & Production 둘 다). `docs/release.md` 4·5절.
-- ☐ **Firebase** 프로젝트(Analytics 끔) + Android 앱 `app.mie.contact` → 네 값을 `~/.gradle/gradle.properties` 에(`contactFirebaseAppId`·`contactFirebaseApiKey`·`contactFirebaseProjectId`·`contactFirebaseSenderId` — JSON 안의 자리는 `docs/release.md` 5절, 넷 중 일부만 넣으면 빌드가 일부러 실패), **FCM 서비스 계정 JSON**(라즈베리파이로).
+- ☐ **Apple Developer**(유료 — Push 때문에 무료 팀은 서명 실패): 번들 ID `app.mie.connect` 등록, Associated Domains·Push Notifications 켜기, **APNs 키(.p8)**·Key ID·Team ID(키 환경을 고르게 되어 있으면 Sandbox & Production 둘 다). `docs/release.md` 4·5절.
+- ☐ **Firebase** 프로젝트(Analytics 끔) + Android 앱 `app.mie.connect` → 네 값을 `~/.gradle/gradle.properties` 에(`contactFirebaseAppId`·`contactFirebaseApiKey`·`contactFirebaseProjectId`·`contactFirebaseSenderId` — JSON 안의 자리는 `docs/release.md` 5절, 넷 중 일부만 넣으면 빌드가 일부러 실패), **FCM 서비스 계정 JSON**(라즈베리파이로).
 - ☐ **Google Play Console** 등록, **업로드 키**(`app/android/key.properties`, 저장소 밖 키 파일 — `docs/release.md` 3절), Play 앱 서명.
 - ☐ GitHub 브랜치 보호: main 에 `ci-ok` 필수 검사 걸기.
 - ☐ (선택, S12 넓은 검정 14번) CI 의 남이 만든 동작은 커밋 SHA 로 고정했다. 새 판을 자동으로 알려 주는 Dependabot(`.github/dependabot.yml`, github-actions)을 켤지 — 켜면 GitHub 가 판 올리기 PR 을 스스로 연다.

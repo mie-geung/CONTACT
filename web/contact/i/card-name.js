@@ -108,13 +108,13 @@ export function cardFromHash(hash) {
 }
 
 /**
- * "앱 열기" 주소. Android 는 intent 주소로 우리 앱(app.mie.contact)에만 넘긴다(PROTOCOL 5.2).
+ * "앱 열기" 주소. Android 는 intent 주소로 우리 앱(app.mie.connect)에만 넘긴다(PROTOCOL 5.2).
  * [encoded] 가 b64u 검사를 통과하지 못하면 null(버튼을 숨김).
  */
 export function appOpenHref(encoded, isAndroid) {
   if (!isB64u(encoded)) return null;
   return isAndroid
-    ? `intent://i?c=${encoded}#Intent;scheme=miecontact;package=app.mie.contact;end`
+    ? `intent://i?c=${encoded}#Intent;scheme=miecontact;package=app.mie.connect;end`
     : `miecontact://i?c=${encoded}`;
 }
 

@@ -13,7 +13,7 @@ import 'onboarding/fakes.dart';
 
 void main() {
   for (final locale in const [Locale('en'), Locale('ko')]) {
-    testWidgets('시작 화면: CONTACT 와 Make talk easy (${locale.languageCode})', (
+    testWidgets('시작 화면: CONNECT 와 Make talk easy (${locale.languageCode})', (
       tester,
     ) async {
       final clock = FakeClock(DateTime.utc(2026, 1, 1));
@@ -26,7 +26,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.byType(SplashScreen), findsOneWidget);
-      expect(find.text('CONTACT'), findsOneWidget);
+      expect(find.text('CONNECT'), findsOneWidget);
       expect(find.text('Make talk easy'), findsOneWidget);
       // 로고 밑줄은 로고 글자 바로 아래에 있다.
       final logo = tester.getRect(find.byKey(const Key('splash.logo')));

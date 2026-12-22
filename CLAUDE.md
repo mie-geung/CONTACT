@@ -1,7 +1,7 @@
-# CONTACT 저장소 규칙 (사람과 AI 작업자 공통)
+# CONNECT(저장소 이름 CONTACT) 저장소 규칙 (사람과 AI 작업자 공통)
 
-- 이 앱은 MIE(Make It Easy) 브랜드의 시간 제한 메시지 앱 CONTACT(가칭)다. 계획: `docs/PLAN.md`, 프로토콜(구현 기준): `docs/PROTOCOL.md`, 단계 명세: `docs/stages/Sn.md`, 진행 방식: `docs/PROCESS.md`, 사용자 할 일: `docs/USER_TODO.md`.
-- 구조: `app/`(Flutter, app.mie.contact, android·ios만), `server/`(Go + SQLite 우체통 서버, go.mod의 toolchain go1.27.5 — `GOTOOLCHAIN=local` 금지), `web/`(정적 페이지: GitHub Pages 또는 서버 `-web-dir`로 제공).
+- 이 앱은 MIE(Make It Easy) 브랜드의 시간 제한 메시지 앱 CONNECT다(2026-12-22 사용자 결정, 스토어 이름 "CONNECT: Make it easy", 옛 가칭 CONTACT). 저장소·Dart 패키지·암호 라벨 같은 내부 식별자는 CONTACT를 유지한다(`docs/PLAN.md` 0.1절). 계획: `docs/PLAN.md`, 프로토콜(구현 기준): `docs/PROTOCOL.md`, 단계 명세: `docs/stages/Sn.md`, 진행 방식: `docs/PROCESS.md`, 사용자 할 일: `docs/USER_TODO.md`.
+- 구조: `app/`(Flutter, app.mie.connect, android·ios만), `server/`(Go + SQLite 우체통 서버, go.mod의 toolchain go1.27.5 — `GOTOOLCHAIN=local` 금지), `web/`(정적 페이지: GitHub Pages 또는 서버 `-web-dir`로 제공).
 - 주석·문서·커밋 메시지는 한국어로, 개발을 모르는 사람도 이해하게 쓴다. 화면 글자는 `app/lib/src/l10n/app_en.arb`(기본)·`app_ko.arb`에만 둔다. 예외: OS가 직접 띄우는 글자(알림 문구, 권한 요청 문구 — Android `strings.xml`, iOS `Localizable.strings`·`InfoPlist.strings`).
 - 약속: 정한 시간이 지나면 앱·서버·알림·파일 어디에도 흔적이 없어야 한다. 서버는 이름·전화번호·연락 관계·접속 로그를 저장하지 않는다. 내용·열쇠를 로그에 찍지 않는다.
 - 암호 원시 연산을 직접 구현하지 않는다(`cryptography` 패키지, Go 표준·x/crypto만).

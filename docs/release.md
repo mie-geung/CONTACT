@@ -1,11 +1,11 @@
 # 출시 안내 (S12)
 
 사용자가 직접 하는 출시 순서다. 저장소는 **공개**이므로 여기와 저장소 어디에도 실제 열쇠·비밀번호·메일 주소·ID 를 적지 않는다.
-아래의 `<…>` 는 모두 자리표시자다. 앱 이름은 아직 **CONTACT(가칭)** — 이름이 정해지면 9절 목록을 함께 바꾼다.
+아래의 `<…>` 는 모두 자리표시자다. 앱 이름은 **CONNECT**(스토어 이름 "CONNECT: Make it easy", 홈 화면 이름 "CONNECT", 번들 ID `app.mie.connect` — 사용자 결정 2026-12-22). 내부 식별자는 CONTACT 를 그대로 쓴다(9절).
 
 ## 1. 판 올리기
 
-- 판은 `app/pubspec.yaml` 의 `version: 1.0.0+1` 한 줄이다. `+` 앞(1.0.0)은 사람이 보는 판(설정 화면 맨 아래 "CONTACT 1.0.0 · geung"), 뒤(1)는 스토어가 보는 빌드 번호다.
+- 판은 `app/pubspec.yaml` 의 `version: 1.0.0+1` 한 줄이다. `+` 앞(1.0.0)은 사람이 보는 판(설정 화면 맨 아래 "CONNECT 1.0.0 · geung"), 뒤(1)는 스토어가 보는 빌드 번호다.
 - 스토어에 올릴 때마다 **빌드 번호를 1씩 올린다**(같은 번호는 다시 못 올림). 기능이 바뀌면 판도 올린다(예: 1.0.1+2).
 - 서버는 따로 판 번호가 없다. 빌드 시각(`-X main.buildTime=…`, `server/deploy/README.md` 1절)이 그 역할을 한다.
 
@@ -54,7 +54,7 @@ iOS 는 `app/ios/Flutter/ContactLinks.xcconfig` 의 `CONTACT_LINK_HOST` 도 웹 
 
 ## 4. iOS 아카이브·TestFlight
 
-1. Apple Developer(유료 계정 — Push 때문에 무료 팀은 서명 실패): Identifiers 에서 `app.mie.contact` 등록, **Push Notifications**·**Associated Domains** 켜기.
+1. Apple Developer(유료 계정 — Push 때문에 무료 팀은 서명 실패): Identifiers 에서 `app.mie.connect` 등록, **Push Notifications**·**Associated Domains** 켜기.
 2. Xcode 로 `app/ios/Runner.xcworkspace` 열기 → Runner 타깃 → Signing & Capabilities → 내 팀 선택(자동 서명). Xcode 가 `project.pbxproj` 에 넣는 `DEVELOPMENT_TEAM` 줄은 커밋하지 않는다(`git diff` 로 보고 되돌린다). **팀 ID 는 비밀이 아니다**(앱 서명과 5번의 AASA 파일로 누구나 볼 수 있음). 커밋하지 않는 까닭은 다른 사람(CI 포함)의 빌드가 내 팀으로 서명하려다 실패하지 않게 하기 위해서다.
 3. `flutter build ipa --release …`(2절) → `app/build/ios/ipa/` → Transporter 앱 또는 Xcode Organizer 로 App Store Connect 에 올림.
 4. App Store Connect: 앱 만들기(기본 언어 영어(미국), 한국어 현지화 추가) → TestFlight 내부 시험 → 실기기 점검표(`docs/device_checklist.md`) → 심사 제출.
@@ -74,7 +74,7 @@ App Store Connect 는 빌드를 올릴 때마다 "이 앱이 암호를 쓰는가
 ## 5. 알림 설정 (Firebase·APNs) — 자리표시자만
 
 **Android (FCM)**
-1. Firebase 콘솔에서 프로젝트 만들기(Google Analytics **끔**) → Android 앱 `app.mie.contact` 추가.
+1. Firebase 콘솔에서 프로젝트 만들기(Google Analytics **끔**) → Android 앱 `app.mie.connect` 추가.
 2. 내려받은 `google-services.json` 은 저장소에 넣지 않는다. 그 안의 네 값을 `~/.gradle/gradle.properties` 에 옮긴다:
 
    ```properties
@@ -88,14 +88,14 @@ App Store Connect 는 빌드를 올릴 때마다 "이 앱이 암호를 쓰는가
 
 **iOS (APNs)**
 1. Certificates, Identifiers & Profiles → Keys → 새 키, Apple Push Notifications service 체크(환경을 고르게 되어 있으면 Sandbox & Production).
-2. `.p8` 파일·Key ID(10자)·Team ID(10자) → 라즈베리파이 `/etc/contact/secrets/apns.p8` + `config.json` 의 `apns_key_id`·`apns_team_id`·`apns_topic: "app.mie.contact"`.
+2. `.p8` 파일·Key ID(10자)·Team ID(10자) → 라즈베리파이 `/etc/contact/secrets/apns.p8` + `config.json` 의 `apns_key_id`·`apns_team_id`·`apns_topic: "app.mie.connect"`.
 3. `.p8` 은 한 번만 내려받을 수 있다. 비밀번호 관리자에 보관.
 
 서버 로그 `알림: APNs 켬, FCM 켬` 을 확인하고 점검표 9절로 실제 알림을 본다.
 
-## 6. 스토어 글 (영어 기본 + 한국어) — 초안, 앱 이름은 가칭
+## 6. 스토어 글 (영어 기본 + 한국어) — 초안
 
-**이름**: CONTACT · **부제(iOS, 30자)**: `Messages that disappear` / `사라지는 1:1 메시지`
+**스토어 이름(30자 이하)**: `CONNECT: Make it easy`(21자, 영어·한국어 같음) · **홈 화면 이름**: `CONNECT` · **부제(iOS, 30자)**: `Messages that disappear` / `사라지는 1:1 메시지`
 
 **짧은 설명(Play, 80자)**
 - en: `1:1 messages and photos that disappear on time. No account, no phone number.`
@@ -103,7 +103,7 @@ App Store Connect 는 빌드를 올릴 때마다 "이 앱이 암호를 쓰는가
 
 **긴 설명 (en)**
 ```
-CONTACT is a calm 1:1 messenger where every message has an end.
+CONNECT is a calm 1:1 messenger where every message has an end.
 
 • Messages and photos disappear after the chat's time — 1 hour, 24 hours or 7 days — even if unread.
 • No sign-up, no phone number, no email. Just a name. Your identity is a key made on your phone.
@@ -120,7 +120,7 @@ Another camera can always photograph a screen; please only share what you're com
 
 **긴 설명 (ko)**
 ```
-CONTACT는 모든 메시지에 끝이 있는 조용한 1:1 메신저예요.
+CONNECT는 모든 메시지에 끝이 있는 조용한 1:1 메신저예요.
 
 • 메시지와 사진은 대화방의 시간(1시간·24시간·7일)이 지나면 사라져요. 읽지 않았어도요.
 • 가입·전화번호·이메일이 없어요. 이름 하나면 돼요. 휴대폰 안에서 만든 열쇠가 나예요.
@@ -168,6 +168,12 @@ dart run flutter_launcher_icons
 
 알림 작은 아이콘(`res/drawable/ic_stat_message.xml`)은 따로이며 그대로 둔다. 시작 화면(스플래시)은 이미 흰 바탕이다.
 
-## 9. 앱 이름이 정해지면 바꿀 곳
+## 9. 앱 이름 (정해짐: CONNECT)
 
-`app/ios/Runner/Info.plist`(`CFBundleDisplayName`), `app/android/app/src/main/AndroidManifest.xml`(`android:label`), `app/lib/src/l10n/app_en.arb`·`app_ko.arb` 의 CONTACT 가 든 문구, iOS `InfoPlist.strings`·Android `strings.xml` 의 권한·알림 문구, `web/contact/*.html`, 6절 스토어 글. 번들 ID `app.mie.contact` 는 **바꾸지 않는다**(바꾸면 다른 앱이 됨).
+사용자 결정(2026-12-22): 앱 이름 **CONNECT**, 스토어 이름 **"CONNECT: Make it easy"**(같은 이름 "Connect …" 앱이 이미 있어 뒤 글을 붙임), 홈 화면 이름 **CONNECT**, 번들 ID **`app.mie.connect`**(MIE 규칙 app.mie.<앱>, 아직 어디에도 등록 전이라 바꿈).
+
+이름이 보이는 곳(모두 CONNECT 로 바꿈): `app/ios/Runner/Info.plist`(`CFBundleDisplayName`·`CFBundleName`), `app/android/app/src/main/AndroidManifest.xml`(`android:label`), `app/lib/src/l10n/app_en.arb`·`app_ko.arb`(시작 화면 로고·설정 맨 아래·잠금·신고 문구 등), iOS `InfoPlist.strings`(Face ID 문구), `web/contact/*.html`(제목·로고·본문), 6절 스토어 글.
+
+번들 ID 가 든 곳(모두 `app.mie.connect`): Android `applicationId`·`namespace`·Kotlin 폴더(`kotlin/app/mie/connect`), iOS `PRODUCT_BUNDLE_IDENTIFIER`, 메서드 채널 이름(`app.mie.connect/push` 등 — Dart·Kotlin·Swift 양쪽 같게), 웹 `.well-known` 두 파일, 서버 `apns_topic` 권장값, CI 검사. **출시한 뒤에는 번들 ID 를 바꾸지 않는다**(바꾸면 다른 앱이 됨).
+
+**내부 식별자는 CONTACT 유지**(화면에 보이지 않고, 바꾸면 위험만 늘어서): 암호 라벨(`CONTACT-v1 …`)·HTTP 헤더(`X-Contact-…`)·웹 주소 경로(`/contact/…`)·앱 전용 주소(`miecontact://`)·빌드 설정 이름(`CONTACT_SERVER` 등)·Dart 패키지 이름(`contact`)·DB·비밀 보관 키 이름·서버 프로그램·서비스 이름(`contact-server`)·저장소·Drive 이름. 까닭은 `docs/PLAN.md` "이름과 내부 식별자".

@@ -261,14 +261,14 @@ void main() {
       ),
     );
     await _flush(tester);
-    expect(find.text('CONTACT'), findsOneWidget);
+    expect(find.text('CONNECT'), findsOneWidget);
     guard.setCaptured(true);
     await _flush(tester);
     expect(find.byKey(_cover), findsOneWidget);
-    expect(find.text('CONTACT'), findsNothing);
+    expect(find.text('CONNECT'), findsNothing);
     guard.setCaptured(false);
     await _flush(tester);
-    expect(find.text('CONTACT'), findsOneWidget);
+    expect(find.text('CONNECT'), findsOneWidget);
     gate.complete();
     await Harness.settle(tester);
   });

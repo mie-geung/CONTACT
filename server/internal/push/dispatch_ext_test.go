@@ -83,7 +83,7 @@ func newExtRig(t *testing.T, hold <-chan struct{}) *extRig {
 		st.toks[string(dev(byte(i)))] = extTok
 	}
 	svc, err := push.NewWithAPNsForTest(push.Options{
-		Settings: push.Settings{APNSKeyPath: keyPath, APNSKeyID: "ABCDE12345", APNSTeamID: "TEAM123456", APNSTopic: "app.mie.contact"},
+		Settings: push.Settings{APNSKeyPath: keyPath, APNSKeyID: "ABCDE12345", APNSTeamID: "TEAM123456", APNSTopic: "app.mie.connect"},
 		Store:    st, Clock: r.clk,
 	}, apns.URL, roots)
 	if err != nil {

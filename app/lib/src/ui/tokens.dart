@@ -33,7 +33,7 @@ abstract final class AppColors {
 
 /// 글자 모양. 글꼴은 테마에서 Inter 로 정한다.
 abstract final class AppText {
-  /// 시작 화면 "CONTACT" 로고 (제안: 표에 없어 스크린샷 비율로 정함).
+  /// 시작 화면 "CONNECT" 로고 (제안: 표에 없어 스크린샷 비율로 정함).
   static const TextStyle logo = TextStyle(
     fontSize: 32,
     fontWeight: FontWeight.w700,

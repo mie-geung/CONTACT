@@ -1,4 +1,4 @@
-package app.mie.contact
+package app.mie.connect
 
 import android.Manifest
 import android.app.Activity
@@ -42,7 +42,7 @@ import io.flutter.plugin.common.MethodChannel
 class PushChannel(private val activity: Activity) : MethodChannel.MethodCallHandler {
     companion object {
         /// Dart 의 MethodChannelPush.channelName 과 같아야 한다.
-        const val CHANNEL_NAME = "app.mie.contact/push"
+        const val CHANNEL_NAME = "app.mie.connect/push"
 
         /// 알림 권한 요청 번호(MainActivity.onRequestPermissionsResult 에서 이 번호만 받는다).
         const val PERMISSION_REQUEST_CODE = 4610

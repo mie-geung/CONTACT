@@ -120,7 +120,7 @@ tasks.matching { it.name == "preReleaseBuild" }.configureEach {
 }
 
 android {
-    namespace = "app.mie.contact"
+    namespace = "app.mie.connect"
     compileSdk = flutter.compileSdkVersion
     ndkVersion = flutter.ndkVersion
 
@@ -136,7 +136,7 @@ android {
 
     defaultConfig {
         // 스토어에 올라가는 앱 ID (iOS 번들 ID와 같음).
-        applicationId = "app.mie.contact"
+        applicationId = "app.mie.connect"
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
         // Android 7.0(API 24) 이상.

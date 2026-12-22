@@ -63,10 +63,10 @@ class MethodChannelScreenGuard implements ScreenGuard {
       _messengerOverride = messenger;
 
   /// 메서드 채널 이름(ScreenGuard.swift 와 같아야 함).
-  static const String methodChannelName = 'app.mie.contact/screen_guard';
+  static const String methodChannelName = 'app.mie.connect/screen_guard';
 
   /// 이벤트 채널 이름(ScreenGuard.swift 와 같아야 함).
-  static const String eventChannelName = 'app.mie.contact/screen_guard/events';
+  static const String eventChannelName = 'app.mie.connect/screen_guard/events';
 
   static const MethodCodec _codec = StandardMethodCodec();
 

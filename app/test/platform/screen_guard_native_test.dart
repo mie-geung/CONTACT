@@ -17,7 +17,7 @@ String _code(String source) => source
 void main() {
   test('android_flag_secure_before_super_onCreate', () {
     final kt = _code(
-      _read('android/app/src/main/kotlin/app/mie/contact/MainActivity.kt'),
+      _read('android/app/src/main/kotlin/app/mie/connect/MainActivity.kt'),
     );
     final flag = kt.indexOf('window.setFlags(');
     final superCall = kt.indexOf('super.onCreate(');
@@ -172,7 +172,7 @@ void main() {
     expect(activities, ['.MainActivity']);
     // 상속하는 클래스가 바뀌어도(S11 의 FlutterFragmentActivity 등) onCreate 의 setFlags 는 남아 있어야 한다.
     final kt = _code(
-      _read('android/app/src/main/kotlin/app/mie/contact/MainActivity.kt'),
+      _read('android/app/src/main/kotlin/app/mie/connect/MainActivity.kt'),
     );
     expect(
       kt,

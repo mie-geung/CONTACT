@@ -128,7 +128,7 @@ test('web_card_name_parse', () => {
 test('web_app_open_href_and_lang', () => {
   const c = b64u(cardBytes(enc('Al')));
   assert.equal(appOpenHref(c, false), `miecontact://i?c=${c}`);
-  assert.equal(appOpenHref(c, true), `intent://i?c=${c}#Intent;scheme=miecontact;package=app.mie.contact;end`);
+  assert.equal(appOpenHref(c, true), `intent://i?c=${c}#Intent;scheme=miecontact;package=app.mie.connect;end`);
   assert.equal(appOpenHref(c + '"><x', false), null);
   assert.equal(appOpenHref('', true), null);
   assert.equal(cardFromHash('#abc'), 'abc');
@@ -143,10 +143,10 @@ test('web_well_known_json_valid', () => {
   const aasa = JSON.parse(readFileSync(join(webRoot, '.well-known', 'apple-app-site-association'), 'utf8'));
   const d = aasa.applinks.details;
   assert.equal(d.length, 1);
-  assert.deepEqual(d[0].appIDs.map((s) => s.split('.').slice(1).join('.')), ['app.mie.contact']);
+  assert.deepEqual(d[0].appIDs.map((s) => s.split('.').slice(1).join('.')), ['app.mie.connect']);
   assert.deepEqual(d[0].components, [{ '/': '/contact/i/*' }]);
   const al = JSON.parse(readFileSync(join(webRoot, '.well-known', 'assetlinks.json'), 'utf8'));
-  assert.equal(al[0].target.package_name, 'app.mie.contact');
+  assert.equal(al[0].target.package_name, 'app.mie.connect');
   assert.equal(al[0].target.namespace, 'android_app');
   assert.match(al[0].target.sha256_cert_fingerprints[0], /^([0-9A-F]{2}:){31}[0-9A-F]{2}$/);
 });

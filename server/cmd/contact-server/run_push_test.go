@@ -31,7 +31,7 @@ func writePushConfig(t *testing.T, mode os.FileMode) string {
 	os.Chmod(keyPath, mode)
 	t.Setenv("CREDENTIALS_DIRECTORY", cred)
 	cfg := filepath.Join(t.TempDir(), "config.json")
-	body := `{"apns_key_path":"${CREDENTIALS_DIRECTORY}/apns.p8","apns_key_id":"ABCDE12345","apns_team_id":"TEAM123456","apns_topic":"app.mie.contact"}`
+	body := `{"apns_key_path":"${CREDENTIALS_DIRECTORY}/apns.p8","apns_key_id":"ABCDE12345","apns_team_id":"TEAM123456","apns_topic":"app.mie.connect"}`
 	if err := os.WriteFile(cfg, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}

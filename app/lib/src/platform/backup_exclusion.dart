@@ -21,7 +21,7 @@ class MethodChannelBackupExclusion implements BackupExclusion {
 
   /// 채널 이름(BackupExclusion.swift 와 같아야 함).
   static const MethodChannel channel = MethodChannel(
-    'app.mie.contact/backup_exclusion',
+    'app.mie.connect/backup_exclusion',
   );
 
   final bool _isIOS;

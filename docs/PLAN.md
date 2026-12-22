@@ -1,4 +1,4 @@
-# CONTACT (가칭) 상세 구현 계획
+# CONNECT 상세 구현 계획 (옛 가칭 CONTACT)
 
 작성: 2026-12-21 · 계획 확인(①) 반영: 2026-12-21
 근거: Drive 「CONTACT 기획서」(1UeDz07o…), 「MIE 컨셉과 기획의도」, Figma `bS8Q4qbzONJ04DAxKakau6` 'C0 디자인 v2' / 'v2 EN' / 초대 흐름 / 시간 변경 요청(작게), 저장소 `mie-geung/DAY`의 방식.
@@ -33,11 +33,23 @@ v1 범위
 v1에서 하지 않는 것: 단체방, 동영상·음성, 통화, 프로필 사진, 검색, 백업, 여러 기기, 연락처 찾기, 광고, 복사·전달·인용.
 계획 확인에서 v1에서 뺀 것 (제안): **읽음 표시**(v2 디자인에 없고, 상대가 언제 보는지 알리는 것은 "부담 없는 대화"와 맞지 않으며 정보가 새는 통로가 됨). 사용자 확인 목록에 올림.
 
+### 0.1 이름과 내부 식별자 — 내부 식별자는 CONTACT 유지
+
+- **앱 이름 (확정, 사용자 결정 2026-12-22)**: **CONNECT**. 스토어 이름 **"CONNECT: Make it easy"**(같은 이름의 "Connect …" 앱이 이미 있어 뒤 글을 붙임, 정확히 같은 이름의 앱은 없음), 홈 화면 아래 이름 **"CONNECT"**. 번들 ID·applicationId **`app.mie.connect`**(MIE 규칙 `app.mie.<앱>`, 아직 어디에도 등록 전이라 이번에 바꿈. 출시 뒤에는 바꾸지 않는다).
+- **화면에 보이는 이름은 모두 CONNECT**: 시작 화면 로고, 설정 맨 아래, 잠금·신고 문구, Android 앱 이름(`android:label`), iOS `CFBundleDisplayName`·`CFBundleName`·Face ID 문구, 웹 페이지(처리방침·지원·초대), 스토어 글. 바꾼 곳 목록은 `docs/release.md` 9절.
+- **내부 식별자는 CONTACT 유지 (제안)**: 사용자에게 보이지 않는 이름은 바꾸지 않는다. 바꿔도 사용자에게 좋은 점은 없고, 서로 맞아야 하는 값이 어긋나 연결·암호·저장이 깨질 위험만 생기기 때문이다.
+  - 암호 라벨·HKDF info·서명 문자열(`CONTACT-v1 …`, `CONTACT-v1-auth` 등)과 HTTP 헤더(`X-Contact-…`) — 앱과 서버가 바이트 하나까지 같아야 하는 약속(PROTOCOL).
+  - 웹 주소 경로(`/contact/…`, 초대 링크 `/contact/i/`)와 앱 전용 주소(`miecontact://`).
+  - 빌드 설정 이름(`CONTACT_SERVER`·`CONTACT_WEB_BASE`·`CONTACT_SUPPORT_EMAIL`·`CONTACT_LINK_HOST`, Gradle `contactFirebase…`·`contactLinkHost`), Dart 패키지 이름(`contact`), 앱 클래스 이름(`ContactApp`).
+  - 기기 DB 파일·비밀 보관 키 이름, 서버 프로그램·systemd 서비스 이름(`contact-server`), 서버 폴더(`/etc/contact` 등).
+  - 저장소(`mie-geung/CONTACT`)·Drive 문서 이름, 지난 단계 기록(`docs/stages/`, `docs/verification/`)의 옛 이름·옛 번들 ID.
+- 번들 ID 를 담은 메서드 채널 이름(`app.mie.connect/push`·`/screen_guard`·`/backup_exclusion`)은 번들 ID 와 함께 바꿨다(Dart·Kotlin·Swift 세 곳이 같아야 하며 시험이 확인).
+
 ## 1. 저장소 구조 (제안)
 
 ```
 CONTACT/
-  app/                 Flutter 앱 (app.mie.contact). 플랫폼은 android·ios만
+  app/                 Flutter 앱 (app.mie.connect). 플랫폼은 android·ios만
     lib/src/
       core/            시간(Clock), 결과 타입, 로그(내용 없는 로그만)
       crypto/          열쇠, 봉인(seal), X3DH식 시작, Double Ratchet, 봉투·카드 형식, 안전 번호
@@ -141,7 +153,7 @@ CONTACT/
 
 ### 2.9 화면 (Figma v2 기준)
 1 시작 · 2 이름 정하기 · 3 대화 목록(빈 상태·"사라진 대화" 포함) · 4 친구 연결(내 QR + "친구 QR 찍기" + "초대 링크 보내기") · 5 대화방 · 6 사진 보내기 · 7 사진 보기 · 8 시간 바꾸기 시트 · 9 요청 작은 한 줄(받은 쪽: 거절/수락, 보낸 쪽: 취소) · 10 캡처 알림 한 줄 · 11 설정 · 초대 흐름 I1(웹)~I4.
-- 설정 항목(디자인): 나(내 이름, 새 대화 기본 시간) · 안전(차단한 사람, 알림 "내용 숨김") · 도움(CONTACT 사용법, 개인정보 처리방침) · 아래 "CONTACT 1.0.0 · geung".
+- 설정 항목(디자인): 나(내 이름, 새 대화 기본 시간) · 안전(차단한 사람, 알림 "내용 숨김") · 도움(CONNECT 사용법, 개인정보 처리방침) · 아래 "CONNECT 1.0.0 · geung".
 - 시간 변경 요청은 큰 카드가 아니라 "작게" 시안의 한 줄 알약(확정).
 - 사라질 때가 가까운 말풍선은 흐려진다(디자인의 흐린 말풍선 해석, 제안: 수명의 마지막 10%에서 불투명도 100%→40%).
 - Figma에 아직 없는 작은 화면(차단 목록, 앱 잠금 화면, 상대 메뉴(안전 번호·차단·신고), 신고 고르기, 알림 설정, 사용법, 계정 지우기, 메시지 길게 눌러 "모두에게서 지우기")은 v2 스타일로 만들고 **(제안)** 으로 표시해 `docs/USER_TODO.md` 확인 목록에 올린다.
@@ -169,7 +181,7 @@ CONTACT/
 
 | 단계 | 내용 | 완료 기준 |
 |---|---|---|
-| S0 기반 | Flutter `app/`(android·ios, app.mie.contact), 언어 파일, 디자인 값·공통 위젯, Inter, 시작 화면, Go 모듈 골격(healthz), `web/` 골격, CI(경로 필터, Flutter·Go·Android·iOS 빌드) | CI 초록, 앱이 시작 화면을 띄움 |
+| S0 기반 | Flutter `app/`(android·ios, app.mie.connect), 언어 파일, 디자인 값·공통 위젯, Inter, 시작 화면, Go 모듈 골격(healthz), `web/` 골격, CI(경로 필터, Flutter·Go·Android·iOS 빌드) | CI 초록, 앱이 시작 화면을 띄움 |
 | S1 서버 | 등록·서명 인증·배달 토큰·봉투·만료 청소·요청 제한·실시간 신호·blob·초대·설정·배포 파일 (PR 2개로 나눔 — S1 계획 확인에서 결정: S1a 핵심, S1b blob·초대·ws·배포) | Go 테스트(경쟁 검사 포함), 만료·삭제·재전송·토큰 거부 테스트 |
 | S2 암호 | 열쇠 만들기·보관, 카드, X3DH식 시작, Double Ratchet, 봉인, 봉투 직렬화, 패딩, 안전 번호, RFC 시험 벡터 | 왕복·순서 뒤바뀜·건너뜀·재전송·변조 거부 테스트 |
 | S3 기기 저장과 사라지기 | DB 구조·이전, 필드 암호화, 만료 열쇠 통, Clock(되감기 막기), 만료 엔진, 첫 실행 Keychain 정리, 백업 제외 | 시각 경계 테스트, 지운 뒤 DB·파일에 흔적 없음 |

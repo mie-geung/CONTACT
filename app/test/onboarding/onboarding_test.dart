@@ -487,7 +487,7 @@ void main() {
     expect(find.byType(BootFailureScreen), findsOneWidget);
     expect(
       find.text(
-        "This version of CONTACT can't connect. Please update the app.",
+        "This version of CONNECT can't connect. Please update the app.",
       ),
       findsOneWidget,
     );

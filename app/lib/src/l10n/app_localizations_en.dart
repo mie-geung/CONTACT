@@ -9,7 +9,7 @@ class AppLocalizationsEn extends AppLocalizations {
   AppLocalizationsEn([String locale = 'en']) : super(locale);
 
   @override
-  String get appTitle => 'CONTACT';
+  String get appTitle => 'CONNECT';
 
   @override
   String get tagline => 'Make talk easy';
@@ -78,7 +78,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get configError =>
-      'This version of CONTACT can\'t connect. Please update the app.';
+      'This version of CONNECT can\'t connect. Please update the app.';
 
   @override
   String get pairTitle => 'Add a friend';
@@ -364,7 +364,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get settingsHideContent => 'Hide content';
 
   @override
-  String get settingsHowTo => 'How to use CONTACT';
+  String get settingsHowTo => 'How to use CONNECT';
 
   @override
   String get settingsPrivacy => 'Privacy Policy';
@@ -374,11 +374,11 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String settingsFooter(String version) {
-    return 'CONTACT $version · geung';
+    return 'CONNECT $version · geung';
   }
 
   @override
-  String get settingsFooterNoVersion => 'CONTACT · geung';
+  String get settingsFooterNoVersion => 'CONNECT · geung';
 
   @override
   String get pageOpenFailed => 'Couldn\'t open the page.';
@@ -474,7 +474,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get appLockUnavailable => 'Set a screen lock on your phone first.';
 
   @override
-  String get appLockTitle => 'Unlock CONTACT';
+  String get appLockTitle => 'Unlock CONNECT';
 
   @override
   String get appLockReason => 'Use your face, fingerprint or phone passcode.';
@@ -493,7 +493,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get reportNotice =>
-      'Only the messages you pick leave CONTACT, in an email you send yourself.';
+      'Only the messages you pick leave CONNECT, in an email you send yourself.';
 
   @override
   String get reportEmpty => 'There are no messages from this person to report.';
@@ -508,10 +508,10 @@ class AppLocalizationsEn extends AppLocalizations {
   String get reportTooLong => 'Too long for one email. Pick fewer messages.';
 
   @override
-  String get reportMailSubject => 'CONTACT report';
+  String get reportMailSubject => 'CONNECT report';
 
   @override
-  String get reportMailIntro => 'Messages I received in CONTACT:';
+  String get reportMailIntro => 'Messages I received in CONNECT:';
 
   @override
   String get notificationsOpenSettings => 'Open Settings';

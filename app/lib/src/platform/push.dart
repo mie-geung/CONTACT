@@ -1,7 +1,7 @@
 // 알림(푸시)의 앱(Dart) 쪽 창구(PLAN 2.8, docs/stages/S10.md S10b).
 //
-// Flutter 알림 플러그인을 쓰지 않고 네이티브 코드와 메서드 채널 "app.mie.contact/push" 로 이야기한다.
-// - Android: android/app/src/main/kotlin/app/mie/contact/PushChannel.kt (Firebase Cloud Messaging 토큰)
+// Flutter 알림 플러그인을 쓰지 않고 네이티브 코드와 메서드 채널 "app.mie.connect/push" 로 이야기한다.
+// - Android: android/app/src/main/kotlin/app/mie/connect/PushChannel.kt (Firebase Cloud Messaging 토큰)
 // - iOS: ios/Runner/Push.swift (Apple APNs 토큰, Firebase 없음)
 //
 // 메서드 여섯 개(이름은 네이티브와 같아야 함):
@@ -114,7 +114,7 @@ class MethodChannelPush implements Push {
     : _messengerOverride = messenger;
 
   /// 채널 이름(PushChannel.kt·Push.swift 와 같아야 함).
-  static const String channelName = 'app.mie.contact/push';
+  static const String channelName = 'app.mie.connect/push';
 
   final BinaryMessenger? _messengerOverride;
 

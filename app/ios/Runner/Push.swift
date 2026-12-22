@@ -36,7 +36,7 @@ final class Push: NSObject, UNUserNotificationCenterDelegate {
   static let shared = Push()
 
   /// Dart 의 MethodChannelPush.channelName 과 같아야 한다.
-  static let channelName = "app.mie.contact/push"
+  static let channelName = "app.mie.connect/push"
 
   /// 토큰 기다리는 최대 시간(초).
   static let tokenTimeout: TimeInterval = 10
