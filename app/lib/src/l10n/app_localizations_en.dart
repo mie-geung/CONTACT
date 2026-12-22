@@ -462,6 +462,64 @@ class AppLocalizationsEn extends AppLocalizations {
       'There\'s no account. If you lose your phone or delete the app, your friends list is gone too, and you connect again.';
 
   @override
+  String get settingsAppLock => 'App lock';
+
+  @override
+  String get settingsOn => 'On';
+
+  @override
+  String get settingsOff => 'Off';
+
+  @override
+  String get appLockUnavailable => 'Set a screen lock on your phone first.';
+
+  @override
+  String get appLockTitle => 'Unlock CONTACT';
+
+  @override
+  String get appLockReason => 'Use your face, fingerprint or phone passcode.';
+
+  @override
+  String get appLockHint => 'Confirm it\'s you';
+
+  @override
+  String get appLockUnlock => 'Unlock';
+
+  @override
+  String get contactMenuReport => 'Report';
+
+  @override
+  String get reportTitle => 'Report';
+
+  @override
+  String get reportNotice =>
+      'Only the messages you pick leave CONTACT, in an email you send yourself.';
+
+  @override
+  String get reportEmpty => 'There are no messages from this person to report.';
+
+  @override
+  String get reportSend => 'Email';
+
+  @override
+  String get reportMailFailed => 'Couldn\'t open an email app.';
+
+  @override
+  String get reportTooLong => 'Too long for one email. Pick fewer messages.';
+
+  @override
+  String get reportMailSubject => 'CONTACT report';
+
+  @override
+  String get reportMailIntro => 'Messages I received in CONTACT:';
+
+  @override
+  String get notificationsOpenSettings => 'Open Settings';
+
+  @override
+  String get notificationsOpenFailed => 'Couldn\'t open Settings.';
+
+  @override
   String get defaultTimerTitle => 'Default time for new chats';
 
   @override

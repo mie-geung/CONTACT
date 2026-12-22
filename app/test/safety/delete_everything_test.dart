@@ -11,6 +11,7 @@ import 'package:contact/src/crypto/bytes.dart';
 import 'package:contact/src/data/bootstrap.dart';
 import 'package:contact/src/data/start_over.dart';
 import 'package:contact/src/data/wipe_marker.dart';
+import 'package:contact/src/features/safety/app_lock.dart';
 import 'package:contact/src/net/api_client.dart';
 import 'package:contact/src/net/fake_api_client.dart';
 import 'package:contact/src/platform/push.dart';
@@ -45,6 +46,10 @@ void main() {
       final f = await addFriend(r, name: 'Mina');
       final now = r.storage.nowMs();
       await r.storage.messages.insert(draft(f.roomId, expiresAt: now + 60000));
+      // S11b: 앱 잠금을 켜 둔다(실제 settings 표).
+      final lock = SettingsAppLockStore(r.storage);
+      await lock.save(true);
+      expect(await lock.load(), isTrue);
       File(
         p.join(env.dir.path, 'media', 'AAAAAAAAAAAAAAAAAAAAAA'),
       ).writeAsBytesSync([1, 2, 3]);
@@ -64,6 +69,8 @@ void main() {
       expect(await r.storage.db.query('messages'), isEmpty);
       expect(await r.storage.identity.load(), isNull);
       expect(await r.storage.identity.loadKeys(), isNull);
+      // S11b app_lock_wiped_by_delete_everything: 앱 잠금도 함께 사라짐(새 DB).
+      expect(await SettingsAppLockStore(r.storage).load(), isFalse);
     });
     expect(
       File(

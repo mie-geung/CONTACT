@@ -9,6 +9,9 @@
 //   Android `pathPrefix`·iOS AASA·web/ 배치가 모두 `/contact/i` 로 정해져 있어, 경로가 다르면 앱 링크가
 //   조용히 안 열린다. 다른 경로면 설정 오류(`web_base_invalid`).
 //
+// - `CONTACT_SUPPORT_EMAIL`(S11b): 신고 메일을 받을 주소. 비었거나 메일 주소 모양이 아니면 신고 기능을 숨긴다
+//   (앱을 멈추지 않음 — 신고만 없는 앱도 쓸 수 있으므로).
+//
 // 릴리스 앱은 https 만 쓴다(통신 내용을 중간에서 못 보게). 값이 비었거나 http 이거나 모양이
 // 틀리면 앱이 "설정 오류" 화면으로 멈춘다 — 데이터를 지워도 고쳐지지 않으므로 "처음부터 다시"
 // 버튼이 없다. 디버그 앱만 비었을 때 기본값 `http://127.0.0.1:8080`(iOS 시뮬레이터에서 내 PC 의
@@ -23,8 +26,14 @@ const String debugDefaultServer = 'http://127.0.0.1:8080';
 
 /// 검사를 통과한 설정.
 class AppConfig {
-  const AppConfig({required this.serverOrigin, String? webBase})
-    : _webBase = webBase;
+  const AppConfig({
+    required this.serverOrigin,
+    String? webBase,
+    this.supportEmail,
+  }) : _webBase = webBase;
+
+  /// 신고 메일 받는 주소(S11b). 없으면 신고 기능을 숨긴다.
+  final String? supportEmail;
 
   /// 서버 origin(끝 `/` 없음). 예: `https://contact.example.com`.
   final String serverOrigin;
@@ -52,6 +61,7 @@ class ConfigResult {
 ConfigResult loadAppConfig() => parseAppConfig(
   server: const String.fromEnvironment('CONTACT_SERVER'),
   webBase: const String.fromEnvironment('CONTACT_WEB_BASE'),
+  supportEmail: const String.fromEnvironment('CONTACT_SUPPORT_EMAIL'),
   release: kReleaseMode,
 );
 
@@ -59,6 +69,7 @@ ConfigResult loadAppConfig() => parseAppConfig(
 ConfigResult parseAppConfig({
   required String server,
   required String webBase,
+  String supportEmail = '',
   required bool release,
 }) {
   var raw = server.trim();
@@ -78,7 +89,25 @@ ConfigResult parseAppConfig({
     web = parseWebBase(webBase.trim(), release: release);
     if (web == null) return const ConfigResult.error('web_base_invalid');
   }
-  return ConfigResult.ok(AppConfig(serverOrigin: origin, webBase: web));
+  return ConfigResult.ok(
+    AppConfig(
+      serverOrigin: origin,
+      webBase: web,
+      supportEmail: parseSupportEmail(supportEmail),
+    ),
+  );
+}
+
+// 메일 주소 모양(단순 검사): 앞부분@도메인.최상위. mailto 주소에 그대로 들어가므로 쓸 수 있는 글자만 받는다.
+final RegExp _emailShape = RegExp(
+  r'^[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}$',
+);
+
+/// 신고 메일 주소가 쓸 수 있는 모양이면 앞뒤 공백을 없앤 값, 아니면 null(신고 숨김).
+String? parseSupportEmail(String raw) {
+  final v = raw.trim();
+  if (v.isEmpty || v.length > 254) return null;
+  return _emailShape.hasMatch(v) ? v : null;
 }
 
 // 주소에 쓰면 안 되는 글자(공백·제어 문자·역슬래시). Uri.parse 가 조용히 고쳐 받는 것을 막는다.

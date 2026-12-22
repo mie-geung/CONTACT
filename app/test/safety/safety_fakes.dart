@@ -2,6 +2,7 @@
 
 import 'dart:async';
 
+import 'package:contact/src/features/safety/app_lock.dart';
 import 'package:contact/src/features/safety/safety_service.dart';
 import 'package:contact/src/features/settings/default_timer_screen.dart';
 import 'package:contact/src/features/settings/settings_scope.dart';
@@ -35,6 +36,9 @@ class FakeSafety implements SafetyService {
 
   @override
   final MemoryDefaultTimer defaultTimer = MemoryDefaultTimer();
+
+  @override
+  final MemoryAppLockStore appLock = MemoryAppLockStore();
 
   @override
   Future<String> myName() async => name;

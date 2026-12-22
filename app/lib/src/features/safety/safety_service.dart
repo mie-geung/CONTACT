@@ -25,6 +25,7 @@ import '../../data/repos/contact_repo.dart';
 import '../../data/repos/identity_repo.dart';
 import '../../data/storage.dart';
 import '../settings/default_timer_screen.dart';
+import 'app_lock.dart';
 
 /// 이름 바꾸기 결과.
 enum NameChangeResult {
@@ -73,6 +74,9 @@ abstract interface class SafetyService {
   /// 새 대화 기본 시간 저장소(S8 화면이 씀).
   DefaultTimerStore get defaultTimer;
 
+  /// 앱 잠금 켜짐 저장소(S11b).
+  AppLockStore get appLock;
+
   /// 차단한 사람(만든 순서).
   Future<List<BlockedPerson>> blocked();
 
@@ -102,7 +106,8 @@ class StorageSafetyService implements SafetyService {
        _profile = profile,
        _flush = flush,
        _onRoomChanged = onRoomChanged,
-       defaultTimer = SettingsDefaultTimerStore(storage);
+       defaultTimer = SettingsDefaultTimerStore(storage),
+       appLock = SettingsAppLockStore(storage);
 
   final Storage _s;
   final EnvelopeStore _store;
@@ -112,6 +117,9 @@ class StorageSafetyService implements SafetyService {
 
   @override
   final DefaultTimerStore defaultTimer;
+
+  @override
+  final AppLockStore appLock;
 
   final StreamController<void> _changes = StreamController<void>.broadcast();
 

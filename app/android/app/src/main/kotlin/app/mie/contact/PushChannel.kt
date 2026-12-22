@@ -2,6 +2,10 @@ package app.mie.contact
 
 import android.Manifest
 import android.app.Activity
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.net.Uri
+import android.provider.Settings
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Handler
@@ -28,6 +32,9 @@ import io.flutter.plugin.common.MethodChannel
 // - clearAll: 이 앱이 띄운 알림을 모두 지운다.
 // - deleteToken: FCM 토큰을 지운다("모두 지우기", S11a). 다음에 토큰을 달라고 하면 새 토큰이 나온다.
 //   Firebase 가 없거나 실패·10초 초과여도 null 로 끝낸다(예외를 Dart 로 던지지 않음).
+// - openSettings → Boolean: 휴대폰 설정의 이 앱 알림 화면을 연다(S11b, 알림 안내 화면의 "설정 열기").
+//   Android 8(API 26)+ 는 앱 알림 설정(ACTION_APP_NOTIFICATION_SETTINGS), 7.x 나 그 화면이 없는 기기는 앱 정보 화면.
+//   둘 다 못 열면 false.
 //
 // 지키는 것: 모든 일은 메인 스레드에서. 결과(Result)는 정확히 한 번만 부른다(두 번 부르면 앱이 죽는다).
 // 토큰·결과 값은 로그에 찍지 않는다(Log 를 쓰지 않음).
@@ -73,8 +80,32 @@ class PushChannel(private val activity: Activity) : MethodChannel.MethodCallHand
                 result.success(null)
             }
             "deleteToken" -> deleteToken(result)
+            "openSettings" -> result.success(openSettings())
             else -> result.notImplemented()
         }
+    }
+
+    private fun openSettings(): Boolean {
+        if (activity.isFinishing || activity.isDestroyed) return false
+        val pkg = context.packageName
+        // 앱 정보 화면(어느 판이든 있음). 알림 설정 화면이 없는 기기에서도 여기서 알림으로 갈 수 있다.
+        val details = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", pkg, null))
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val notif = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                .putExtra(Settings.EXTRA_APP_PACKAGE, pkg)
+            if (start(notif)) return true
+        }
+        return start(details)
+    }
+
+    /// 화면을 연다. 열 화면이 없거나 막히면 false(예외를 Dart 로 던지지 않음).
+    private fun start(intent: Intent): Boolean = try {
+        activity.startActivity(intent)
+        true
+    } catch (e: ActivityNotFoundException) {
+        false
+    } catch (e: SecurityException) {
+        false
     }
 
     private fun notificationsEnabled(): Boolean =

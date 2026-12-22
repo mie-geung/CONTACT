@@ -130,4 +130,6 @@ dependencies {
     // NotificationCompat·NotificationManagerCompat·ActivityCompat(PushService·PushChannel).
     // share_plus 가 이미 쓰는 판과 같게 둔다(1.18 부터는 compileSdk 36.1 이 필요한데 Flutter 기본은 36).
     implementation("androidx.core:core-ktx:1.16.0")
+    // 앱 잠금(S11b): res/values/styles.xml 의 Theme.AppCompat 테마 자원(local_auth 안내 — Android 8 이하 지문 창).
+    implementation("androidx.appcompat:appcompat:1.7.1")
 }

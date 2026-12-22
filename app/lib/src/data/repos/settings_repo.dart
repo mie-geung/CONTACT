@@ -29,6 +29,9 @@ abstract final class SettingKeys {
 
   /// 새 대화 기본 시간(초, 3600·86400·604800 — S8). 내 카드·초대 링크의 ttl.
   static const String defaultTtl = 'default_ttl';
+
+  /// 앱 잠금 켜짐("1", S11b). 꺼지면 행이 없다.
+  static const String appLock = 'app_lock';
 }
 
 class SettingsRepo {
