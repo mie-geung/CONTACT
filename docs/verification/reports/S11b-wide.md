@@ -98,3 +98,25 @@
 2. (중간) Android 인증 창 부제 `signInHint` 를 arb 에서(문제 2).
 3. (낮음) 풀 수 없는 잠금 안내 한 줄(문제 3), 성공 뒤 뒤에 남은 경우 다시 잠그기(문제 4), 잠긴 채 뒤로 가면 자동 인증 되돌리기(문제 5), 신고 화면 마감 타이머(문제 6), 잠긴 동안 뒤로 버튼 삼키기(문제 7), Ready 일 때만 잠금 붙이기(문제 8).
 4. (낮음, 사용자 확인·문서) inactive 덮개의 초점 풀기·사진 고르기 잠금(문제 9), iOS 돌아올 때 한 프레임·AppCompat 상태 표시줄 실기기 확인(문제 10·11), 처리방침 신고 절 문장·본문 구분(문제 12), 릴리스 빌드의 지원 메일 검사·시험 보탬(문제 13).
+
+## 처리 결과(② 고침, 커밋 628e3eb)
+
+고친 것 10개(중간 2 + 낮음 8, 낮음 중 일부는 부분), 보류 3개(사용자 결정·실기기 확인이라 이 환경에서 할 수 없음). 검정자의 재현 시험 W1·W3·W4·W6·W9 는 고친 코드에서 모두 "재현 안 됨"(재현 기대가 깨짐)으로 확인했고, 같은 내용을 정식 시험으로 넣었다(`app/test/safety/s11b_test.dart` "넓은 검정 고침" 묶음 11개, `app/test/features/room/screenshot_test.dart` 실제 `ContactApp` 2개 — 두 시험은 고치기 전 코드로 되돌리면 실패하는 것도 확인).
+
+| 번호 | 심각도 | 처리 | 내용 |
+|---|---|---|---|
+| 1 | 중간 | 고침 628e3eb | mailto 주소 전체 64,000자 한도(`reportMailMaxChars`, Android 넘기기 ≈128KB — 가장 긴 한국어 글 하나는 늘 들어감). 넘으면 버튼 꺼짐 + 버튼 위 회색 한 줄 `reportTooLong`, 메일 앱을 부르지 않음(누를 때 한 번 더 막음). 못 열었을 때 글을 "메일 앱을 열지 못했어요"(`reportMailFailed`)로 — 까닭을 단정하지 않음. 시험 `report_too_long_notice`·`report_mail_limit_bounds`·`report_no_mail_app_line` |
+| 2 | 중간 | 고침 628e3eb | `AppLockTexts.androidHint` → `AndroidAuthMessages.signInHint`, arb `appLockHint` "Confirm it's you"/"본인 확인". 시험 `app_lock_android_messages_localized`(실제 `LocalAuthAppLock` 이 넘기는 `AuthMessages` 확인)·`app_lock_texts_ko` |
+| 3 | 낮음 | 고침(①·② 안내) 628e3eb / ② 정책은 사용자 결정 | 잠긴 채 인증이 실패하면 `canAuthenticate()` 를 다시 보고 false 면 덮개 버튼 아래 회색 한 줄 `appLockUnavailable`. 화면 잠금을 켜고 돌아오면(문제 5 고침으로) 자동 인증이 다시 떠 풀린다 — 이것이 빠져나갈 안전한 길(인증 없이 푸는 길은 두지 않음). 시험 `app_lock_no_device_lock_hint_and_way_out`·`app_lock_read_error_without_device_lock_hint`·`app_lock_cancel_no_hint`. "읽기 실패 + 화면 잠금 없음이면 아예 잠그지 않기"는 보안 정책 바꿈이라 USER_TODO 1절 "결정 필요"로 |
+| 4 | 낮음 | 고침 628e3eb | 인증 성공 때 지금 생명주기가 `resumed`(또는 모름)가 아니면 잠긴 채 `resumeGrace`(2초) 동안 `resumed` 를 기다려 그때 풂(Android 기기 암호 화면·iOS Face ID 창에서 돌아오는 길). 안 오면 그대로 잠김, 다음에 돌아오면 다시 물음. 기다리는 동안 버튼 숨김. 시험 `app_lock_success_while_backgrounded_stays_locked`·`app_lock_success_then_quick_resume_unlocks` |
+| 5 | 낮음 | 고침 628e3eb | hidden·paused 에서 이미 잠겨 있어도 `_autoPrompted = false`. inactive→resumed(알림 센터)는 그대로 버튼으로만. 시험 `app_lock_auto_prompt_again_after_background`(기존 `app_lock_failure_keeps_cover` 도 통과) |
+| 6 | 낮음 | 고침 628e3eb | 신고 화면이 목록 중 가장 이른 `expiresAt` 에 `DeadlineTimer` 를 걸어 다시 읽음(고른 것에서도 빠짐). 시험 `report_drops_expired_on_time` |
+| 7 | 낮음 | 고침 628e3eb | `AppLockController` 가 `didPopRoute`·`handleStartBackGesture`(Android 14+ 뒤로 몸짓)에서 `covering` 이면 받아 버림. 이 관찰자는 `ContactApp` 상태가 만들 때 등록되어 MaterialApp 보다 먼저 불린다. 시험 `app_lock_back_button_does_not_pop_under_cover`, 실제 앱 `app_lock_back_button_keeps_room` |
+| 8 | 낮음 | 고침 628e3eb | `_syncLock` 이 `phase is Ready` 일 때만 저장소를 붙임. 시험(실제 앱, 백엔드 닫기에서 지우기를 붙잡음) `app_lock_not_during_delete_everything` |
+| 9 | 낮음 | 보류: 사용자 결정 | inactive 덮개의 초점 풀기·사진 고르기 뒤 다시 묻기는 동작(제안) 바꿈이라 USER_TODO 1절 "결정 필요"에 두 가지를 적음. 지금 동작은 안전 쪽(더 많이 가림)이라 그대로 둠 |
+| 10 | 낮음 | 보류: 실기기 확인 | iOS 돌아올 때 한 프레임은 이 환경에서 볼 수 없음. USER_TODO 6절 S11b 앱 잠금 항목에 "화면 녹화로 한 프레임씩" 확인을 보탬 |
+| 11 | 낮음 | 보류: 실기기 확인 | AppCompat 상태 표시줄 색. USER_TODO 6절에 보탬(회색이면 테마에 흰색·밝은 상태 표시줄). 확인 없이 테마를 바꾸면 CI 빌드만으로는 맞는지 알 수 없음 |
+| 12 | 낮음 | 고침 628e3eb(② 구분 줄) / ① (초안) 문장 넣고 사용자 확인 | ② 본문 글 사이 `---` 줄(`reportMailSeparator`, 기호라 arb 아님), 시험 `report_mail_uri_encodes`. ① `privacy.html` 신고 절 영·한에 "담당자는 보낸 사람 메일 주소를 봄, 보낸 메일에는 남음" 한 문장을 (초안)/(Draft) 표시로 넣고 USER_TODO 1절에 문구 확인 |
+| 13 | 낮음 | 고침(시험) 628e3eb / 릴리스 검사는 S12 로 | 시험 공백은 위 13개로 메움. 릴리스 빌드의 `CONTACT_SUPPORT_EMAIL` 검사는 릴리스 빌드 단계가 S12 에 생기므로 USER_TODO 8절에 "S12 릴리스 빌드 검사" 항목으로 |
+
+고친 뒤 로컬 검사: `flutter gen-l10n` 변경 없음, `dart format --set-exit-if-changed` 변경 없음, `flutter analyze` 문제 없음, `flutter test` **762 통과**·27 건너뜀, e2e(실제 Go 서버 `-web-dir web`) 27 통과, `node --test web/test/*.test.mjs` 9 통과, 서버 `gofmt -l` 없음·`go vet`·`go test -race` 통과(서버는 바뀌지 않음). PROTOCOL 13장 앱 잠금·신고 줄도 같은 커밋에서 고침.
