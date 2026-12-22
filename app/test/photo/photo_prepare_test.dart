@@ -133,6 +133,32 @@ void main() {
     );
   });
 
+  test('흔한 형식만 받음: TIFF·EXR·PSD 류는 거부, GIF·BMP·WebP 는 받음 (④ 최종 검정)', () {
+    final im = img.Image(width: 8, height: 6);
+    img.fill(im, color: img.ColorRgb8(10, 200, 30));
+    // 실수 TIFF(한 점에 16바이트로 풀림) — 머리의 가로·세로만으로는 메모리를 가늠할 수 없다.
+    final f = img.Image(
+      width: 8,
+      height: 6,
+      format: img.Format.float32,
+      numChannels: 4,
+    );
+    for (final input in [
+      img.encodeTiff(im),
+      img.encodeTiff(f),
+      img.encodeTga(im),
+    ]) {
+      expect(
+        () => preparePhotoSync(input),
+        throwsA(isA<PhotoPrepareException>()),
+      );
+    }
+    for (final input in [img.encodeGif(im), img.encodeBmp(im)]) {
+      final out = preparePhotoSync(input);
+      expect((out.width, out.height), (8, 6));
+    }
+  });
+
   test('투명 PNG 는 흰 바탕 JPEG 로', () {
     final im = img.Image(width: 10, height: 10, numChannels: 4);
     img.fill(im, color: img.ColorRgba8(0, 0, 0, 0));

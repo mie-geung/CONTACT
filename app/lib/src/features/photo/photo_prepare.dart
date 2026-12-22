@@ -1,6 +1,7 @@
 // 사진 준비(S7, PLAN 2.6): 고른 사진을 보낼 수 있는 JPEG 로 다시 만든다.
 //
 // 순서(별도 isolate 에서 — 화면이 멈추지 않게):
+//   0. 형식은 JPEG·PNG·GIF·WebP·BMP 만(그 밖은 "보낼 수 없어요").
 //   1. 머리만 읽어 가로·세로를 안다. 픽셀 수가 [maxPhotoPixels] 를 넘거나, 풀었을 때 메모리가 [maxDecodeBytes] 를
 //      넘으면(16비트 PNG 는 한 점에 8바이트) 거부(디코드하다 메모리가 터지지 않게). `image` 안쪽 디코더의 한도도
 //      같은 픽셀 수로 묶는다.
@@ -92,7 +93,16 @@ PreparedPhoto _prepare(Uint8List input) {
   // 안쪽 디코더(움직이는 그림의 모든 장 포함)도 같은 픽셀 수로 묶는다. 디코더를 만들 때 읽는 값이라 먼저.
   img.Decoder.defaultMaxPixels = maxPhotoPixels;
   final decoder = img.findDecoderForData(input);
-  if (decoder == null) throw const PhotoPrepareException('format');
+  // 사진 보관함에 흔한 형식만(④ 최종 검정, 제안). TIFF·EXR(한 점에 16바이트 실수)·PSD(층마다 그림)·PVR·TGA·PNM·
+  // ICO 는 머리의 가로·세로만으로 푼 메모리를 가늠할 수 없어 받지 않는다(HEIC 는 고르기가 JPEG 로 바꿔 줌).
+  if (decoder == null ||
+      decoder is! img.JpegDecoder &&
+          decoder is! img.PngDecoder &&
+          decoder is! img.GifDecoder &&
+          decoder is! img.WebPDecoder &&
+          decoder is! img.BmpDecoder) {
+    throw const PhotoPrepareException('format');
+  }
   final img.DecodeInfo? info;
   try {
     info = decoder.startDecode(input);
