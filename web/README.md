@@ -5,7 +5,7 @@
 - `contact/i/index.html`·`style.css`·`invite.js`(화면)·`card-name.js`(카드에서 이름만 꺼내는 순수 함수).
 - 카드는 주소의 `#` 뒤에서만 읽는다(브라우저가 어느 서버에도 보내지 않음). 서명은 검사하지 않는다(표시용).
 - 시험: 저장소 루트에서 `node --test web/test/*.test.mjs`(Node 22, CI `web` 작업).
-- `.well-known/apple-app-site-association`의 `TEAMID`, `assetlinks.json`의 지문(0으로 채운 자리표시자)은 사용자가 바꾼다(`docs/USER_TODO.md` 4절).
+- `.well-known/apple-app-site-association`의 `TEAMID`, `assetlinks.json`의 지문(0으로 채운 자리표시자)은 사용자가 바꾼다(`docs/USER_TODO.md` 3절).
 
 ## 폴더 배치 (고정)
 

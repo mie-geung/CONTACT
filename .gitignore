@@ -25,3 +25,10 @@ GoogleService-Info.plist
 
 # 서비스 계정 JSON 등 서버 비밀은 이 폴더에만 둔다(폴더째 무시)
 server/secrets/
+
+# Firebase(FCM) 서비스 계정 JSON — 비밀 열쇠(S12 넓은 검정 16번). Firebase 는 `<프로젝트>-firebase-adminsdk-….json`
+# 이름으로 내려주고, 배포 안내는 service-account.json·fcm.json 이라 부른다. 저장소 폴더에 받아도 커밋되지 않게.
+*firebase-adminsdk*.json
+service-account*.json
+fcm.json
+cloudflared-cert.pem

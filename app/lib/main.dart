@@ -7,6 +7,7 @@ import 'package:flutter/widgets.dart';
 
 import 'src/app.dart';
 import 'src/core/clock.dart';
+import 'src/core/release_errors.dart';
 import 'src/features/pairing/plugins.dart';
 import 'src/platform/screen_guard.dart';
 import 'src/wiring.dart';
@@ -14,6 +15,9 @@ import 'src/ui/orientation.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
+
+  // 릴리스에서는 잡히지 않은 오류를 기기 로그에 찍지 않는다(내용 조각이 새지 않게, S12 넓은 검정 13번).
+  installReleaseErrorGuard(release: kReleaseMode);
 
   // 암호 연산의 기기 네이티브 가속은 `cryptography_flutter` 플러그인이 앱 시작 때 스스로 켠다
   // (2.3 부터 `FlutterCryptography.enable()` 은 필요 없어 deprecated). PROTOCOL 6.5 대로

@@ -98,15 +98,22 @@ ConfigResult parseAppConfig({
   );
 }
 
-// 메일 주소 모양(단순 검사): 앞부분@도메인.최상위. mailto 주소에 그대로 들어가므로 쓸 수 있는 글자만 받는다.
-final RegExp _emailShape = RegExp(
-  r'^[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}$',
-);
+/// 메일 주소 모양(단순 검사): 앞부분@도메인.최상위. mailto 주소에 그대로 들어가므로 쓸 수 있는 글자만 받는다.
+/// 릴리스 빌드 검사(android/app/build.gradle.kts, tool/check_release_defines.sh)도 **글자 그대로 같은** 규칙을
+/// 쓴다(S12 넓은 검정 6번 — 빌드는 통과하는데 앱은 거절해 신고 기능이 소리 없이 숨는 일을 막음).
+/// 바꾸면 두 파일도 함께 바꾼다(test/release_test.dart 가 확인).
+const String supportEmailPattern =
+    r'^[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}$';
+
+/// 메일 주소 최대 길이(앞뒤 공백을 지운 뒤). 빌드 검사도 같은 값.
+const int supportEmailMaxLength = 254;
+
+final RegExp _emailShape = RegExp(supportEmailPattern);
 
 /// 신고 메일 주소가 쓸 수 있는 모양이면 앞뒤 공백을 없앤 값, 아니면 null(신고 숨김).
 String? parseSupportEmail(String raw) {
   final v = raw.trim();
-  if (v.isEmpty || v.length > 254) return null;
+  if (v.isEmpty || v.length > supportEmailMaxLength) return null;
   return _emailShape.hasMatch(v) ? v : null;
 }
 

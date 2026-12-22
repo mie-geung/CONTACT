@@ -15,7 +15,7 @@
 | 2 | 낮음 | 릴리스 빌드 설정 | `CONTACT_SERVER`·`CONTACT_SUPPORT_EMAIL` 을 빠뜨린 릴리스 빌드가 그대로 만들어졌다(앱이 "설정 오류" 화면으로 멈추거나 신고 기능이 소리 없이 숨음 — S11b 넓은 검정 13번). | **고침**: Android `checkContactReleaseDefines`(preReleaseBuild 전), iOS 첫 빌드 단계 "Check release values"(`app/tool/check_release_defines.sh`). 시험 `app/test/release_test.dart`, CI 에 "값 없는 릴리스 빌드는 실패" 단계 |
 | 3 | 낮음 | `app/android/app/build.gradle.kts` | 릴리스 빌드가 늘 디버그 키로 서명됐다(`flutter create` 기본 TODO, S0 넓은 검정 11번). 스토어에는 못 올리지만 "릴리스 = 디버그 서명"이 그대로 남아 있었다. | **고침**: `app/android/key.properties`(저장소 밖)가 있으면 업로드 키로 서명, 없으면 디버그 키(시험용). 값이 일부만 있으면 빌드 실패. 만드는 법은 `docs/release.md` 3절 |
 | 4 | 낮음 | `server/deploy/cloudflared-config.example.yml` | 로그 수준을 적지 않았다. 누군가 `debug` 로 바꾸면 cloudflared 가 요청마다 주소·헤더(접속자 IP 가 든 `CF-Connecting-IP`)를 남긴다. | **고침**: `loglevel: info` 와 경고 주석, 시험 `TestDeployCloudflaredNotDebug` |
-| 5 | 낮음 | 서버 오류 로그(`알림 보내기 실패 종류=…`, `배달 대기열이 꽉 차 버린 알림`, `http 내부 오류`) | 오류 줄도 시각이 붙으므로 "그 무렵 어떤 알림 발송이 실패했다"(= 누군가 무엇을 보냈다)는 흔적이 된다. 누구·어디·무엇은 없다. 운영(키 오류 찾기)에 꼭 필요해 없애지 않음. | **보류(문서)**: `server/deploy/README.md` 7절에서 journald 보관을 7일(가장 긴 방 시간)로 묶음. THREAT_MODEL "못 막는 것"에 적음 |
+| 5 | 낮음 | 서버 오류 로그(`알림 보내기 실패 종류=…`, `배달 대기열이 꽉 차 버린 알림`, `http 내부 오류`) | 오류 줄도 시각이 붙으므로 "그 무렵 어떤 알림 발송이 실패했다"(= 누군가 무엇을 보냈다)는 흔적이 된다. 누구·어디·무엇은 없다. 운영(키 오류 찾기)에 꼭 필요해 없애지 않음. | **보류(문서)**: `server/deploy/README.md` 7절에서 journald 보관을 7일(가장 긴 방 시간)로 묶음 — `MaxRetentionSec=7day` 와 `MaxFileSec=1day` 를 함께 넣은 `server/deploy/journald-contact.conf`, rsyslog 같은 다른 로그 저장소 확인(S12 넓은 검정 1번). THREAT_MODEL "못 막는 것"에 적음 |
 | 6 | 낮음 | `server/internal/api/router.go` (`recoverPanicLog`) | panic 때 호출 스택을 남긴다. Go 스택에는 함수 인자 낱말(포인터·길이 같은 16진 숫자)이 찍힌다 — 요청 내용 문자열은 찍히지 않지만 0 은 아니다. panic 은 버그일 때만 난다. | **보류**: 버그를 고치려면 스택이 필요하고, 내용·ID·IP 는 들어가지 않음 |
 | 7 | 정보 | `govulncheck` | 이 작업 환경은 취약점 DB(vuln.go.dev)에 접속이 막혀 로컬에서 돌리지 못했다. | CI `server` 작업의 "취약점 검사 (govulncheck)" 결과로 확인(이 PR 의 CI) |
 | 8 | 낮음 | 설정 화면 | 앱 안에 오픈소스 라이선스를 볼 곳이 없다. BSD·MIT 계열 패키지(Flutter 자체 포함)는 배포물에 저작권 고지를 함께 두라고 하며, 보통 `showLicensePage` 로 채운다. 디자인에 없는 화면이라 넣지 않았다. | **보류(사용자 결정)**: USER_TODO 1절 — (제안) 설정 "도움" 묶음에 "Open-source licenses"/"오픈소스 라이선스" 한 행(Flutter 기본 라이선스 화면) |
@@ -46,6 +46,7 @@
 - 앱 네이티브: Kotlin·Swift 에 `Log.`·`print`·`NSLog`·`os_log` **0개**(`PushService.kt` 주석에 금지가 적혀 있음). `GeneratedPluginRegistrant.java` 의 `Log.e` 는 Flutter 가 만든 플러그인 등록 실패 문구(데이터 없음).
 - 서버: `slog` 줄은 모두 고정 문구 + 개수·종류 낱말뿐(ID·IP·경로·토큰·내용 없음). Go 의 `http.Server.ErrorLog` 는 고정 문구 어댑터. 청소 건수 줄은 1번으로 뺌.
 - 웹: `console.*` 없음(웹 시험이 외부 자원·인라인 스크립트를 막음).
+- 잡히지 않은 오류(S12 넓은 검정 13번): Flutter 는 잡히지 않은 오류를 릴리스에서도 기기 로그에 글로 찍는다. 지금 해석 경로는 모두 try 안이라 내용이 찍히는 길은 없지만, 앞으로를 위해 릴리스에서는 `FlutterError.onError`·`PlatformDispatcher.onError` 를 "아무것도 찍지 않음"으로 바꾼다(`lib/src/core/release_errors.dart`, `main.dart`, 시험 `test/core/release_errors_test.dart`). 디버그·시험은 그대로.
 
 ### 2.5 알림
 - 서버 → APNs·FCM 에 내용·보낸 사람·ID 없음(고정 "새 메시지", collapse 하나, 만료 = 봉투 만료). 나가는 곳은 코드에 박힌 주소 셋, 프록시 환경 변수 무시.

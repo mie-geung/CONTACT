@@ -137,3 +137,38 @@ func TestDeployCloudflaredNotDebug(t *testing.T) {
 		}
 	}
 }
+
+// TestDeployJournaldRetention: 로그 보관 drop-in 이 7일 보관과 하루 넘김을 함께 적고, README 가 그 파일을 쓰게 한다
+// (S12 넓은 검정 1번 — MaxRetentionSec 만으로는 지금 쓰는 파일이 1달까지 남음).
+func TestDeployJournaldRetention(t *testing.T) {
+	b, err := os.ReadFile(filepath.Join(deployDir, "journald-contact.conf"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := map[string]bool{}
+	for _, line := range strings.Split(string(b), "\n") {
+		l := strings.TrimSpace(line)
+		if l != "" && !strings.HasPrefix(l, "#") {
+			lines[l] = true
+		}
+	}
+	for _, want := range []string{"[Journal]", "MaxRetentionSec=7day", "MaxFileSec=1day"} {
+		if !lines[want] {
+			t.Errorf("journald-contact.conf 에 %q 가 없음", want)
+		}
+	}
+	readme, err := os.ReadFile(filepath.Join(deployDir, "README.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := string(readme)
+	for _, want := range []string{"deploy/journald-contact.conf /etc/systemd/journald.conf.d/contact.conf", "systemctl is-active rsyslog", "/var/lib/private/contact"} {
+		if !strings.Contains(r, want) {
+			t.Errorf("README 에 %q 가 없음", want)
+		}
+	}
+	// 옛 설정 명령(보관 기간만 적는 printf)이 남아 있으면 안 된다.
+	if strings.Contains(r, `printf '[Journal]\nMaxRetentionSec=7day\n'`) {
+		t.Error("README 에 MaxFileSec 없는 옛 journald 명령이 남음")
+	}
+}

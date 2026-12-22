@@ -72,6 +72,58 @@ void main() {
     }
   });
 
+  test('release_check_email_rule_is_same_as_app', () {
+    // S12 넓은 검정 6번: 빌드 검사(Android·iOS)의 메일 규칙이 앱과 글자 그대로 같아야, 앱이 거절할 주소
+    // (신고 기능이 소리 없이 숨음)가 빌드를 통과하지 못한다.
+    final gradle = File('android/app/build.gradle.kts').readAsStringSync();
+    final script = File('tool/check_release_defines.sh').readAsStringSync();
+    expect(gradle, contains('Regex("""$supportEmailPattern""")'));
+    expect(gradle, contains('email.length > $supportEmailMaxLength'));
+    expect(script, contains("email_pattern='$supportEmailPattern'"));
+    expect(script, contains('"\${#email}" -le $supportEmailMaxLength'));
+
+    // 같은 주소를 iOS 스크립트와 앱에 넣어 결과가 같은지 본다(넓은 검정 R2 의 다섯 주소 포함).
+    final long = '${'a' * 245}@example.com'; // 257자
+    for (final email in [
+      'help@contact.example',
+      'first.last+tag@mail.example.co',
+      '  help@contact.example  ',
+      '\thelp@contact.example\n',
+      'support@example.com.',
+      '"support@example.com"',
+      'support@exa_mple.com',
+      'support@example.c',
+      "o'brien@example.com",
+      'help@contact.example\nx@y.zz',
+      'help @contact.example',
+      'not-an-email',
+      long,
+      '',
+    ]) {
+      final r = _runCheck(
+        configuration: 'Release',
+        defines: _defines({
+          'CONTACT_SERVER': 'https://contact.example',
+          'CONTACT_SUPPORT_EMAIL': email,
+        }),
+      );
+      final appOk = parseSupportEmail(email) != null;
+      expect(
+        r.exitCode == 0,
+        appOk,
+        reason: '${jsonEncode(email)}: 스크립트 ${r.exitCode}, 앱 $appOk',
+      );
+    }
+  });
+
+  test('android_release_with_debug_key_warns', () {
+    // S12 넓은 검정 7번: key.properties 가 없으면 디버그 키 서명 + 경고.
+    final gradle = File('android/app/build.gradle.kts').readAsStringSync();
+    expect(gradle, contains('val signingWithDebugKey = uploadKey == null'));
+    expect(gradle, contains('logger.warn('));
+    expect(gradle, contains('디버그 키로 서명합니다'));
+  });
+
   test('release_check_script_skips_debug_and_profile', () {
     for (final cfg in ['Debug', 'Profile', '']) {
       expect(_runCheck(configuration: cfg).exitCode, 0, reason: cfg);
@@ -112,5 +164,29 @@ void main() {
       ci,
       contains(r'if [ "$r" != "success" ] && [ "$r" != "skipped" ]; then'),
     );
+  });
+
+  test('ci_actions_are_pinned_to_commit_sha', () {
+    // S12 넓은 검정 14번: 남이 만든 동작은 바뀔 수 있는 태그가 아니라 커밋 SHA(40자)로 고정한다.
+    final ci = File('../.github/workflows/ci.yaml').readAsStringSync();
+    final uses = RegExp(
+      r'^\s*-?\s*uses:\s*(\S+)',
+      multiLine: true,
+    ).allMatches(ci).map((m) => m.group(1)!).toList();
+    expect(uses, isNotEmpty);
+    for (final u in uses) {
+      expect(u, matches(RegExp(r'^[\w.-]+/[\w./-]+@[0-9a-f]{40}$')), reason: u);
+    }
+  });
+
+  test('ci_checks_release_failure_paths', () {
+    // S12 넓은 검정 18번: http 서버 주소·앱이 거절할 메일도 Gradle 에서 실패하는지 CI 가 본다.
+    final ci = File('../.github/workflows/ci.yaml').readAsStringSync();
+    expect(
+      ci,
+      contains('--dart-define=CONTACT_SERVER=http://Links.CI.example'),
+    );
+    expect(ci, contains('CONTACT_SUPPORT_EMAIL=support@ci.example. >'));
+    expect(ci, contains("grep -q '디버그 키로 서명합니다'"));
   });
 }

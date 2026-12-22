@@ -112,3 +112,30 @@
 3. (중간) THREAT_MODEL·스토어 글의 "보낸 사람" 문장과 서버가 아는 것 목록(문제 3).
 4. (낮음, 문서) DynamicUser 실제 경로(4), cloudflared 열쇠 파일·cert.pem(5), 실기기 확인 한 줄(8), USER_TODO 절 순서(9), 처리방침 알림 시각·FID(11), 지원 페이지 신고(12), 누적 번호 설명(15), 팀 ID 설명(17).
 5. (낮음, 코드·빌드) 빌드 검사 메일 규칙을 앱과 같게 + 시험(6), 디버그 키 경고(7), 모두 지우기 때 FID 지우기 또는 문서(10), 릴리스 전역 오류 처리(13), CI 동작 SHA 고정(14), `.gitignore` 서비스 계정 JSON(16), CI 의 Gradle http 실패 확인(18).
+
+## 처리 결과 (② 고침)
+
+중간 3개는 모두 고쳤고, 낮음 15개 가운데 14개를 고쳤다. 1개(15번)는 문서로 밝히고 설계 변경은 미뤘으며, 14번의 Dependabot 부분은 사용자 결정으로 남겼다. 고침은 모두 이 표를 더한 커밋과 같은 커밋에 들어 있다(CI 를 고치느라 뒤 커밋이 생기면 아래에 적는다).
+
+| 번호 | 심각도 | 처리 | 무엇을 했는지 | 시험 |
+|---|---|---|---|---|
+| 1 | 중간 | **고침** | `server/deploy/journald-contact.conf`(새 파일, `MaxRetentionSec=7day` + `MaxFileSec=1day`)를 README 7절이 설치하게 함. 두 줄이 모두 필요한 까닭, rsyslog·syslog-ng·`/var/log/syslog` 확인과 대처, 며칠 뒤 가장 오래된 줄 확인 명령을 보탬. SECURITY_REVIEW 5번·USER_TODO 1.2·3절도 맞춤 | `TestDeployJournaldRetention`(설정 두 줄, README 가 그 파일을 쓰고 rsyslog 확인이 있으며 옛 printf 명령이 없음) |
+| 2 | 중간 | **고침(사용자 결정으로 남김)** | release.md 4.1절 "수출 규정" — 쓰는 알고리즘(공개 표준만, 자체 종단간 암호)·App Store Connect 질문·사용자가 정할 것(답, 연간 보고·국가 신고)·Play 도 같은 판단. USER_TODO 1.1 **18번 물음**, 5절 출시 단계에 한 줄. `ITSAppUsesNonExemptEncryption` 은 답을 몰래 고르지 않으려고 **일부러 넣지 않음**(답이 정해진 뒤 넣는 법을 적음) | 문서 |
+| 3 | 중간 | **고침** | THREAT_MODEL 1절 "누가 누구와"(저장하지 않음 + IP·시각·기기 ID 로 짐작 가능), 2절 서버 운영자·Cloudflare 행(저장하는 것 전체 목록: `sign_pub`·`last_seen_day`·`next_seq`·초대 `owner_id` 포함, 못 막는 것), 3절 "IP·시각으로 연락 관계 짐작" 항목(`X-Contact-Device`·`to`, v1.1 설계 대응 (제안)). 스토어 글 en/ko 를 "doesn't keep who sent them"/"누가 보냈는지 남기지 않아요"로, 7절 서버가 갖는 것 목록 보탬. 처리방침에도 같은 뜻의 (초안) 한 줄(영·한) | `privacy_page_admits_timing_and_firebase_id`(웹) |
+| 4 | 낮음 | **고침** | README 4절에 진짜 위치 `/var/lib/private/contact` 설명, 확인 명령을 진짜 폴더(0700)·바로가기(lrwxrwxrwx) 둘로, 9절 `df`·`du` 를 진짜 위치로, 10절 백업 제외 경로를 `/var/lib/private/contact` 로(바로가기만 빼면 안 되는 까닭). USER_TODO 3절도 | `TestDeployJournaldRetention` 이 README 에 진짜 경로가 있는지 봄 |
+| 5 | 낮음 | **고침** | README 5절에 터널 열쇠 JSON 을 `/etc/cloudflared/`(0600 root)로 옮기는 명령, `cert.pem` 은 설치 뒤 비밀번호 관리자로 옮기고 Pi 에서 지우라는 안내, 10절 비밀 목록에 cert.pem. `.gitignore` 는 이미 `*.pem` 을 막음 | 문서 |
+| 6 | 낮음 | **고침** | 앱 `supportEmailPattern`·`supportEmailMaxLength`(config.dart, 공개 상수)와 Gradle·iOS 스크립트가 **글자 그대로 같은 정규식 + 254자 + 앞뒤 공백 지우기**. iOS 스크립트는 줄바꿈 섞인 값을 거절(`grep` 이 줄마다 보는 틈) | `release_check_email_rule_is_same_as_app`(세 곳 정규식 글자 비교 + 14개 주소를 스크립트와 앱에 넣어 결과가 같은지 — R2 다섯 주소 포함), CI 에서 끝 점 메일 Gradle 실패 확인 |
+| 7 | 낮음 | **고침** | `checkContactReleaseDefines` 가 `key.properties` 없을 때 `logger.warn("경고: key.properties 가 없어 디버그 키로 서명합니다 …")`. release.md 3절에 적음 | `android_release_with_debug_key_warns`, CI 릴리스 APK 단계가 경고 줄을 grep |
+| 8 | 낮음 | **고침** | device_checklist 12절과 USER_TODO 4절에 "모두 지우기 → 다시 연결 → 알림이 다시 오는지"(Android 는 새 설치 ID·새 토큰) 되살림 | 문서 |
+| 9 | 낮음 | **고침** | USER_TODO 절 번호를 할 순서대로(3 배포, 4 실기기) 바꾸고 그 번호를 가리키는 곳(release.md·THREAT_MODEL·device_checklist·배포 README·web README)을 모두 고침. 1.2 의 S12 항목에 "(S12 보안 점검에서 더함 — PLAN 6장 밖)" 출처 | 문서 |
+| 10 | 낮음 | **고침** | Android `deleteToken` 이 FCM 토큰을 지운 뒤 `FirebaseInstallations.getInstance().delete()` 로 설치 ID 도 지우고 그 뒤에 답함(실패는 조용히 넘어감, 시간 한도 그대로). `firebase-installations` 을 BoM 아래 직접 의존으로(이미 messaging 안에 있던 모듈). PROTOCOL 모두 지우기 ⑤·THREAT_MODEL 3절·push.dart 설명 고침 | `android_delete_token_also_deletes_firebase_installation`, 의존성 목록 시험 갱신. 실제 동작은 CI 빌드 + 실기기(점검표 12절) |
+| 11 | 낮음 | **고침** | 처리방침(영·한)에 Apple·Google 이 알림 시각을 안다, Android Firebase 설치 ID 와 모두 지우기 때 지우기 요청 — (초안) 표시. USER_TODO 1.1 17번이 14번과 함께 확인하게 함 | `privacy_page_admits_timing_and_firebase_id` |
+| 12 | 낮음 | **고침** | 지원 페이지(영·한) 자주 묻는 것에 "신고는 어떻게 하나요?"(이름 → 신고 → 고르기 → 메일 쓰기, arb 의 `contactMenuReport`·`reportSend` 와 같은 낱말) | `support_page_explains_reporting` |
+| 13 | 낮음 | **고침** | `lib/src/core/release_errors.dart` `installReleaseErrorGuard(release: kReleaseMode)` 를 `main()` 맨 앞에서 부름 — 릴리스에서 `FlutterError.onError` 는 아무것도 하지 않고 `PlatformDispatcher.onError` 는 true(처리함)를 돌려 엔진 기본 출력이 없음. 디버그·시험은 그대로. SECURITY_REVIEW 2.4 에 적음 | `test/core/release_errors_test.dart` 3개(디버그는 그대로, 릴리스는 `print`·`debugPrint` 0줄, main 이 부름) |
+| 14 | 낮음 | **고침(Dependabot 은 보류)** | ci.yaml 의 `uses:` 17곳을 지금 태그가 가리키는 커밋 SHA(40자) + 판 주석으로 고정, 머리에 까닭. **보류: Dependabot** — 켜면 GitHub 가 PR 을 스스로 여는 저장소 바깥 동작이라 사용자 결정으로 USER_TODO 2절에 (선택) 항목 | `ci_actions_are_pinned_to_commit_sha` |
+| 15 | 낮음 | **문서로 고침, 설계 변경은 보류** | THREAT_MODEL 3절 "받는 쪽과 크기"에 `next_seq`·`sqlite_sequence` 누적 수, 처리방침 표 설명에 `next_seq` 뜻(초안). **보류: 번호를 무작위 간격으로 주는 설계 변경** — 프로토콜(가져오기 커서)·DB 를 바꾸는 일이라 출시 준비 PR 범위 밖, v1.1 (제안) | 문서 |
+| 16 | 낮음 | **고침** | `.gitignore` 에 `*firebase-adminsdk*.json`·`service-account*.json`·`fcm.json`(+ `cloudflared-cert.pem`) | `git check-ignore` 로 세 이름 확인(로컬) |
+| 17 | 낮음 | **고침** | release.md 4절: 팀 ID 는 비밀이 아님(AASA·앱 서명에 공개), `DEVELOPMENT_TEAM` 을 커밋하지 않는 까닭은 다른 사람·CI 빌드가 내 팀으로 서명하려다 실패하지 않게 하기 위함, AASA·assetlinks 는 커밋해도 됨 | 문서 |
+| 18 | 낮음 | **고침** | CI "값 없는 릴리스 빌드는 실패해야 함" 단계에 ① `http://` 서버(메일 있음) → `CONTACT_SERVER(https` 오류이고 메일 오류는 없어야 함 ② 끝 점 메일 → `CONTACT_SUPPORT_EMAIL` 오류. 릴리스 APK 단계는 `set -o pipefail` + 출력 저장 | `ci_checks_release_failure_paths`, CI android-build |
+
+로컬 검사(고친 뒤): `flutter gen-l10n` 변경 없음, `dart format --set-exit-if-changed` 212파일 변경 없음, `flutter analyze` 문제 없음, `flutter test` 777 통과·27 건너뜀(e2e), e2e(실제 Go 서버 `-web-dir web`) 27 통과 — 서버 로그는 시작·종료·권한 경고뿐, `gofmt -l` 없음, `go vet` 통과, `go test -race ./...` 모두 통과, `node --test web/test/*.test.mjs` 11 통과. iOS 값 검사 스크립트는 dash(시험)와 `bash --posix`(macOS `/bin/sh` 와 같은 꼴)에서 같은 결과.

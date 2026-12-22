@@ -14,6 +14,7 @@ import androidx.core.app.ActivityCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import com.google.firebase.FirebaseApp
+import com.google.firebase.installations.FirebaseInstallations
 import com.google.firebase.messaging.FirebaseMessaging
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodCall
@@ -30,7 +31,7 @@ import io.flutter.plugin.common.MethodChannel
 //   매니페스트에서 자동 시작을 꺼 두었으므로, 여기서 처음 토큰을 달라고 할 때(Dart 는 권한 허락·첫 친구 연결 뒤 묻기를 거친 뒤에만 부름) 비로소
 //   Google 에 기기를 등록한다. 직접 getToken 을 부르면 자동 시작이 꺼져 있어도 토큰을 만든다.
 // - clearAll: 이 앱이 띄운 알림을 모두 지운다.
-// - deleteToken: FCM 토큰을 지운다("모두 지우기", S11a). 다음에 토큰을 달라고 하면 새 토큰이 나온다.
+// - deleteToken: FCM 토큰을 지우고 Firebase 설치 ID 도 지운다("모두 지우기", S11a·S12). 다음에 토큰을 달라고 하면 새 토큰이 나온다.
 //   Firebase 가 없거나 실패·10초 초과여도 null 로 끝낸다(예외를 Dart 로 던지지 않음).
 // - openSettings → Boolean: 휴대폰 설정의 이 앱 알림 화면을 연다(S11b, 알림 안내 화면의 "설정 열기").
 //   Android 8(API 26)+ 는 앱 알림 설정(ACTION_APP_NOTIFICATION_SETTINGS), 7.x 나 그 화면이 없는 기기는 앱 정보 화면.
@@ -202,12 +203,25 @@ class PushChannel(private val activity: Activity) : MethodChannel.MethodCallHand
         main.postDelayed(timeout, TOKEN_TIMEOUT_MS)
         try {
             messaging.deleteToken().addOnCompleteListener {
-                main.removeCallbacks(timeout)
-                reply.send(null)
+                // S12 넓은 검정 10번: 토큰만 지우면 Firebase 설치 ID(FID)가 남아 Google 이 "지우기 전과 뒤가
+                // 같은 설치"임을 안다. 설치 ID 도 지운다(다음 시작에 새 ID). 실패해도 조용히 넘어간다(THREAT_MODEL 3절).
+                deleteInstallation {
+                    main.removeCallbacks(timeout)
+                    reply.send(null)
+                }
             }
         } catch (e: Exception) {
             main.removeCallbacks(timeout)
             reply.send(null)
+        }
+    }
+
+    /// Firebase 설치 ID 를 지우고 끝나면(성공·실패 모두) done 을 부른다.
+    private fun deleteInstallation(done: () -> Unit) {
+        try {
+            FirebaseInstallations.getInstance().delete().addOnCompleteListener { done() }
+        } catch (e: Exception) {
+            done()
         }
     }
 

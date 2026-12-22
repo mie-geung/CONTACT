@@ -16,7 +16,7 @@
 | 값 | 예(자리표시자) | 빠지면 |
 |---|---|---|
 | `CONTACT_SERVER` | `https://contact.<도메인>` (origin 만, 끝에 경로 없음) | 빌드 실패. (검사를 피해 만들어도 앱이 "설정 오류" 화면으로 멈춤) |
-| `CONTACT_SUPPORT_EMAIL` | `<지원 메일 주소>` | 빌드 실패. (검사를 피하면 신고 기능이 숨어 App Store 1.2 심사에 걸릴 수 있음) |
+| `CONTACT_SUPPORT_EMAIL` | `<지원 메일 주소>` | 빌드 실패. 빌드 검사는 앱과 **같은 규칙**(앞뒤 공백을 지운 뒤 `이름@도메인.최상위`, 영문·숫자·`._%+-`, 254자 이하)이라 끝 점·따옴표·밑줄 도메인 같은 실수도 빌드에서 걸린다. (검사를 피하면 신고 기능이 숨어 App Store 1.2 심사에 걸릴 수 있음) |
 | `CONTACT_WEB_BASE` (선택) | 비움 = `<서버 주소>/contact`. GitHub Pages 면 `https://<사용자>.github.io/contact` | 비우면 서버가 웹 페이지도 내보내는 방식(B) |
 
 ```sh
@@ -26,7 +26,7 @@ flutter build appbundle --release $DEFINES     # Android (Play 에 올리는 AAB
 flutter build ipa --release $DEFINES           # iOS (Xcode 아카이브)
 ```
 
-iOS 는 `app/ios/Flutter/ContactLinks.xcconfig` 의 `CONTACT_LINK_HOST` 도 웹 주소의 호스트로 바꾼다(앱 링크, USER_TODO 4절).
+iOS 는 `app/ios/Flutter/ContactLinks.xcconfig` 의 `CONTACT_LINK_HOST` 도 웹 주소의 호스트로 바꾼다(앱 링크, USER_TODO 3절).
 
 ## 3. Android 서명·AAB·Play
 
@@ -45,7 +45,7 @@ iOS 는 `app/ios/Flutter/ContactLinks.xcconfig` 의 `CONTACT_LINK_HOST` 도 웹 
    keyPassword=<키 비밀번호>
    ```
 
-   이 파일이 있으면 릴리스 빌드가 그 키로 서명한다. 없으면 디버그 키로 서명되어 Play 가 받지 않는다(시험용 빌드일 뿐). 네 값 중 하나라도 비면 빌드가 실패한다.
+   이 파일이 있으면 릴리스 빌드가 그 키로 서명한다. 없으면 디버그 키로 서명되어 Play 가 받지 않는다(시험용 빌드일 뿐) — 이때 빌드 출력에 `경고: key.properties 가 없어 디버그 키로 서명합니다` 가 나온다. 네 값 중 하나라도 비면 빌드가 실패한다.
 3. Firebase 값(알림, 5절)을 `~/.gradle/gradle.properties` 에 넣는다(없으면 알림만 꺼진 앱이 됨).
 4. `flutter build appbundle --release …`(2절) → `app/build/app/outputs/bundle/release/app-release.aab`.
 5. Play Console: 앱 만들기(기본 언어 영어 — 미국, 한국어 번역 추가) → **Play 앱 서명** 사용(Google 이 배포 키를 보관, 나는 업로드 키만) → 내부 테스트 트랙에 AAB 올리기.
@@ -55,11 +55,21 @@ iOS 는 `app/ios/Flutter/ContactLinks.xcconfig` 의 `CONTACT_LINK_HOST` 도 웹 
 ## 4. iOS 아카이브·TestFlight
 
 1. Apple Developer(유료 계정 — Push 때문에 무료 팀은 서명 실패): Identifiers 에서 `app.mie.contact` 등록, **Push Notifications**·**Associated Domains** 켜기.
-2. Xcode 로 `app/ios/Runner.xcworkspace` 열기 → Runner 타깃 → Signing & Capabilities → 내 팀 선택(자동 서명). 팀 ID 는 저장소에 커밋하지 않는다(`git diff` 로 `DEVELOPMENT_TEAM` 이 들어갔는지 보고 되돌린다 — 공개 저장소).
+2. Xcode 로 `app/ios/Runner.xcworkspace` 열기 → Runner 타깃 → Signing & Capabilities → 내 팀 선택(자동 서명). Xcode 가 `project.pbxproj` 에 넣는 `DEVELOPMENT_TEAM` 줄은 커밋하지 않는다(`git diff` 로 보고 되돌린다). **팀 ID 는 비밀이 아니다**(앱 서명과 5번의 AASA 파일로 누구나 볼 수 있음). 커밋하지 않는 까닭은 다른 사람(CI 포함)의 빌드가 내 팀으로 서명하려다 실패하지 않게 하기 위해서다.
 3. `flutter build ipa --release …`(2절) → `app/build/ios/ipa/` → Transporter 앱 또는 Xcode Organizer 로 App Store Connect 에 올림.
 4. App Store Connect: 앱 만들기(기본 언어 영어(미국), 한국어 현지화 추가) → TestFlight 내부 시험 → 실기기 점검표(`docs/device_checklist.md`) → 심사 제출.
-5. `web/.well-known/apple-app-site-association` 의 `TEAMID` 를 내 Team ID 로 바꾸고 웹을 다시 올린다.
-6. 심사 메모(제안): "계정 없음. 두 기기로 QR 을 찍어 연결해야 대화를 볼 수 있다. 시험용 두 번째 기기가 없으면 초대 링크를 심사 메모의 주소로 보낼 수 있다" + 짧은 화면 녹화 링크. 캡처 막기의 보안 입력 칸 방식 때문에 2.5.1 로 거절되면 `Info.plist` 의 `ContactSecureLayer` 를 `false` 로 바꿔 다시 제출할지 결정(USER_TODO 1절).
+5. `web/.well-known/apple-app-site-association` 의 `TEAMID` 를 내 Team ID 로 바꾸고 웹을 다시 올린다. 이 파일(과 3절 6번의 `assetlinks.json` 지문)은 원래 웹에 공개되는 값이라 저장소에 커밋해도 된다.
+6. **수출 규정(암호 사용) 답하기 — 사용자 결정**(아래 4.1, USER_TODO 1.1).
+7. 심사 메모(제안): "계정 없음. 두 기기로 QR 을 찍어 연결해야 대화를 볼 수 있다. 시험용 두 번째 기기가 없으면 초대 링크를 심사 메모의 주소로 보낼 수 있다" + 짧은 화면 녹화 링크. 캡처 막기의 보안 입력 칸 방식 때문에 2.5.1 로 거절되면 `Info.plist` 의 `ContactSecureLayer` 를 `false` 로 바꿔 다시 제출할지 결정(USER_TODO 1절).
+
+### 4.1 수출 규정(암호 사용) — 사용자 결정 (S12 넓은 검정 2번)
+
+App Store Connect 는 빌드를 올릴 때마다 "이 앱이 암호를 쓰는가 / 면제 대상인가"를 묻는다. 답하기 전에는 TestFlight·심사로 넘어가지 않는다("수출 규정 정보 누락"). **이 문서는 답을 정하지 않는다** — 법적 판단이라 사용자가(필요하면 전문가와) 정한다.
+
+- 사실(판단에 쓸 것): 앱은 운영체제가 주는 암호(HTTPS) 말고도 **자체 종단간 암호**로 메시지·사진을 암호화한다. 알고리즘은 모두 공개 표준이고 직접 만든 것이 없다(X25519·Ed25519·XChaCha20-Poly1305·HKDF-SHA256 등 — Dart `cryptography` 패키지, 서버는 Go 표준 라이브러리). 목적은 사용자 간 통신 내용 보호이고, 무료로 일반에 배포한다.
+- 사용자가 정할 것: ① App Store Connect 질문에 어떻게 답할지(예: "암호를 쓴다 → 면제 조건에 해당하는지") ② 그 답에 따라 필요한 서류(미국 수출 규정의 분류·연간 자체 분류 보고 여부, 프랑스 등 일부 나라의 배포 신고 등)가 있는지. Apple 문서 "Complying with Encryption Export Regulations" 를 본다.
+- 답이 정해지면(그 뒤에만): `app/ios/Runner/Info.plist` 에 `ITSAppUsesNonExemptEncryption`(정한 답대로 `true`/`false`)을 넣으면 빌드마다 묻지 않는다. 지금은 **일부러 넣지 않았다**(답을 몰래 고르지 않기 위함).
+- Google Play 는 따로 묻지 않지만, 같은 수출 규정 판단이 적용된다(Play Console 의 국가 배포 선택과 함께 생각한다).
 
 ## 5. 알림 설정 (Firebase·APNs) — 자리표시자만
 
@@ -98,7 +108,7 @@ CONTACT is a calm 1:1 messenger where every message has an end.
 • Messages and photos disappear after the chat's time — 1 hour, 24 hours or 7 days — even if unread.
 • No sign-up, no phone number, no email. Just a name. Your identity is a key made on your phone.
 • Connect in person with a QR code, or with a one-time invite link that expires in 24 hours.
-• End-to-end encrypted. The server can't read your messages or see who sent them.
+• End-to-end encrypted. The server can't read your messages and doesn't keep who sent them.
 • Changing a chat's time needs both people to agree.
 • Screenshots are blocked on Android. On iPhone, the other person is told when you take one.
 • Notifications say only "New message".
@@ -115,7 +125,7 @@ CONTACT는 모든 메시지에 끝이 있는 조용한 1:1 메신저예요.
 • 메시지와 사진은 대화방의 시간(1시간·24시간·7일)이 지나면 사라져요. 읽지 않았어도요.
 • 가입·전화번호·이메일이 없어요. 이름 하나면 돼요. 휴대폰 안에서 만든 열쇠가 나예요.
 • 만나서 QR 코드로, 또는 24시간 뒤 사라지는 한 번용 초대 링크로 연결해요.
-• 종단간 암호화. 서버는 메시지를 읽을 수도, 누가 보냈는지 알 수도 없어요.
+• 종단간 암호화. 서버는 메시지를 읽을 수 없고, 누가 보냈는지 남기지 않아요.
 • 대화방 시간을 바꾸려면 두 사람이 모두 수락해야 해요.
 • Android에서는 캡처가 막히고, iPhone에서는 캡처하면 상대에게 알려요.
 • 알림에는 "새 메시지"만 보여요.
@@ -132,10 +142,10 @@ CONTACT는 모든 메시지에 끝이 있는 조용한 1:1 메신저예요.
 
 ## 7. 개인정보 라벨 (제안 — 사용자가 최종 판단)
 
-우리 서버가 갖는 것: 받는 기기 ID(공개 열쇠에서 만든 무작위 같은 값), 배달 토큰 해시, 알림 토큰(Apple·Google 이 준 값), 마지막 사용 날짜, 만료 전 암호문. 이름·전화번호·메일·연락처·위치·IP 기록 없음.
+우리 서버가 갖는 것: 기기 ID(공개 열쇠에서 만든 무작위 같은 값)·서명 공개 열쇠, 배달 토큰 해시, 알림 토큰(Apple·Google 이 준 값), 마지막 사용 날짜, 받은 봉투 누적 번호, 만료 전 암호문(받는 기기 ID·만료 시각과 함께), 초대(만든 기기 ID·만료 시각). 이름·전화번호·메일·연락처·위치·IP 기록 없음. 다만 서버를 고친 운영자나 Cloudflare 는 요청이 오가는 순간 IP·시각·기기 ID 를 맞춰 누가 누구에게 보냈는지 짐작할 수 있다(`docs/THREAT_MODEL.md` 3절) — 스토어 글·라벨 설명이 이보다 큰 약속("누가 보냈는지 알 수 없다")을 하지 않게 한다.
 
 - **App Store "앱 개인정보"**: (제안) "Identifiers → User ID / Device ID — App Functionality, 사용자와 연결 안 됨, 추적 안 함"을 적는다. 메시지·사진은 종단간 암호화라 개발자가 읽을 수 없고 만료 때 지워지므로 "수집"으로 보지 않는다(Apple 정의: 요청 처리에 필요한 기간보다 오래 보관하는 것). 판단이 애매하면 "Other User Content — App Functionality"를 더하는 쪽이 안전하다.
-- **Google Play "데이터 보안"**: (제안) "기기 또는 기타 ID — 앱 기능, 수집(공유 안 함), 전송 중 암호화, 사용자가 삭제 요청 가능(앱의 모두 지우기)". 종단간 암호화된 메시지·사진은 Play 기준상 공개 대상이 아니다. **Google ML Kit(QR 찍기)** 의 사용 통계가 실제로 나가는지 확인한 결과에 따라 "앱 상호작용·진단"을 더한다(USER_TODO 3절).
+- **Google Play "데이터 보안"**: (제안) "기기 또는 기타 ID — 앱 기능, 수집(공유 안 함), 전송 중 암호화, 사용자가 삭제 요청 가능(앱의 모두 지우기)". 종단간 암호화된 메시지·사진은 Play 기준상 공개 대상이 아니다. **Google ML Kit(QR 찍기)** 의 사용 통계가 실제로 나가는지 확인한 결과에 따라 "앱 상호작용·진단"을 더한다(USER_TODO 4절).
 - 공통으로 설명에 적을 것: 접속할 때 IP 주소는 Cloudflare(터널)와 서버가 순간적으로 보지만 서버는 저장하지 않는다(`docs/THREAT_MODEL.md` 3절). 처리방침(`web/contact/privacy.html`)과 같은 말이어야 한다.
 
 ## 8. 아이콘 바꾸기

@@ -84,12 +84,12 @@ void main() {
       g,
       contains('implementation("com.google.firebase:firebase-messaging")'),
     );
-    // Firebase 의존성은 BoM 과 messaging 둘뿐.
+    // Firebase 의존성은 BoM·messaging·installations(모두 지우기에서 설치 ID 지우기, S12) 셋뿐.
     expect(
       RegExp(
         r'"com\.google\.firebase:([a-z-]+)',
       ).allMatches(g).map((m) => m.group(1)).toSet(),
-      {'firebase-bom', 'firebase-messaging'},
+      {'firebase-bom', 'firebase-messaging', 'firebase-installations'},
     );
     expect(g, matches(RegExp(r'buildFeatures\s*\{\s*resValues = true\s*\}')));
     // 네 자원 이름은 Firebase 가 정한 이름 그대로, keep.xml 과 같다.
@@ -104,6 +104,18 @@ void main() {
       expect(keep, contains('@string/$name'), reason: name);
     }
     expect(g, contains('throw GradleException("Firebase 속성이 일부만'));
+  });
+
+  test('android_delete_token_also_deletes_firebase_installation', () {
+    // S12 넓은 검정 10번: 모두 지우기는 FCM 토큰을 지운 뒤 Firebase 설치 ID 도 지우고, 그 뒤에야 답한다.
+    final kt = _read(
+      'android/app/src/main/kotlin/app/mie/contact/PushChannel.kt',
+    );
+    final del = kt.indexOf('messaging.deleteToken()');
+    final inst = kt.indexOf('deleteInstallation {', del);
+    expect(del, greaterThan(0));
+    expect(inst, greaterThan(del));
+    expect(kt, contains('FirebaseInstallations.getInstance().delete()'));
   });
 
   test('ci_manifest_checks_fail_when_no_manifest', () {

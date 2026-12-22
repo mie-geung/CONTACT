@@ -1,7 +1,7 @@
 # 실기기 확인 목록
 
 개발 환경에는 Mac·실기기가 없어 CI 에서는 빌드만 확인한다. 아래는 사용자가 실제 휴대폰에서 확인할 항목이다
-(USER_TODO 3절). S12 에서 완성했다. 각 항목 옆에 확인한 기기·OS 판·날짜를 적는다. ☐ 아직 · ☑ 됨 · ☒ 안 됨.
+(USER_TODO 4절). S12 에서 완성했다. 각 항목 옆에 확인한 기기·OS 판·날짜를 적는다. ☐ 아직 · ☑ 됨 · ☒ 안 됨.
 
 **준비**: Android 휴대폰 2대 이상(가능하면 Android 9 이상 하나 + 7~8 하나, 13 이상 하나)과 iPhone 1대 이상(Face ID 기기, 가능하면 Touch ID 기기도).
 iPhone 끼리·Android 끼리·iPhone↔Android 를 모두 한 번씩 연결해 본다. 서버는 라즈베리파이(`server/deploy/README.md`)에 올린 것을 쓴다.
@@ -38,7 +38,7 @@ iPhone 끼리·Android 끼리·iPhone↔Android 를 모두 한 번씩 연결해 
 - ☐ 같은 초대 링크를 C 가 다시 누르면 "이 링크는 이미 쓰였거나 만료됐어요".
 - ☐ 내 QR 을 내가 찍으면 "내 코드예요". 이미 친구인 사람의 코드를 찍으면 그 방으로 간다.
 - ☐ 카메라 권한을 거부하면 "설정에서 카메라를 허용해 주세요" 한 줄.
-- ☐ (Android, USER_TODO 3절) QR 을 몇 번 찍은 뒤 `firebaselogging.googleapis.com`·`firebaselogging-pa.googleapis.com` 으로 나가는 연결이 없는지(PCAPdroid 앱이나 공유기·Pi-hole 로그).
+- ☐ (Android, USER_TODO 4절) QR 을 몇 번 찍은 뒤 `firebaselogging.googleapis.com`·`firebaselogging-pa.googleapis.com` 으로 나가는 연결이 없는지(PCAPdroid 앱이나 공유기·Pi-hole 로그).
 - ☐ 안전 번호(대화방 위 이름 → 안전 번호): 두 기기에 같은 숫자.
 
 ## 3. 대화(글)
@@ -144,6 +144,7 @@ iOS 판마다 확인이 필요하다(docs/stages/S9.md "위험과 한계").
 
 - ☐ 설정 → 모두 지우기 → 확인 → 시작 화면. 상대가 그 기기에 보내면 "더 보낼 수 없어요" 줄이 된다(서버에서 기기가 지워짐).
 - ☐ 비행기 모드에서 모두 지우기 → 휴대폰은 지워짐(서버는 90일 뒤 — 한계).
+- ☐ (S11a 넓은 검정 8번 — S12 넓은 검정 8번에서 되살림) 모두 지우기 → 이름 → 친구 다시 연결 → 앱을 뒤로 보내고 상대가 보냄 → **알림이 다시 온다**(Android·iPhone). Android 는 모두 지우기 때 Firebase 설치 ID 도 지우므로(S12) 새 설치 ID·새 토큰으로 오는지.
 - ☐ 앱을 지우고 다시 깔면 이전 이름·친구·대화가 **하나도 없다**(iPhone 은 Keychain 이 앱 삭제 뒤에도 남는데 첫 실행 표시로 지움 — 꼭 확인).
 - ☐ 백업 제외: Android 설정 → Google 백업을 켠 채 "지금 백업" 뒤 새 휴대폰(또는 초기화)으로 복원 → CONTACT 데이터가 오지 않는다. iPhone iCloud 백업·"새 iPhone 으로 옮기기" 뒤 CONTACT 는 새로 시작한다. (`adb backup` 은 Android 12 이상에서 안 되므로 쓰지 않는다.)
 
