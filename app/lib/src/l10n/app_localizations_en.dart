@@ -329,6 +329,139 @@ class AppLocalizationsEn extends AppLocalizations {
   String get timerCancel => 'Cancel';
 
   @override
+  String get codeBlocked => 'You blocked this person. Unblock in Settings.';
+
+  @override
+  String get settingsTitle => 'Settings';
+
+  @override
+  String get settingsSectionYou => 'You';
+
+  @override
+  String get settingsSectionSafety => 'Safety';
+
+  @override
+  String get settingsSectionHelp => 'Help';
+
+  @override
+  String get settingsName => 'Name';
+
+  @override
+  String get settingsDefaultTimer => 'Default timer';
+
+  @override
+  String get settingsBlocked => 'Blocked';
+
+  @override
+  String settingsBlockedCount(int count) {
+    return '$count';
+  }
+
+  @override
+  String get settingsNotifications => 'Notifications';
+
+  @override
+  String get settingsHideContent => 'Hide content';
+
+  @override
+  String get settingsHowTo => 'How to use CONTACT';
+
+  @override
+  String get settingsPrivacy => 'Privacy Policy';
+
+  @override
+  String get settingsDeleteAll => 'Delete everything';
+
+  @override
+  String settingsFooter(String version) {
+    return 'CONTACT $version · geung';
+  }
+
+  @override
+  String get settingsFooterNoVersion => 'CONTACT · geung';
+
+  @override
+  String get pageOpenFailed => 'Couldn\'t open the page.';
+
+  @override
+  String get deleteAllTitle => 'Delete everything?';
+
+  @override
+  String get deleteAllBody =>
+      'Your name, friends and chats on this phone are deleted, and this phone is removed from the server (if the server can\'t be reached, it\'s removed there after 90 days). This can\'t be undone.';
+
+  @override
+  String get deleteAllConfirm => 'Delete';
+
+  @override
+  String get nameEditTitle => 'Change your name';
+
+  @override
+  String get nameEditNote =>
+      'Your friends will see the new name. It goes to them encrypted, so the server can\'t read it.';
+
+  @override
+  String get nameEditSave => 'Save';
+
+  @override
+  String get saveFailedLine => 'Couldn\'t save. Try again.';
+
+  @override
+  String get blockedEmpty => 'No one is blocked.';
+
+  @override
+  String get unblock => 'Unblock';
+
+  @override
+  String get contactMenuHint => 'Safety number and block';
+
+  @override
+  String get contactMenuSafetyNumber => 'Safety number';
+
+  @override
+  String get contactMenuBlock => 'Block';
+
+  @override
+  String blockTitle(String name) {
+    return 'Block $name?';
+  }
+
+  @override
+  String get blockBody => 'Their messages won\'t show. They won\'t be told.';
+
+  @override
+  String safetyNumberNote(String name) {
+    return 'If $name\'s phone shows the same numbers, no one is in between.';
+  }
+
+  @override
+  String get safetyNumberFailed => 'Couldn\'t show the safety number.';
+
+  @override
+  String get notificationsNoContent =>
+      'Notifications only say \"New message\". They never show a name or what was said.';
+
+  @override
+  String get notificationsOsSettings =>
+      'To turn notifications on or off, use your phone\'s Settings.';
+
+  @override
+  String get howToConnect =>
+      'Tap + to add a friend with your QR code or an invite link.';
+
+  @override
+  String get howToTimer =>
+      'Each chat has one disappearing time: 1 hour, 24 hours or 7 days. Tap the ring at the top of a chat to ask for a change. It changes when your friend accepts.';
+
+  @override
+  String get howToUnread =>
+      'When the time is up, messages disappear quietly, even if they weren\'t read.';
+
+  @override
+  String get howToNoAccount =>
+      'There\'s no account. If you lose your phone or delete the app, your friends list is gone too, and you connect again.';
+
+  @override
   String get defaultTimerTitle => 'Default time for new chats';
 
   @override
@@ -359,4 +492,12 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get photoUnsupported => 'This photo can\'t be sent.';
+
+  @override
+  String roomPeerRenamed(String from, String to) {
+    return '$from changed their name to $to';
+  }
+
+  @override
+  String get previewRenamed => 'Name changed';
 }

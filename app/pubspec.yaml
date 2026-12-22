@@ -39,6 +39,8 @@ dependencies:
   mobile_scanner: ^7.5.1
   # 파일 경로 이어 붙이기(S3).
   path: ^1.9.1
+  # 설정 화면 아래 판 글자(S11a). 네이티브 설정 변경 없이 Flutter 가 스스로 등록한다.
+  package_info_plus: ^10.2.2
   # 앱 전용 저장 폴더(Application Support) 찾기(S3).
   path_provider: ^2.1.7
   # 화면 사이에 상태를 나눠 쓰기
@@ -51,6 +53,8 @@ dependencies:
   sqflite: ^2.4.8
   # 이름 NFC 정규화(Dart 기본 라이브러리에 없음, 순수 Dart).
   unorm_dart: ^0.3.4
+  # 처리방침 웹 페이지를 브라우저로 열기(S11a). canLaunchUrl 을 쓰지 않아 매니페스트·Info.plist 변경이 필요 없다.
+  url_launcher: ^6.3.3
 
 dev_dependencies:
   flutter_test:

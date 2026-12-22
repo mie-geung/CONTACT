@@ -87,6 +87,34 @@ void main() {
     expect(f[0], 0x01);
   });
 
+  test('blocked_peer_photo_blob_deleted (S11a 넓은 검정 4번)', () async {
+    final p = await pair(net);
+    // a 가 b 를 차단한 뒤 b 가 사진 3장을 보낸다.
+    expect(await p.a.backend.safety.block(p.roomA), isTrue);
+    for (var i = 0; i < 3; i++) {
+      expect(
+        await p.b.backend.photos.sendPhoto(p.roomB, photo()),
+        SendResult.queued,
+      );
+    }
+    await settle(p.b);
+    expect(net.server.blobs.length, 3);
+    await p.a.fetch();
+    await p.a.backend.photos.downloadsIdle();
+    expect(p.a.inbox(), 0, reason: '봉투는 ack');
+    expect(net.server.blobs, isEmpty, reason: '차단한 상대의 사진 blob 도 서버에서 지움');
+    expect(
+      [
+        for (final r in net.server.requests)
+          if (r.requestUri.startsWith('/v1/blobs/')) r.method,
+      ],
+      everyElement('DELETE'),
+      reason: '내려받지 않고 지우기만',
+    );
+    expect(mediaFiles(p.a), isEmpty);
+    expect(await p.a.boot.storage.db.query('messages'), isEmpty);
+  });
+
   test('photo_send_upload_failure_keeps_nothing', () async {
     final p = await pair(net);
     net.server.blobUploadFailures.add((503, 'internal'));

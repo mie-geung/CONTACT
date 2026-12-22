@@ -19,6 +19,7 @@ import 'features/pairing/link_router.dart';
 import 'features/pairing/pairing_scope.dart';
 import 'features/pairing/pairing_service.dart';
 import 'features/pairing/plugins.dart';
+import 'features/settings/settings_scope.dart';
 import 'l10n/app_localizations.dart';
 import 'platform/screen_guard.dart';
 import 'ui/theme.dart';
@@ -32,6 +33,8 @@ class ContactApp extends StatefulWidget {
     this.locale,
     this.plugins,
     this.screenGuard,
+    this.links,
+    this.appVersion,
   });
 
   /// 시작 상태 기계. 이 위젯이 시작하고, 사라질 때 닫는다.
@@ -49,6 +52,12 @@ class ContactApp extends StatefulWidget {
   /// 캡처·녹화 감시(S9a). null 이면 실제 채널 구현(iOS 에서만 채널을 씀, 그 밖은 아무것도 안 함).
   /// 테스트는 FakeScreenGuard 를 넣는다.
   final ScreenGuard? screenGuard;
+
+  /// 바깥 앱으로 링크 열기(S11a, 처리방침). null 이면 url_launcher. 시험은 가짜.
+  final LinkOpener? links;
+
+  /// 앱 판 읽기(S11a, 설정 맨 아래). null 이면 package_info_plus. 시험은 가짜.
+  final AppVersion? appVersion;
 
   @override
   State<ContactApp> createState() => _ContactAppState();
@@ -86,6 +95,24 @@ class _ContactAppState extends State<ContactApp> {
     return _scope = PairingScope(backend: backend, plugins: p);
   }
 
+  SettingsScope? _settings;
+
+  /// 설정 화면들이 쓰는 것(S11a). 백엔드에 안전·설정 기능이 있을 때만, 같은 백엔드면 같은 것.
+  SettingsScope? _settingsOf(PairingBackend? backend) {
+    final safety = backend?.safety;
+    final cfg = widget.controller.config.config;
+    if (safety == null || cfg == null) return _settings = null;
+    final s = _settings;
+    if (s != null && identical(s.safety, safety)) return s;
+    return _settings = SettingsScope(
+      safety: safety,
+      webBase: cfg.webBase,
+      deleteEverything: widget.controller.deleteEverything,
+      links: widget.links ?? const UrlLauncherLinks(),
+      version: widget.appVersion ?? const PackageInfoVersion(),
+    );
+  }
+
   @override
   void dispose() {
     _router?.dispose();
@@ -115,7 +142,10 @@ class _ContactAppState extends State<ContactApp> {
             listenable: widget.controller,
             builder: (context, _) => Provider<PairingScope?>.value(
               value: _scopeOf(widget.controller.backend),
-              child: child,
+              child: Provider<SettingsScope?>.value(
+                value: _settingsOf(widget.controller.backend),
+                child: child,
+              ),
             ),
           ),
         ),

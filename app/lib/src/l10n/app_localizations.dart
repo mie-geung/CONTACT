@@ -578,6 +578,240 @@ abstract class AppLocalizations {
   /// **'Cancel'**
   String get timerCancel;
 
+  /// (제안) 차단한 사람의 QR·초대 링크를 다시 찍거나 열었을 때 한 줄(S11a).
+  ///
+  /// In en, this message translates to:
+  /// **'You blocked this person. Unblock in Settings.'**
+  String get codeBlocked;
+
+  /// 설정 화면 큰 제목(디자인 화면 11). 대화 목록 톱니의 화면 읽기 이름으로도 씀.
+  ///
+  /// In en, this message translates to:
+  /// **'Settings'**
+  String get settingsTitle;
+
+  /// 설정 첫 묶음 제목(디자인).
+  ///
+  /// In en, this message translates to:
+  /// **'You'**
+  String get settingsSectionYou;
+
+  /// 설정 둘째 묶음 제목(디자인).
+  ///
+  /// In en, this message translates to:
+  /// **'Safety'**
+  String get settingsSectionSafety;
+
+  /// 설정 셋째 묶음 제목(디자인).
+  ///
+  /// In en, this message translates to:
+  /// **'Help'**
+  String get settingsSectionHelp;
+
+  /// 설정 행: 내 이름(디자인).
+  ///
+  /// In en, this message translates to:
+  /// **'Name'**
+  String get settingsName;
+
+  /// 설정 행: 새 대화 기본 시간(디자인).
+  ///
+  /// In en, this message translates to:
+  /// **'Default timer'**
+  String get settingsDefaultTimer;
+
+  /// 설정 행: 차단한 사람(디자인).
+  ///
+  /// In en, this message translates to:
+  /// **'Blocked'**
+  String get settingsBlocked;
+
+  /// 설정 행 '차단한 사람' 오른쪽 값(디자인 영어 '0', 한국어 '0명').
+  ///
+  /// In en, this message translates to:
+  /// **'{count}'**
+  String settingsBlockedCount(int count);
+
+  /// 설정 행: 알림(디자인).
+  ///
+  /// In en, this message translates to:
+  /// **'Notifications'**
+  String get settingsNotifications;
+
+  /// 설정 행 '알림' 오른쪽 값(디자인, 늘 같음 — 알림에는 내용이 없음).
+  ///
+  /// In en, this message translates to:
+  /// **'Hide content'**
+  String get settingsHideContent;
+
+  /// 설정 행·사용법 화면 제목(디자인).
+  ///
+  /// In en, this message translates to:
+  /// **'How to use CONTACT'**
+  String get settingsHowTo;
+
+  /// 설정 행: 처리방침 웹 페이지 열기(디자인).
+  ///
+  /// In en, this message translates to:
+  /// **'Privacy Policy'**
+  String get settingsPrivacy;
+
+  /// (제안) 설정 맨 아래 묶음의 한 행(S11a).
+  ///
+  /// In en, this message translates to:
+  /// **'Delete everything'**
+  String get settingsDeleteAll;
+
+  /// 설정 맨 아래 작은 회색 글자(디자인). version = 앱 판(예: 1.0.0).
+  ///
+  /// In en, this message translates to:
+  /// **'CONTACT {version} · geung'**
+  String settingsFooter(String version);
+
+  /// 판을 읽지 못했을 때 설정 맨 아래 글자.
+  ///
+  /// In en, this message translates to:
+  /// **'CONTACT · geung'**
+  String get settingsFooterNoVersion;
+
+  /// (제안) 처리방침 웹 페이지를 열지 못했을 때 한 줄.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t open the page.'**
+  String get pageOpenFailed;
+
+  /// (제안) 모두 지우기 확인 대화상자 제목.
+  ///
+  /// In en, this message translates to:
+  /// **'Delete everything?'**
+  String get deleteAllTitle;
+
+  /// (제안) 모두 지우기 확인 대화상자 설명.
+  ///
+  /// In en, this message translates to:
+  /// **'Your name, friends and chats on this phone are deleted, and this phone is removed from the server (if the server can\'t be reached, it\'s removed there after 90 days). This can\'t be undone.'**
+  String get deleteAllBody;
+
+  /// (제안) 모두 지우기 확인 대화상자의 지우기 버튼.
+  ///
+  /// In en, this message translates to:
+  /// **'Delete'**
+  String get deleteAllConfirm;
+
+  /// (제안) 이름 바꾸기 화면 제목.
+  ///
+  /// In en, this message translates to:
+  /// **'Change your name'**
+  String get nameEditTitle;
+
+  /// (제안) 이름 바꾸기 화면 회색 설명.
+  ///
+  /// In en, this message translates to:
+  /// **'Your friends will see the new name. It goes to them encrypted, so the server can\'t read it.'**
+  String get nameEditNote;
+
+  /// (제안) 이름 바꾸기 화면 강조 버튼.
+  ///
+  /// In en, this message translates to:
+  /// **'Save'**
+  String get nameEditSave;
+
+  /// (제안) 이름 바꾸기·차단·차단 해제를 저장하지 못했을 때 한 줄.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t save. Try again.'**
+  String get saveFailedLine;
+
+  /// (제안) 차단 목록이 비었을 때 회색 한 줄.
+  ///
+  /// In en, this message translates to:
+  /// **'No one is blocked.'**
+  String get blockedEmpty;
+
+  /// (제안) 차단 목록 줄 오른쪽 작은 버튼.
+  ///
+  /// In en, this message translates to:
+  /// **'Unblock'**
+  String get unblock;
+
+  /// (제안) 방 머리 이름을 누르면 여는 메뉴(화면 읽기 안내).
+  ///
+  /// In en, this message translates to:
+  /// **'Safety number and block'**
+  String get contactMenuHint;
+
+  /// (제안) 상대 메뉴 한 줄·안전 번호 화면 제목.
+  ///
+  /// In en, this message translates to:
+  /// **'Safety number'**
+  String get contactMenuSafetyNumber;
+
+  /// (제안) 상대 메뉴 한 줄·차단 확인 버튼.
+  ///
+  /// In en, this message translates to:
+  /// **'Block'**
+  String get contactMenuBlock;
+
+  /// (제안) 차단 확인 대화상자 제목.
+  ///
+  /// In en, this message translates to:
+  /// **'Block {name}?'**
+  String blockTitle(String name);
+
+  /// (제안) 차단 확인 대화상자 설명.
+  ///
+  /// In en, this message translates to:
+  /// **'Their messages won\'t show. They won\'t be told.'**
+  String get blockBody;
+
+  /// (제안) 안전 번호 화면 아래 회색 설명.
+  ///
+  /// In en, this message translates to:
+  /// **'If {name}\'s phone shows the same numbers, no one is in between.'**
+  String safetyNumberNote(String name);
+
+  /// (제안) 안전 번호를 계산하지 못했을 때 한 줄.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t show the safety number.'**
+  String get safetyNumberFailed;
+
+  /// (제안) 알림 안내 화면 첫 문단.
+  ///
+  /// In en, this message translates to:
+  /// **'Notifications only say \"New message\". They never show a name or what was said.'**
+  String get notificationsNoContent;
+
+  /// (제안) 알림 안내 화면 둘째 문단(설정 열기 버튼은 S11b).
+  ///
+  /// In en, this message translates to:
+  /// **'To turn notifications on or off, use your phone\'s Settings.'**
+  String get notificationsOsSettings;
+
+  /// (제안) 사용법 1.
+  ///
+  /// In en, this message translates to:
+  /// **'Tap + to add a friend with your QR code or an invite link.'**
+  String get howToConnect;
+
+  /// (제안) 사용법 2.
+  ///
+  /// In en, this message translates to:
+  /// **'Each chat has one disappearing time: 1 hour, 24 hours or 7 days. Tap the ring at the top of a chat to ask for a change. It changes when your friend accepts.'**
+  String get howToTimer;
+
+  /// (제안) 사용법 3(확정 사항: 안 읽은 메시지도 조용히 사라짐).
+  ///
+  /// In en, this message translates to:
+  /// **'When the time is up, messages disappear quietly, even if they weren\'t read.'**
+  String get howToUnread;
+
+  /// (제안) 사용법 4(확정 사항: 분실 = 친구 목록 사라짐).
+  ///
+  /// In en, this message translates to:
+  /// **'There\'s no account. If you lose your phone or delete the app, your friends list is gone too, and you connect again.'**
+  String get howToNoAccount;
+
   /// 새 대화 기본 시간 화면 제목(설정 행 이름과 같음, 화면은 제안).
   ///
   /// In en, this message translates to:
@@ -625,6 +859,18 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'This photo can\'t be sent.'**
   String get photoUnsupported;
+
+  /// (제안) 대화방 가운데 작은 회색 한 줄: 상대가 이름을 바꿈(사칭 막기). 다른 메시지처럼 시간이 지나면 사라짐.
+  ///
+  /// In en, this message translates to:
+  /// **'{from} changed their name to {to}'**
+  String roomPeerRenamed(String from, String to);
+
+  /// (제안) 대화 목록 미리보기: 마지막 줄이 상대 이름 바뀜 줄일 때.
+  ///
+  /// In en, this message translates to:
+  /// **'Name changed'**
+  String get previewRenamed;
 }
 
 class _AppLocalizationsDelegate

@@ -41,6 +41,7 @@ import '../../data/repos/contact_repo.dart';
 import '../../data/repos/message_repo.dart';
 import '../../data/repos/room_repo.dart';
 import '../../data/storage.dart';
+import '../../data/renamed.dart';
 import '../../net/envelope_receiver.dart' show RoomChange;
 import '../photo/photo_meta.dart';
 import '../photo/photo_service.dart' show photoUnavailableStatus;
@@ -199,6 +200,8 @@ class ChatMessage {
     this.body,
     this.sendingSince,
     this.photo,
+    this.renamedFrom,
+    this.renamedTo,
   });
 
   /// 행 ID(다시 보내기·지우기에 씀).
@@ -226,6 +229,10 @@ class ChatMessage {
 
   /// 사진(종류가 photo 일 때, S7). 그 밖은 null.
   final ChatPhoto? photo;
+
+  /// 상대 이름 바뀜 줄(종류가 renamed 일 때, S11a (제안)): 옛 이름·새 이름. 그 밖은 null.
+  final String? renamedFrom;
+  final String? renamedTo;
 
   @override
   String toString() => 'ChatMessage($id, $kind, $status, …)';
@@ -255,7 +262,7 @@ abstract interface class ChatService {
   /// 되감기 막기 시계라서, 화면과 엔진이 만료를 다르게 보는 일이 없다(제안).
   Clock get clock;
 
-  /// 대화 목록(정렬: 살아 있는 메시지가 있는 방은 마지막 시각 늦은 순, 사라진 대화는 그 아래 방 만든 때 늦은 순).
+  /// 대화 목록(차단한 상대의 방은 뺌. 정렬: 살아 있는 메시지가 있는 방은 마지막 시각 늦은 순, 사라진 대화는 그 아래 방 만든 때 늦은 순).
   Future<List<ChatSummary>> chats();
 
   /// 방 하나의 요약(방 머리·더 보낼 수 없음·방 시간, S6b). 방이 없으면 null.
@@ -363,6 +370,8 @@ class StorageChatService implements ChatService {
   Future<List<ChatSummary>> chats() async {
     final out = <ChatSummary>[];
     for (final r in await _s.rooms.list()) {
+      // 차단한 상대의 방은 목록에서 숨긴다(S11a).
+      if (await _s.contacts.isBlocked(r.contactId)) continue;
       final c = await _summary(r);
       if (c != null) out.add(c);
     }
@@ -437,6 +446,7 @@ class StorageChatService implements ChatService {
       if (m.expiresAt <= now) continue;
       String? body;
       ChatPhoto? photo;
+      ({String from, String to})? renamed;
       final b = m.body;
       if (m.kind == 'photo') photo = _photoOf(m);
       if (b != null) {
@@ -446,9 +456,13 @@ class StorageChatService implements ChatService {
           } on FormatException {
             body = null;
           }
+        } else if (m.kind == renamedKind) {
+          renamed = decodeRenamed(b);
         }
         wipe(b);
       }
+      // 읽지 못한 이름 바뀜 줄은 보이지 않는다(만료 때 지워짐).
+      if (m.kind == renamedKind && renamed == null) continue;
       final k = m.photoKey;
       if (k != null) wipe(k);
       out.add(
@@ -464,6 +478,8 @@ class StorageChatService implements ChatService {
           status: m.status,
           sendingSince: m.fromMe ? (m.sendStarted ?? m.created) : null,
           photo: photo,
+          renamedFrom: renamed?.from,
+          renamedTo: renamed?.to,
         ),
       );
     }

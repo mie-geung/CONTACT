@@ -101,10 +101,13 @@ class SyncService {
     } catch (_) {}
   }
 
+  /// 멈춘다. 도는 가져오기가 있으면 끝나기를 기다린다(DB 를 닫기 전에 쓰기가 끝나게, S11a 넓은 검정 1번).
+  /// 서버 클라이언트를 먼저 닫으면 도는 가져오기는 다음 요청에서 바로 실패하므로 오래 걸리지 않는다.
   Future<void> dispose() async {
     _disposed = true;
     _poller.dispose();
     _sender.stop();
     await _realtime?.dispose();
+    await _poller.idle();
   }
 }

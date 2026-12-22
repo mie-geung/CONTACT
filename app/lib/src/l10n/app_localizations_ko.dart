@@ -322,6 +322,134 @@ class AppLocalizationsKo extends AppLocalizations {
   String get timerCancel => '취소';
 
   @override
+  String get codeBlocked => '차단한 사람이에요. 설정에서 차단을 풀 수 있어요.';
+
+  @override
+  String get settingsTitle => '설정';
+
+  @override
+  String get settingsSectionYou => '나';
+
+  @override
+  String get settingsSectionSafety => '안전';
+
+  @override
+  String get settingsSectionHelp => '도움';
+
+  @override
+  String get settingsName => '내 이름';
+
+  @override
+  String get settingsDefaultTimer => '새 대화 기본 시간';
+
+  @override
+  String get settingsBlocked => '차단한 사람';
+
+  @override
+  String settingsBlockedCount(int count) {
+    return '$count명';
+  }
+
+  @override
+  String get settingsNotifications => '알림';
+
+  @override
+  String get settingsHideContent => '내용 숨김';
+
+  @override
+  String get settingsHowTo => 'CONTACT 사용법';
+
+  @override
+  String get settingsPrivacy => '개인정보 처리방침';
+
+  @override
+  String get settingsDeleteAll => '모두 지우기';
+
+  @override
+  String settingsFooter(String version) {
+    return 'CONTACT $version · geung';
+  }
+
+  @override
+  String get settingsFooterNoVersion => 'CONTACT · geung';
+
+  @override
+  String get pageOpenFailed => '페이지를 열지 못했어요.';
+
+  @override
+  String get deleteAllTitle => '모두 지울까요?';
+
+  @override
+  String get deleteAllBody =>
+      '이 기기의 이름·친구·대화가 모두 지워지고 서버에서도 이 기기가 지워져요(서버에 닿지 못하면 서버에서는 90일 뒤 지워져요). 되돌릴 수 없어요.';
+
+  @override
+  String get deleteAllConfirm => '지우기';
+
+  @override
+  String get nameEditTitle => '이름 바꾸기';
+
+  @override
+  String get nameEditNote => '친구들에게 새 이름으로 보여요. 암호화해서 보내므로 서버는 읽을 수 없어요.';
+
+  @override
+  String get nameEditSave => '저장';
+
+  @override
+  String get saveFailedLine => '저장하지 못했어요. 다시 시도해 주세요.';
+
+  @override
+  String get blockedEmpty => '차단한 사람이 없어요.';
+
+  @override
+  String get unblock => '차단 해제';
+
+  @override
+  String get contactMenuHint => '안전 번호·차단';
+
+  @override
+  String get contactMenuSafetyNumber => '안전 번호';
+
+  @override
+  String get contactMenuBlock => '차단';
+
+  @override
+  String blockTitle(String name) {
+    return '$name님을 차단할까요?';
+  }
+
+  @override
+  String get blockBody => '이 사람의 메시지가 보이지 않아요. 상대에게는 알리지 않아요.';
+
+  @override
+  String safetyNumberNote(String name) {
+    return '$name님 휴대폰에도 같은 숫자가 보이면 중간에 끼어든 사람이 없어요.';
+  }
+
+  @override
+  String get safetyNumberFailed => '안전 번호를 보여 주지 못했어요.';
+
+  @override
+  String get notificationsNoContent => '알림은 이름·내용 없이 \'새 메시지\'로만 와요.';
+
+  @override
+  String get notificationsOsSettings => '알림을 켜고 끄는 것은 휴대폰 설정에서 해요.';
+
+  @override
+  String get howToConnect => '+ 를 눌러 QR 코드나 초대 링크로 친구를 연결해요.';
+
+  @override
+  String get howToTimer =>
+      '대화마다 사라지는 시간이 하나 있어요(1시간·24시간·7일). 대화방 위 오른쪽 원을 눌러 바꾸자고 할 수 있고, 친구가 수락하면 바뀌어요.';
+
+  @override
+  String get howToUnread => '시간이 지나면 읽지 않은 메시지도 조용히 사라져요.';
+
+  @override
+  String get howToNoAccount =>
+      '계정이 없어요. 휴대폰을 잃거나 앱을 지우면 친구 목록도 사라지니 다시 연결해 주세요.';
+
+  @override
   String get defaultTimerTitle => '새 대화 기본 시간';
 
   @override
@@ -351,4 +479,12 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get photoUnsupported => '이 사진은 보낼 수 없어요';
+
+  @override
+  String roomPeerRenamed(String from, String to) {
+    return '$from 님이 이름을 $to(으)로 바꿨어요';
+  }
+
+  @override
+  String get previewRenamed => '이름이 바뀌었어요';
 }

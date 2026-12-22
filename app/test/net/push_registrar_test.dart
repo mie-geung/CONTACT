@@ -72,6 +72,31 @@ void main() {
       expect(e.puts, 2);
     });
 
+    test('push_registrar_stop_cancels_inflight (S11a 넓은 검정 2번)', () async {
+      final e = await _Env.create();
+      e.push
+        ..granted = true
+        ..nextToken = _tokA
+        ..tokenGate = Completer<void>();
+      final r = e.registrar();
+      final running = r.sync();
+      await pumpEventQueue();
+      expect(e.push.tokenCalls, 1, reason: '토큰을 기다리는 중');
+      // 모두 지우기: 멈춘 뒤 토큰이 도착.
+      final stopped = r.stop();
+      e.push.tokenGate!.complete();
+      await running;
+      await stopped;
+      expect(e.calls, isEmpty, reason: '멈춘 뒤에는 서버에 넣지 않음');
+      expect(e.authCalls, 0, reason: '서명 정보도 만들지 않음');
+      // 멈춘 뒤의 sync·묻기는 아무것도 하지 않는다.
+      await r.sync();
+      await r.askIfNeeded(() async => true);
+      expect(e.push.tokenCalls, 1);
+      expect(e.push.requestCalls, 0);
+      expect(e.calls, isEmpty);
+    });
+
     test('push_registrar_resends_after_24h', () async {
       final e = await _Env.create();
       e.push

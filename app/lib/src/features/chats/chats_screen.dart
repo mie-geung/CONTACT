@@ -1,7 +1,7 @@
 // 화면 3: 대화 목록. 디자인 `contact-v2-1` 세 번째·`contact-v2-english` 두 번째.
 //
-// 왼쪽 큰 제목 "대화", 오른쪽 + (S5: 친구 연결 화면 4 로). 톱니는 S11 에서 보이게 한다(눌러도 아무 일 없는
-// 버튼을 두지 않으려고 지금은 숨김). 대화가 없으면 가운데 회색 한 줄((제안) "+ 를 눌러 친구를 연결하세요").
+// 왼쪽 큰 제목 "대화", 오른쪽 + (S5: 친구 연결 화면 4 로)와 톱니(S11a: 설정 화면 11 로). 설정 기능
+// ([SettingsScope])이 없으면(S4·S5 시험) 톱니를 숨긴다. 대화가 없으면 가운데 회색 한 줄((제안) "+ 를 눌러 친구를 연결하세요").
 // 방 줄(S6b, [ChatRow]): 이름·미리보기·시각·남은 시간 링. 방이 하나 이상이면 목록 아래 가운데 작은 회색 설명
 // "오른쪽 작은 원은 가장 먼저 사라질 메시지까지 남은 시간이에요."(디자인 문구)
 // 다시 그리기: 대화 엔진의 `changes`(받기·보내기·만료 sweep)와, 1분마다·다음 만료 때 도는 타이머(링·사라진
@@ -22,6 +22,8 @@ import '../pairing/pairing_scope.dart';
 import '../pairing/pairing_service.dart';
 import '../room/chat_service.dart';
 import '../room/room_controller.dart' show SerialReload, redrawEveryMs;
+import '../settings/settings_scope.dart';
+import '../settings/settings_screen.dart';
 import 'chat_row.dart';
 
 /// 목록 요약에 이미 지난 만료가 있으면 이만큼 뒤에 다시 읽는다.
@@ -195,6 +197,24 @@ class _ChatsScreenState extends State<ChatsScreen> with WidgetsBindingObserver {
                               child: Icon(
                                 Icons.add,
                                 size: 26,
+                                color: AppColors.ink,
+                              ),
+                            ),
+                          ),
+                        ),
+                      if (SettingsScope.maybeOf(context) != null)
+                        Semantics(
+                          button: true,
+                          label: l10n.settingsTitle,
+                          child: GestureDetector(
+                            key: const Key('chats.settings'),
+                            behavior: HitTestBehavior.opaque,
+                            onTap: () => unawaited(openSettings(context)),
+                            child: const SizedBox.square(
+                              dimension: 48,
+                              child: Icon(
+                                Icons.settings_outlined,
+                                size: 24,
                                 color: AppColors.ink,
                               ),
                             ),
