@@ -23,6 +23,7 @@ import 'package:contact/src/features/room/screenshot_line.dart';
 import 'package:contact/src/features/room/screenshot_reporter.dart';
 import 'package:contact/src/features/room/visible_room.dart';
 import 'package:contact/src/l10n/app_localizations.dart';
+import 'package:contact/src/platform/app_lock_auth.dart';
 import 'package:contact/src/platform/screen_guard.dart';
 import 'package:contact/src/ui/theme.dart';
 import 'package:flutter/material.dart';
@@ -31,6 +32,7 @@ import 'package:provider/provider.dart';
 
 import '../../onboarding/fakes.dart';
 import '../../photo/photo_test_helpers.dart';
+import '../../safety/safety_fakes.dart';
 import '../chat_fakes.dart';
 
 Finder _k(String key) => find.byKey(ValueKey(key));
@@ -475,6 +477,57 @@ void main() {
       await tester.tap(find.text('Mia'));
       await Harness.settle(tester);
       expect(find.byType(RoomScreen), findsOneWidget);
+      guard.emit(const ScreenshotTaken());
+      await Harness.settle(tester);
+      expect(h.chat.screenshots, ['r']);
+    });
+
+    // S11b: 앱 잠금 덮개는 Navigator 길이 아니라 그 아래 방이 "보이는 방"으로 남는다. 덮개가 가리는 동안은
+    // 캡처 알림을 보내지 않고, 풀면 다시 보낸다.
+    testWidgets('app_lock_cover_blocks_screenshot_notice', (tester) async {
+      final ah = await appHarness(tester);
+      final safety = FakeSafety();
+      safety.appLock.on = true;
+      h.backend.safety = safety;
+      final auth = FakeAppLockAuth()..answers.addAll([true, false]);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pumpWidget(
+        ContactApp(
+          controller: ah.controller,
+          clock: ah.session.clock,
+          locale: const Locale('en'),
+          plugins: h.plugins.plugins,
+          screenGuard: guard,
+          appLockAuth: auth,
+        ),
+      );
+      await Harness.settle(tester);
+      expect(auth.calls, 1, reason: '켜져 있으면 처음에 한 번 인증');
+      expect(find.byType(ChatsScreen), findsOneWidget);
+      await tester.tap(find.text('Mia'));
+      await Harness.settle(tester);
+      expect(find.byType(RoomScreen), findsOneWidget);
+      // 뒤로 갔다 돌아옴 → 인증 실패 → 방 위에 잠금 덮개.
+      for (final st in [
+        AppLifecycleState.inactive,
+        AppLifecycleState.hidden,
+        AppLifecycleState.paused,
+        AppLifecycleState.hidden,
+        AppLifecycleState.inactive,
+        AppLifecycleState.resumed,
+      ]) {
+        tester.binding.handleAppLifecycleStateChanged(st);
+        await Harness.settle(tester);
+      }
+      expect(auth.calls, 2);
+      expect(find.byKey(const Key('appLockCover')), findsOneWidget);
+      guard.emit(const ScreenshotTaken());
+      await Harness.settle(tester);
+      expect(h.chat.screenshots, isEmpty, reason: '덮개가 가리는 동안은 보내지 않음');
+      // 풀면 다시 보낸다.
+      await tester.tap(find.byKey(const Key('appLockCover.unlock')));
+      await Harness.settle(tester);
+      expect(find.byKey(const Key('appLockCover')), findsNothing);
       guard.emit(const ScreenshotTaken());
       await Harness.settle(tester);
       expect(h.chat.screenshots, ['r']);

@@ -1,7 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <!-- 앱 잠금(S11b): local_auth 가 Android 8 이하에서 지문 창을 띄울 때 죽지 않게 AppCompat 테마를 부모로 쓴다
+         (local_auth_android 안내). 밝은 테마·제목 줄 없음은 그대로. AppCompat 은 build.gradle.kts 의존성. -->
     <!-- 기기가 어두운 모드여도 앱은 밝은 테마만 쓰므로 시작 창도 밝은 테마(흰 바탕)로 둔다. -->
-    <style name="LaunchTheme" parent="@android:style/Theme.Light.NoTitleBar">
+    <style name="LaunchTheme" parent="Theme.AppCompat.Light.NoActionBar">
         <!-- Show a splash screen on the activity. Automatically removed when
              the Flutter engine draws its first frame -->
         <item name="android:windowBackground">@drawable/launch_background</item>
@@ -14,7 +16,7 @@
          This Theme is only used starting with V2 of Flutter's Android embedding. -->
     <!-- 앱은 밝은 테마만 쓰므로 기기가 어두운 모드여도 창 바탕을 흰색으로 둔다
          (키보드·화면 전환 순간에 검은 가장자리가 비치지 않게. S0 검정 10번). -->
-    <style name="NormalTheme" parent="@android:style/Theme.Light.NoTitleBar">
+    <style name="NormalTheme" parent="Theme.AppCompat.Light.NoActionBar">
         <item name="android:windowBackground">@android:color/white</item>
     </style>
 </resources>

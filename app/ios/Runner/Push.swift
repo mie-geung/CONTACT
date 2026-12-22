@@ -14,6 +14,8 @@
 // - clearAll: 떠 있는 알림을 모두 지우고 배지를 0으로.
 // - deleteToken: APNs 등록을 푼다("모두 지우기", S11a). Apple 은 다시 등록할 때 같은 토큰을 줄 수 있다(한계 —
 //   서버에서는 기기 지우기와 함께 토큰도 지워짐).
+// - openSettings → Bool: 휴대폰 설정의 이 앱 알림 화면을 연다(S11b, 알림 안내 화면의 "설정 열기").
+//   iOS 16+ 는 openNotificationSettingsURLString(앱 알림 설정), 그 아래는 openSettingsURLString(앱 설정). 못 열면 false.
 //
 // 환경(kind) 판별: 디버그/릴리스가 아니라 **서명 프로필**로 정한다(개발 프로필로 서명한 릴리스 빌드도
 // sandbox 토큰을 받기 때문). 앱 묶음의 embedded.mobileprovision 안 평문 plist 의 Entitlements → aps-environment:
@@ -71,6 +73,8 @@ final class Push: NSObject, UNUserNotificationCenterDelegate {
         self.token(result)
       case "clearAll":
         self.clearAll(result)
+      case "openSettings":
+        self.openSettings(result)
       case "deleteToken":
         // 기다리던 토큰 요청은 실패로 끝낸다(등록을 푸는 중이므로).
         self.finishToken(nil)
@@ -198,6 +202,23 @@ final class Push: NSObject, UNUserNotificationCenterDelegate {
       UIApplication.shared.applicationIconBadgeNumber = 0
     }
     result(nil)
+  }
+
+  // MARK: - 설정 열기(S11b)
+
+  private func openSettings(_ result: @escaping FlutterResult) {
+    var link = UIApplication.openSettingsURLString
+    if #available(iOS 16.0, *) {
+      link = UIApplication.openNotificationSettingsURLString
+    }
+    guard let url = URL(string: link) else {
+      result(false)
+      return
+    }
+    // 끝나면 메인 스레드에서 불린다(UIApplication.open 의 completionHandler).
+    UIApplication.shared.open(url, options: [:]) { opened in
+      result(opened)
+    }
   }
 
   // MARK: - 환경(sandbox/운영) 판별

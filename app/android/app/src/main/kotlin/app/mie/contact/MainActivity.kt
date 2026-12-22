@@ -2,7 +2,7 @@ package app.mie.contact
 
 import android.os.Bundle
 import android.view.WindowManager
-import io.flutter.embedding.android.FlutterActivity
+import io.flutter.embedding.android.FlutterFragmentActivity
 import io.flutter.embedding.engine.FlutterEngine
 
 // 앱의 유일한 화면(Activity).
@@ -14,12 +14,15 @@ import io.flutter.embedding.engine.FlutterEngine
 // - Android 에는 캡처 알림 채널이 없다: 캡처 자체가 막히므로 알릴 일이 없다
 //   (Dart 의 ScreenGuard 는 Android 에서 빈 이벤트·"녹화 아님"을 돌려준다).
 //
-// 주의: S11 에서 앱 잠금(local_auth) 때문에 FlutterFragmentActivity 로 바꾸더라도
-// 이 onCreate(특히 setFlags 를 super.onCreate 앞에 두는 것)를 그대로 옮길 것.
+// 앱 잠금(S11b): local_auth(지문·얼굴·기기 암호 창 BiometricPrompt)는 FragmentActivity 가 있어야 해서
+// FlutterActivity 대신 FlutterFragmentActivity 를 쓴다. 바꿀 때 아래 onCreate(setFlags 를 super.onCreate 앞에
+// 두는 것), 알림 채널 붙이기·떼기, 권한 결과 넘기기를 그대로 옮겼다. FlutterFragmentActivity 도 이 세 메서드를
+// 열어 두고 있다(configureFlutterEngine·cleanUpFlutterEngine·onRequestPermissionsResult).
+// 테마: local_auth 안내대로 res/values/styles.xml 의 테마를 AppCompat 계열로 바꿨다(Android 8 이하 지문 창).
 //
 // 알림(S10b): 알림 채널(PushChannel.kt)을 엔진에 붙이고, Android 13+ 알림 권한 창의 결과를 넘겨준다
 // (Flutter 알림 플러그인 없이 — PLAN 2.8).
-class MainActivity : FlutterActivity() {
+class MainActivity : FlutterFragmentActivity() {
     private var push: PushChannel? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {

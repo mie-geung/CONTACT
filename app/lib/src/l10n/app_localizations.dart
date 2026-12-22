@@ -812,6 +812,108 @@ abstract class AppLocalizations {
   /// **'There\'s no account. If you lose your phone or delete the app, your friends list is gone too, and you connect again.'**
   String get howToNoAccount;
 
+  /// (제안, S11b) 설정 안전 묶음: 앱 잠금 행 이름.
+  ///
+  /// In en, this message translates to:
+  /// **'App lock'**
+  String get settingsAppLock;
+
+  /// (제안, S11b) 설정 값: 켜짐.
+  ///
+  /// In en, this message translates to:
+  /// **'On'**
+  String get settingsOn;
+
+  /// (제안, S11b) 설정 값: 꺼짐.
+  ///
+  /// In en, this message translates to:
+  /// **'Off'**
+  String get settingsOff;
+
+  /// (제안, S11b) 앱 잠금 행 아래 회색 한 줄: 기기에 화면 잠금(암호·생체)이 없어 켤 수 없음.
+  ///
+  /// In en, this message translates to:
+  /// **'Set a screen lock on your phone first.'**
+  String get appLockUnavailable;
+
+  /// (제안, S11b) Android 인증 창 제목.
+  ///
+  /// In en, this message translates to:
+  /// **'Unlock CONTACT'**
+  String get appLockTitle;
+
+  /// (제안, S11b) 인증 창 안 설명(iOS·Android).
+  ///
+  /// In en, this message translates to:
+  /// **'Use your face, fingerprint or phone passcode.'**
+  String get appLockReason;
+
+  /// (제안, S11b) 잠금 덮개의 강조 버튼(자동 인증이 실패·취소됐을 때).
+  ///
+  /// In en, this message translates to:
+  /// **'Unlock'**
+  String get appLockUnlock;
+
+  /// (제안, S11b) 상대 메뉴 셋째 줄: 신고.
+  ///
+  /// In en, this message translates to:
+  /// **'Report'**
+  String get contactMenuReport;
+
+  /// (제안, S11b) 신고 화면 제목.
+  ///
+  /// In en, this message translates to:
+  /// **'Report'**
+  String get reportTitle;
+
+  /// (제안, S11b) 신고 화면 회색 한 줄: 앱 밖으로 평문이 나가는 유일한 길.
+  ///
+  /// In en, this message translates to:
+  /// **'Only the messages you pick leave CONTACT, in an email you send yourself.'**
+  String get reportNotice;
+
+  /// (제안, S11b) 신고 화면: 고를 받은 글이 없음.
+  ///
+  /// In en, this message translates to:
+  /// **'There are no messages from this person to report.'**
+  String get reportEmpty;
+
+  /// (제안, S11b) 신고 화면 강조 버튼: 메일 앱 열기.
+  ///
+  /// In en, this message translates to:
+  /// **'Email'**
+  String get reportSend;
+
+  /// (제안, S11b) 신고: 메일 앱을 열지 못함.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t find an email app.'**
+  String get reportNoMailApp;
+
+  /// (제안, S11b) 신고 메일 제목.
+  ///
+  /// In en, this message translates to:
+  /// **'CONTACT report'**
+  String get reportMailSubject;
+
+  /// (제안, S11b) 신고 메일 본문 첫 줄(그 아래 고른 글).
+  ///
+  /// In en, this message translates to:
+  /// **'Messages I received in CONTACT:'**
+  String get reportMailIntro;
+
+  /// (제안, S11b) 알림 안내 화면 강조 버튼: 휴대폰 알림 설정 열기.
+  ///
+  /// In en, this message translates to:
+  /// **'Open Settings'**
+  String get notificationsOpenSettings;
+
+  /// (제안, S11b) 알림 설정을 열지 못함.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t open Settings.'**
+  String get notificationsOpenFailed;
+
   /// 새 대화 기본 시간 화면 제목(설정 행 이름과 같음, 화면은 제안).
   ///
   /// In en, this message translates to:

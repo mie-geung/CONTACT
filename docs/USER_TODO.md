@@ -102,15 +102,20 @@
     - (제안) "모두 지우기": 확인 "Delete everything?"/"모두 지울까요?" + "이 기기의 이름·친구·대화가 모두 지워지고 서버에서도 이 기기가 지워져요. 되돌릴 수 없어요." [취소][지우기] → 시작 화면 → 이름 화면. 서버에 닿지 못해도 휴대폰은 지움(그때 서버의 기기는 90일 뒤 자동 삭제, 그동안 친구가 보낸 것은 서버에 쌓였다 만료로 사라지고 내용 없는 "새 메시지" 알림이 올 수 있음). 설명 글은 넓은 검정 9번으로 "…서버에서도 이 기기가 지워져요(서버에 닿지 못하면 서버에서는 90일 뒤 지워져요). 되돌릴 수 없어요."로 고침. 지우는 중 앱이 꺼져도 다음에 켜면 이어서 지움. 휴대폰의 알림 토큰도 버림(iPhone 은 Apple 이 같은 토큰을 다시 줄 수 있음 — 한계)
     - (제안) 이름 바꾸기 화면: 이름 정하기 화면과 같은 모양, 제목 "Change your name"/"이름 바꾸기", 설명 "친구들에게 새 이름으로 보여요. 암호화해서 보내므로 서버는 읽을 수 없어요."(넓은 검정 9번: 이름은 암호화된 채 서버를 거쳐 가므로 "보내지 않아요"는 틀린 말이라 고침), 버튼 "Save"/"저장". 차단한 사람과 서버에서 사라진 상대에게는 새 이름을 보내지 않음, 차단을 풀어도 그동안 바꾼 이름은 다음에 바꿀 때까지 안 감, 이미 만든 QR·초대 링크는 옛 이름. 한계(넓은 검정 12번): 저장 직후(친구별로 보내기 전) 앱이 꺼지면 그 친구들에게는 다음에 이름을 바꿀 때까지 새 이름이 가지 않음
     - **(제안, 결정 필요 — 넓은 검정 6번)** 상대 이름 바뀜 줄: 친구가 이름을 바꾸면 그 대화방 가운데에 작은 회색 한 줄 "Mia changed their name to Mina"/"Mia 님이 이름을 Mina(으)로 바꿨어요"(다른 메시지처럼 방의 사라지는 시간이 지나면 사라짐, 상대가 지울 수 없음), 대화 목록 미리보기 "Name changed"/"이름이 바뀌었어요". 까닭: 이 줄이 없으면 연결된 친구가 이름을 소리 없이 내 다른 친구 이름("엄마")으로 바꿔 흉내 낼 수 있음. 디자인에 없는 줄이라 그대로 둘지, 빼고 "사칭 가능"을 한계로 둘지 정해 주세요
-    - (제안) 상대 메뉴: 대화방 위 이름을 누르면 아래 시트 "Safety number"/"안전 번호" · "Block"/"차단"(신고는 S11b)
+    - (제안) 상대 메뉴: 대화방 위 이름을 누르면 아래 시트 "Safety number"/"안전 번호" · "Block"/"차단" · (S11b) "Report"/"신고"(신고 메일 주소가 빌드에 있을 때만)
     - (제안) 차단: 확인 "Block Mia?"/"Mia님을 차단할까요?" + "이 사람의 메시지가 보이지 않아요. 상대에게는 알리지 않아요."(넓은 검정 9번: 알림은 올 수 있어 "받지 않아요"에서 고침 — 이 문구로 충분한지 확인) → 대화 목록으로, 그 방은 목록에서 숨음. 아직 안 나간 내 글도 보내지 않음("보내지 못했어요"로 남음). 이미 받은 메시지는 제 시간에 사라짐. 차단한 사람의 QR·링크를 다시 찍으면 "차단한 사람이에요. 설정에서 차단을 풀 수 있어요." 한 줄. 한계: 서버는 차단을 모르므로 차단한 사람이 보낸 것에도 내용 없는 "새 메시지" 알림이 올 수 있음
     - (제안) 차단 목록: 이름 + 오른쪽 작은 "Unblock"/"차단 해제"(확인 없이 바로), 비었으면 "차단한 사람이 없어요." 차단 중 버린 메시지는 풀어도 돌아오지 않음
     - (제안) 안전 번호 화면: 제목 + 상대 이름 + 5자리 12묶음(4묶음 × 3줄, 글자가 크거나 화면이 좁으면 3·2·1묶음씩 줄을 늘림) + "Mia님 휴대폰에도 같은 숫자가 보이면 중간에 끼어든 사람이 없어요."
-    - (제안) 알림 안내 화면(글만): "알림은 이름·내용 없이 '새 메시지'로만 와요." / "알림을 켜고 끄는 것은 휴대폰 설정에서 해요."(설정 바로 열기 버튼은 S11b)
+    - (제안) 알림 안내 화면(글만): "알림은 이름·내용 없이 '새 메시지'로만 와요." / "알림을 켜고 끄는 것은 휴대폰 설정에서 해요." + (S11b) 아래 강조 버튼 "Open Settings"/"설정 열기"(휴대폰의 이 앱 알림 설정 화면, 못 열면 "설정을 열지 못했어요." 한 줄)
     - (제안) 사용법 화면: 다섯 문단(친구 연결, 사라지는 시간·수락, 안 읽은 메시지도 사라짐, 계정 없음·분실하면 친구 목록도 사라짐, 다른 기기 카메라는 막을 수 없음) — 문구는 `app/lib/src/l10n/app_ko.arb` 의 `howTo*`
     - 처리방침 열기 실패 한 줄 "페이지를 열지 못했어요."
-    - 웹 `web/contact/privacy.html`·`support.html`: (초안) 표시. **문구 최종 확인**, 지원 메일 주소(지금 `support@example.com` 자리표시자)를 바꾸기, Android ML Kit 통계 문단을 둘지(3절 ML Kit 항목과 함께 결정 — 지금은 "(확인 중)" 표시), "신고" 절은 S11b 기능이라 "(다음 판에 들어올 기능)" 표시 — S11b 전에 공개하면 이 절을 뺌, "누가 보냈는지 몰라요"는 "저장하지 않아요"로 고침(보내는 순간 IP 는 서버·Cloudflare 가 봄), iPhone 캡처 알림 문장은 S9b 와 함께 실제 동작(대화방·그 방 사진에서 찍으면 상대 방에 작은 한 줄)대로 고침
-  - 앱 잠금·신고·알림 설정 열기(S11b)
+    - 웹 `web/contact/privacy.html`·`support.html`: (초안) 표시. **문구 최종 확인**, 지원 메일 주소(지금 `support@example.com` 자리표시자)를 바꾸기, Android ML Kit 통계 문단을 둘지(3절 ML Kit 항목과 함께 결정 — 지금은 "(확인 중)" 표시), "신고" 절은 S11b 로 앱에 들어와 "(다음 판에 들어올 기능)" 표시를 뗌(이름·시각은 넣지 않는다는 말을 보탬), "누가 보냈는지 몰라요"는 "저장하지 않아요"로 고침(보내는 순간 IP 는 서버·Cloudflare 가 봄), iPhone 캡처 알림 문장은 S9b 와 함께 실제 동작(대화방·그 방 사진에서 찍으면 상대 방에 작은 한 줄)대로 고침
+  - 앱 잠금·신고·알림 설정 열기(S11b, 자세히는 `docs/stages/S11.md` S11b):
+    - (제안) 설정 안전 묶음 맨 아래 "App lock"/"앱 잠금" 행: 값 "Off/On"·"끔/켬", 누르면 바뀜(기본 꺼짐). 켤 때 Face ID·지문·기기 암호 한 번(실패·취소면 그대로 꺼짐), 끌 때는 묻지 않음. 화면 잠금이 없는 휴대폰이면 행 아래 회색 한 줄 "휴대폰에 화면 잠금을 먼저 설정해 주세요." 얼굴·지문이 안 될 때 기기 암호로도 풀 수 있음
+    - (제안) 잠금 화면: 흰 화면, 글자·로고 없음. 앱이 뒤로 갔다 오면(시간과 상관없이) 인증 창이 자동으로 한 번 뜨고, 실패·취소하면 아래 강조 버튼 "Unlock"/"잠금 풀기"만 보임. 알림 센터·제어 센터·앱 전환 화면을 잠깐 열면(앱이 뒤로 가지 않음) 흰 화면만 잠깐 보이고 돌아오면 묻지 않음. Android 분할 화면에서 다른 앱을 누르는 동안에도 흰 화면이 됨(한계). 잠긴 동안에도 메시지 받기·사라지기는 그대로. 잠금 화면에서 캡처해도 상대에게 "캡처했어요"를 보내지 않음. 앱 잠금 설정은 "모두 지우기"로 함께 지워짐
+    - 인증 창 문구(앱이 넘김): 제목 "Unlock CONTACT"/"CONTACT 잠금 풀기"(Android), 설명 "Use your face, fingerprint or phone passcode."/"얼굴·지문 또는 휴대폰 암호로 풀어요." iPhone Face ID 권한 문구 "앱 잠금을 켰을 때 CONTACT를 여는 데만 Face ID를 써요."
+    - (제안) 신고 화면(상대 메뉴 "신고"): 제목 "신고" + 회색 한 줄 "고른 메시지만 내가 보내는 메일로 CONTACT 밖에 나가요." + 상대가 보낸 글 목록(오른쪽 동그라미 체크, 사진·내 글은 없음) + 강조 버튼 "Email"/"메일 쓰기"(하나 이상 골라야 켜짐). 메일 제목 "CONTACT 신고", 본문 첫 줄 "CONTACT에서 받은 메시지:" 아래 고른 글만(이름·시각 없음). 메일 앱이 없으면 "메일 앱을 찾지 못했어요." 받을 글이 없으면 "신고할 수 있는 받은 메시지가 없어요." 신고와 차단은 따로(신고 뒤 차단은 메뉴에서)
+    - 신고 메일 주소: 앱 빌드에 `--dart-define=CONTACT_SUPPORT_EMAIL=주소`(7절). 넣지 않으면 "신고" 줄이 보이지 않음
   - 사라지기 직전 말풍선 흐림 규칙(마지막 10%)
   - 앱 아이콘(S12)
   - 화면을 세로로만 씀(S0 검정 9번: 디자인이 세로뿐이라 iPhone·Android 세로 고정, iPad는 OS 규칙상 회전 가능)
@@ -158,8 +163,11 @@
 - ☐ (S10b 알림) iOS(개발 서명): 같은 흐름 + 서버 로그에 `apns_sandbox` 로 발송, 앱이 앞일 때 알림이 뜨지 않음, 앱을 지우고 다시 깔면 옛 친구의 알림이 오지 않음(S10a 같은 토큰 지우기). TestFlight 빌드는 `apns`(운영)로 등록되는지. 잠금 화면에도 "새 메시지"만 보이는지.
 - ☐ (S10b 알림) 합쳐진 매니페스트를 보고 firebase-messaging 이 ML Kit 의 `cct` 말고 다른 이름의 datatransport 전송 통로(backend:…)를 넣지 않는지, 그리고 통로를 빼도 알림 받기가 정상인지(FCM 전송 통계만 버려짐). 이 환경에서는 Google Maven 에 접속이 막혀 AAR 매니페스트를 직접 보지 못했다.
 
+- ☐ (S11b 앱 잠금) iPhone(Face ID 기기·Touch ID 기기)과 Android(지문·얼굴·PIN만 있는 기기): 설정에서 앱 잠금 켜기 → 처음 Face ID 권한 창 문구 확인 → 홈으로 갔다 돌아오면 인증 창이 한 번 뜸 → 취소하면 흰 화면 + "잠금 풀기" → 누르면 다시. 얼굴·지문을 여러 번 틀린 뒤 기기 암호로 풀리는지. Android 에서 기기 암호 화면을 거쳐 풀 때 인증이 되풀이되지 않는지. 알림 센터·제어 센터를 내렸다 올리면 묻지 않는지. 앱 전환 화면에 대화가 보이지 않는지. 잠긴 채 앱을 완전히 끄고 다시 켜면 잠겨 있는지. Android 7~8 기기가 있으면 지문 창이 정상인지(AppCompat 테마). 앱을 다시 깔면 잠금이 꺼져 있는지
+- ☐ (S11b) 알림 안내 화면의 "설정 열기"가 iPhone(iOS 16+ 는 알림 설정, 15 는 앱 설정)·Android(8+ 알림 설정, 7 은 앱 정보)에서 이 앱 화면을 여는지. 신고 메일이 기본 메일 앱(Gmail·Apple Mail)에서 제목·본문(한글·줄바꿈)이 깨지지 않고 채워지는지
+
 ## 7. 그 밖
-- ☐ 지원·신고 메일 주소 정하기.
+- ☐ 지원·신고 메일 주소 정하기. 정하면 앱 릴리스 빌드에 `--dart-define=CONTACT_SUPPORT_EMAIL=주소`(비면 신고 기능이 숨음, S11b)와 웹 `support@example.com` 자리에 넣기.
 - ☐ 개인정보 처리방침 최종 문구 확인.
 - ☐ 출시 전 외부 보안 점검(권장): 암호 조합(X3DH식 시작 + Double Ratchet + 봉인)을 우리가 직접 엮었기 때문.
 - ☐ GitHub 브랜치 보호: main에 `ci-ok` 필수 검사 걸기.
@@ -171,3 +179,4 @@ GitHub Actions가 결제 문제로 멈춘 동안(2026-12-21~) 로컬에서 할 �
 - ☐ PR #15(S11a 설정·안전) Android/iOS 빌드 미확인 — 새 플러그인 `url_launcher` 6.3.3·`package_info_plus` 10.2.2 의 네이티브 코드가 빌드에 들어가고, 고침(넓은 검정 8번)에서 알림 채널에 `deleteToken` 을 더함(`PushChannel.kt` — `FirebaseMessaging.deleteToken()`, `Push.swift` — `unregisterForRemoteNotifications()`). CI `android-build`·`ios-build` 초록인지, 실제 기기에서 모두 지우기 뒤 다시 친구를 연결하면 알림이 다시 오는지.
 - ☐ PR #14(S7 사진) Android/iOS 빌드 미확인: 새 플러그인 `image_picker` 1.2.4(image_picker_android·image_picker_ios), iOS `Info.plist`·`InfoPlist.strings`(en·ko)에 `NSPhotoLibraryUsageDescription`. CI `android-build`·`ios-build` 초록인지.
 - ☐ PR #12(S10b 앱 알림) Android/iOS 빌드 미확인 — firebase-messaging BoM 35.3.0(26.0.3)·`androidx.core:core-ktx:1.16.0`, resValue(AGP 9.1 `buildFeatures.resValues`)·일부 속성이면 빌드 실패, `res/raw/keep.xml`, cct 제거 매니페스트 검사(새 CI 단계 "알림 매니페스트·자원 검사"·"가짜 Firebase 속성으로 빌드"), `PushService.kt`·`PushChannel.kt`·`MainActivity.kt`(권한 결과 넘김), `Push.swift`·`AppDelegate.swift`·`Runner.entitlements`(aps-environment)·pbxproj(Push.swift·Localizable.strings). CI `android-build`·`ios-build` 초록인지, Kotlin/Swift 경고(토큰 API deprecated 외) 없는지.
+- ☐ PR #N(S11b 앱 잠금·신고·설정 열기) Android/iOS 빌드 미확인 — 새 플러그인 `local_auth` 3.0.4(local_auth_android 2.4.0·local_auth_darwin 2.2.0), `MainActivity` 를 `FlutterFragmentActivity` 로 바꿈(FLAG_SECURE·알림 채널·권한 결과 넘기기 그대로), `styles.xml`(values·values-night) 테마 부모를 `Theme.AppCompat.Light.NoActionBar` 로 + `androidx.appcompat:appcompat:1.7.1` 의존성, `PushChannel.kt`·`Push.swift` 에 `openSettings`, iOS `Info.plist`·`InfoPlist.strings`(en·ko)에 `NSFaceIDUsageDescription`. CI `android-build`·`ios-build` 초록인지, 합쳐진 매니페스트에 `USE_BIOMETRIC` 권한 외에 새 Activity 가 없는지(FLAG_SECURE 는 MainActivity 에만 걸림).

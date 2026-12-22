@@ -577,6 +577,74 @@
   "@howToNoAccount": {
     "description": "(제안) 사용법 4(확정 사항: 분실 = 친구 목록 사라짐)."
   },
+  "settingsAppLock": "App lock",
+  "@settingsAppLock": {
+    "description": "(제안, S11b) 설정 안전 묶음: 앱 잠금 행 이름."
+  },
+  "settingsOn": "On",
+  "@settingsOn": {
+    "description": "(제안, S11b) 설정 값: 켜짐."
+  },
+  "settingsOff": "Off",
+  "@settingsOff": {
+    "description": "(제안, S11b) 설정 값: 꺼짐."
+  },
+  "appLockUnavailable": "Set a screen lock on your phone first.",
+  "@appLockUnavailable": {
+    "description": "(제안, S11b) 앱 잠금 행 아래 회색 한 줄: 기기에 화면 잠금(암호·생체)이 없어 켤 수 없음."
+  },
+  "appLockTitle": "Unlock CONTACT",
+  "@appLockTitle": {
+    "description": "(제안, S11b) Android 인증 창 제목."
+  },
+  "appLockReason": "Use your face, fingerprint or phone passcode.",
+  "@appLockReason": {
+    "description": "(제안, S11b) 인증 창 안 설명(iOS·Android)."
+  },
+  "appLockUnlock": "Unlock",
+  "@appLockUnlock": {
+    "description": "(제안, S11b) 잠금 덮개의 강조 버튼(자동 인증이 실패·취소됐을 때)."
+  },
+  "contactMenuReport": "Report",
+  "@contactMenuReport": {
+    "description": "(제안, S11b) 상대 메뉴 셋째 줄: 신고."
+  },
+  "reportTitle": "Report",
+  "@reportTitle": {
+    "description": "(제안, S11b) 신고 화면 제목."
+  },
+  "reportNotice": "Only the messages you pick leave CONTACT, in an email you send yourself.",
+  "@reportNotice": {
+    "description": "(제안, S11b) 신고 화면 회색 한 줄: 앱 밖으로 평문이 나가는 유일한 길."
+  },
+  "reportEmpty": "There are no messages from this person to report.",
+  "@reportEmpty": {
+    "description": "(제안, S11b) 신고 화면: 고를 받은 글이 없음."
+  },
+  "reportSend": "Email",
+  "@reportSend": {
+    "description": "(제안, S11b) 신고 화면 강조 버튼: 메일 앱 열기."
+  },
+  "reportNoMailApp": "Couldn't find an email app.",
+  "@reportNoMailApp": {
+    "description": "(제안, S11b) 신고: 메일 앱을 열지 못함."
+  },
+  "reportMailSubject": "CONTACT report",
+  "@reportMailSubject": {
+    "description": "(제안, S11b) 신고 메일 제목."
+  },
+  "reportMailIntro": "Messages I received in CONTACT:",
+  "@reportMailIntro": {
+    "description": "(제안, S11b) 신고 메일 본문 첫 줄(그 아래 고른 글)."
+  },
+  "notificationsOpenSettings": "Open Settings",
+  "@notificationsOpenSettings": {
+    "description": "(제안, S11b) 알림 안내 화면 강조 버튼: 휴대폰 알림 설정 열기."
+  },
+  "notificationsOpenFailed": "Couldn't open Settings.",
+  "@notificationsOpenFailed": {
+    "description": "(제안, S11b) 알림 설정을 열지 못함."
+  },
   "defaultTimerTitle": "Default time for new chats",
   "@defaultTimerTitle": {
     "description": "새 대화 기본 시간 화면 제목(설정 행 이름과 같음, 화면은 제안)."

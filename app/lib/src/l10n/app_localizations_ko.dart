@@ -450,6 +450,57 @@ class AppLocalizationsKo extends AppLocalizations {
       '계정이 없어요. 휴대폰을 잃거나 앱을 지우면 친구 목록도 사라지니 다시 연결해 주세요.';
 
   @override
+  String get settingsAppLock => '앱 잠금';
+
+  @override
+  String get settingsOn => '켬';
+
+  @override
+  String get settingsOff => '끔';
+
+  @override
+  String get appLockUnavailable => '휴대폰에 화면 잠금을 먼저 설정해 주세요.';
+
+  @override
+  String get appLockTitle => 'CONTACT 잠금 풀기';
+
+  @override
+  String get appLockReason => '얼굴·지문 또는 휴대폰 암호로 풀어요.';
+
+  @override
+  String get appLockUnlock => '잠금 풀기';
+
+  @override
+  String get contactMenuReport => '신고';
+
+  @override
+  String get reportTitle => '신고';
+
+  @override
+  String get reportNotice => '고른 메시지만 내가 보내는 메일로 CONTACT 밖에 나가요.';
+
+  @override
+  String get reportEmpty => '신고할 수 있는 받은 메시지가 없어요.';
+
+  @override
+  String get reportSend => '메일 쓰기';
+
+  @override
+  String get reportNoMailApp => '메일 앱을 찾지 못했어요.';
+
+  @override
+  String get reportMailSubject => 'CONTACT 신고';
+
+  @override
+  String get reportMailIntro => 'CONTACT에서 받은 메시지:';
+
+  @override
+  String get notificationsOpenSettings => '설정 열기';
+
+  @override
+  String get notificationsOpenFailed => '설정을 열지 못했어요.';
+
+  @override
   String get defaultTimerTitle => '새 대화 기본 시간';
 
   @override

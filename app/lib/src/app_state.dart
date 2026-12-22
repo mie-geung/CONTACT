@@ -348,6 +348,9 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
   /// 알림 토큰 등록기(준비가 끝난 뒤, S10b). 알림이 없으면 null.
   PushRegistrar? get pushRegistrar => _pushRegistrar;
 
+  /// 알림 채널(S11b: 알림 안내 화면의 "설정 열기"). 없으면 null.
+  Push? get push => _push;
+
   void _set(AppPhase p) {
     if (_disposed) return;
     if (p is Ready) _ensureBackend();

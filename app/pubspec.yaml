@@ -31,6 +31,11 @@ dependencies:
   # 사진 고르기(S7, features/photo/photo_picker.dart 뒤). iOS PHPicker·Android 사진 선택기라 권한 창이 없다.
   image_picker: ^1.2.4
   intl: ^0.20.2
+  # 앱 잠금(S11b, lib/src/platform/app_lock_auth.dart 뒤): Face ID·지문·기기 암호. Android 는 FlutterFragmentActivity 필요.
+  local_auth: ^3.0.4
+  # Android 인증 창 문구(제목·취소 버튼)를 영어·한국어로 넘기려고 직접 쓴다(local_auth 가 이미 끌어오는 판).
+  # iOS 창 문구는 OS 가 언어에 맞춰 띄운다.
+  local_auth_android: ^2.4.0
   # `@visibleForTesting` 표시(테스트 전용 함수를 앱 코드가 쓰면 분석기가 막음, S2 고침).
   # Flutter SDK 가 이미 쓰는 패키지라 새 코드가 들어오지 않는다.
   meta: ^1.16.0

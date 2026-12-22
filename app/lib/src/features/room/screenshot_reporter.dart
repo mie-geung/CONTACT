@@ -6,6 +6,8 @@
 // - 같은 방에 [screenshotThrottle](10초) 안 여러 번은 한 번만(방마다 따로). 간격은 기기 시계가 아니라
 //   [Elapsed](앱이 켜진 뒤 흐른 시간)로 잰다 — 기기 시계를 앞으로 옮겼다 되돌려도 알림을 막을 수 없게
 //   (S9b 넓은 검정 2번. 앱 시계 [MonotonicClock] 은 그때 최고 시각에서 멈춰 그동안 계속 묶였다).
+// - 앱 잠금 덮개(S11b)가 가리는 동안은 보내지 않는다([covered]). 덮개는 Navigator 길이 아니라서 그 아래 방이
+//   여전히 "보이는 방"이지만, 그때 찍히는 것은 흰 덮개다.
 // - 사진 고르기 창(시스템 창)이 떠 있는 동안은 보이는 방이 잠시 빠져 보내지 않는다([VisibleRoom.suspend]).
 // - 보내기 자체(암호화·outbox·다시 보내기)는 대화 엔진(ChatService.sendScreenshot)이 한다. 실패해도 여기서
 //   다시 하지 않는다.
@@ -31,7 +33,9 @@ class ScreenshotReporter {
     required ChatService? Function() chat,
     AppLifecycleState? Function()? lifecycle,
     Elapsed? elapsed,
+    bool Function()? covered,
   }) : _guard = guard,
+       _covered = covered ?? _never,
        _visible = visible,
        _chat = chat,
        _elapsed = elapsed ?? StopwatchElapsed(),
@@ -44,6 +48,10 @@ class ScreenshotReporter {
   final ChatService? Function() _chat;
   final AppLifecycleState? Function() _lifecycle;
   final Elapsed _elapsed;
+
+  // 앱 잠금 덮개가 앱을 가리는지(S11b). 가리는 동안은 보내지 않는다.
+  final bool Function() _covered;
+  static bool _never() => false;
 
   // 방 ID → 마지막으로 보낸 때(경과 시간 ms). 메모리에만.
   final Map<String, int> _last = {};
@@ -71,6 +79,7 @@ class ScreenshotReporter {
 
   Future<void> _report() async {
     if (_lifecycle() != AppLifecycleState.resumed) return;
+    if (_covered()) return;
     final roomId = _visible.current;
     final chat = _chat();
     if (roomId == null || chat == null) return;

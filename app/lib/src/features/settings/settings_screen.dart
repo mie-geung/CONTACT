@@ -2,6 +2,7 @@
 //
 // 뒤로 + 큰 제목 "설정" → 묶음 셋(작은 회색 제목): 나(내 이름, 새 대화 기본 시간) · 안전(차단한 사람, 알림 "내용 숨김")
 // · 도움(CONTACT 사용법, 개인정보 처리방침). 줄마다 왼쪽 이름, 오른쪽 회색 값 + 작은 ">".
+// (제안, S11b) 안전 묶음 맨 아래 "앱 잠금" 행: 값 켬/끔, 누르면 바꿈(켤 때는 인증 한 번). 인증할 수 없는 기기면 행 아래 회색 한 줄.
 // (제안) 맨 아래 묶음 하나: "모두 지우기"(확인 대화상자 → 서버 기기·기기 안 전부 지우기, S11a).
 // 맨 아래 가운데 작은 회색 "CONTACT <판> · geung".
 // 하위 화면에서 돌아오거나 이름·차단이 바뀌면 값을 다시 읽는다.
@@ -13,6 +14,7 @@ import 'package:flutter/material.dart';
 import '../../l10n/app_localizations.dart';
 import '../../ui/tokens.dart';
 import '../../ui/widgets/back_button_plain.dart';
+import '../safety/app_lock.dart';
 import '../safety/blocked_list_screen.dart';
 import '../timer/timer_state.dart';
 import 'default_timer_screen.dart';
@@ -47,18 +49,53 @@ class _SettingsScreenState extends State<SettingsScreen> {
   String? _version;
   bool _versionRead = false;
 
+  // 앱 잠금(S11b): 이 기기에서 인증할 수 있는지(모르면 null), 바꾸는 중인지.
+  bool? _lockAvailable;
+  bool _lockBusy = false;
+
   @override
   void initState() {
     super.initState();
     _sub = _scope.safety.changes.listen((_) => unawaited(_load()));
+    _scope.appLock?.addListener(_lockChanged);
     unawaited(_load());
     unawaited(_readVersion());
+    unawaited(_checkLock());
   }
 
   @override
   void dispose() {
     unawaited(_sub?.cancel());
+    _scope.appLock?.removeListener(_lockChanged);
     super.dispose();
+  }
+
+  void _lockChanged() {
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _checkLock() async {
+    final lock = _scope.appLock;
+    if (lock == null) return;
+    bool ok;
+    try {
+      ok = await lock.canAuthenticate();
+    } catch (_) {
+      ok = false;
+    }
+    if (mounted) setState(() => _lockAvailable = ok);
+  }
+
+  Future<void> _toggleLock(AppLockController lock) async {
+    if (_lockBusy) return;
+    setState(() => _lockBusy = true);
+    final r = await lock.setEnabled(!lock.enabled);
+    if (!mounted) return;
+    setState(() {
+      _lockBusy = false;
+      if (r == AppLockChange.unavailable) _lockAvailable = false;
+      if (r == AppLockChange.done) _lockAvailable = true;
+    });
   }
 
   Future<void> _readVersion() async {
@@ -171,6 +208,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   value: l10n.settingsHideContent,
                   onTap: () => _push(const NotificationsScreen()),
                 ),
+                ..._appLockRows(l10n),
                 _section(l10n.settingsSectionHelp),
                 _row(
                   key: 'settings.howTo',
@@ -220,6 +258,34 @@ class _SettingsScreenState extends State<SettingsScreen> {
         ),
       ),
     );
+  }
+
+  List<Widget> _appLockRows(AppLocalizations l10n) {
+    final lock = _scope.appLock;
+    if (lock == null) return const [];
+    return [
+      _row(
+        key: 'settings.appLock',
+        label: l10n.settingsAppLock,
+        value: lock.enabled ? l10n.settingsOn : l10n.settingsOff,
+        chevron: false,
+        onTap: () => unawaited(_toggleLock(lock)),
+      ),
+      if (_lockAvailable == false && !lock.enabled)
+        Padding(
+          padding: const EdgeInsets.fromLTRB(
+            AppSpace.screenH,
+            0,
+            AppSpace.screenH,
+            AppSpace.s8,
+          ),
+          child: Text(
+            l10n.appLockUnavailable,
+            key: const Key('settings.appLock.unavailable'),
+            style: AppText.caption,
+          ),
+        ),
+    ];
   }
 
   Widget _section(String title) => Padding(

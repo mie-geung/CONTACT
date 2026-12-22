@@ -12,7 +12,11 @@ class InfoPage extends StatelessWidget {
     required this.title,
     required this.paragraphs,
     this.keyPrefix = 'info',
+    this.bottom,
   });
+
+  /// 화면 아래에 붙는 것(강조 버튼 하나 등). 없으면 null.
+  final Widget? bottom;
 
   final String title;
   final List<String> paragraphs;
@@ -22,8 +26,10 @@ class InfoPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final b = bottom;
     return Scaffold(
       backgroundColor: AppColors.bg,
+      bottomNavigationBar: b == null ? null : SafeArea(child: b),
       body: SafeArea(
         child: ListView(
           children: [
