@@ -37,6 +37,7 @@ import '../../net/server_time.dart';
 import '../../net/signer.dart';
 import '../../net/sync_service.dart';
 import '../room/chat_service.dart';
+import '../safety/safety_service.dart';
 
 export '../../net/envelope_receiver.dart' show RoomChange;
 
@@ -108,6 +109,11 @@ final class CardKnownFriend extends CardCheck {
   final String roomId;
 }
 
+/// 내가 차단한 친구의 카드(S11a, 제안): 방으로 가지 않고 "차단한 사람이에요" 한 줄.
+final class CardBlockedFriend extends CardCheck {
+  const CardBlockedFriend();
+}
+
 /// 새 연결할 카드.
 final class CardFresh extends CardCheck {
   const CardFresh(this.card);
@@ -170,7 +176,7 @@ abstract interface class PairingBackend {
   /// 새 연결(초대 카드면 claim 먼저). 방 ID. 실패는 [PairingException].
   Future<String> connect(ContactCard card);
 
-  /// 방 목록(만든 순서).
+  /// 방 목록(만든 순서). 차단한 상대의 방은 빠진다(S11a).
   Future<List<RoomSummary>> rooms();
 
   /// 방 하나. 없으면 null.
@@ -181,6 +187,9 @@ abstract interface class PairingBackend {
 
   /// 대화 주고받기(S6a). 없으면(화면 시험의 가짜) null.
   ChatService? get chat;
+
+  /// 이름 바꾸기·차단·안전 번호(S11a). 없으면(화면 시험의 가짜) null.
+  SafetyService? get safety;
 
   /// 앱이 앞/뒤로 갈 때(가져오기·실시간 연결·다시 보내기를 켜고 끔).
   void setForeground(bool foreground);
@@ -241,6 +250,13 @@ class StoragePairingBackend implements PairingBackend {
               onConnectedChanged: sync.onRealtimeConnected,
             ),
     );
+    _safety = StorageSafetyService(
+      storage: storage,
+      store: _store,
+      profile: profile,
+      flush: _sender.flush,
+      onRoomChanged: (roomId) => _emit(RoomChange(roomId: roomId)),
+    );
     _chat = StorageChatService(
       storage: storage,
       store: _store,
@@ -275,6 +291,7 @@ class StoragePairingBackend implements PairingBackend {
   late final EnvelopeReceiver _receiver;
   late final SyncService _sync;
   late final StorageChatService _chat;
+  late final StorageSafetyService _safety;
   final StreamController<RoomChange> _changes =
       StreamController<RoomChange>.broadcast();
 
@@ -293,6 +310,9 @@ class StoragePairingBackend implements PairingBackend {
 
   @override
   ChatService get chat => _chat;
+
+  @override
+  SafetyService get safety => _safety;
 
   // 실시간 연결 업그레이드 요청 서명(GET /v1/ws, 빈 본문). 열쇠는 쓰고 바로 지운다.
   Future<Map<String, String>> _signRealtime() async {
@@ -461,7 +481,10 @@ class StoragePairingBackend implements PairingBackend {
       card.token.destroy();
       if (!bytesEqual(friend.dhPub, card.dhPub)) return const CardInvalid();
       final room = await _s.rooms.byContact(friend.id);
-      return room == null ? const CardInvalid() : CardKnownFriend(room.id);
+      if (room == null) return const CardInvalid();
+      return friend.blocked
+          ? const CardBlockedFriend()
+          : CardKnownFriend(room.id);
     }
     // 이미 친구면 위에서 방으로 갔다(아무것도 보내지 않으니 오래된 카드여도 괜찮음). 새 연결만 거른다.
     if (isStaleQrCard(card, _s.nowMs())) {
@@ -591,6 +614,7 @@ class StoragePairingBackend implements PairingBackend {
       if (c == null) continue;
       final t = c.deliveryToken;
       if (t != null) wipe(t);
+      if (c.blocked) continue;
       out.add(RoomSummary(id: r.id, name: c.name, ttl: r.ttl));
     }
     return out;
@@ -629,6 +653,7 @@ class StoragePairingBackend implements PairingBackend {
   Future<void> close() async {
     await _sync.dispose();
     await _chat.dispose();
+    await _safety.dispose();
     await _changes.close();
   }
 }

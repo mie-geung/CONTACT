@@ -79,7 +79,20 @@
   - 녹화 중 가림 화면(S9a): 흰 화면 + "Hidden while recording"/"녹화 중에는 가려져요"
   - iPhone 앱 전환 흰 덮개(S9a): 앱 전환 화면뿐 아니라 카메라·알림 권한 창, Face ID, 전화 수신 배너가 뜰 때도 뒤 화면이 흰색이 됨(대화가 앱 전환 미리보기에 찍히지 않게 하는 쪽을 우선함)
   - 캡처 알림 문구(S9b): 디자인 "민지가 화면을 캡처했어요" 대신 "민지님이 화면을 캡처했어요"/"Minji took a screenshot"(이름 받침에 따른 이/가 오류를 피함)
-  - 차단 목록, 상대 메뉴(안전 번호·차단·신고), 신고 고르기, 앱 잠금, 알림 안내, 사용법, 모두 지우기(S11)
+  - 설정·안전(S11a, 자세히는 `docs/stages/S11.md`):
+    - 설정 화면: 디자인 행 그대로(Name·Default timer / Blocked "0"(한국어 "0명")·Notifications "Hide content" / How to use CONTACT·Privacy Policy, 맨 아래 "CONTACT 0.1.0 · geung" — 판 글자는 앱 판을 읽음, S12 에서 1.0.0). (제안) 맨 아래 묶음 한 행 "Delete everything"/"모두 지우기"(묶음 제목 없음)
+    - 대화 목록 오른쪽 위 톱니(+ 오른쪽)로 설정을 엶
+    - (제안) "모두 지우기": 확인 "Delete everything?"/"모두 지울까요?" + "이 기기의 이름·친구·대화가 모두 지워지고 서버에서도 이 기기가 지워져요. 되돌릴 수 없어요." [취소][지우기] → 시작 화면 → 이름 화면. 서버에 닿지 못해도 휴대폰은 지움(그때 서버의 기기는 90일 뒤 자동 삭제, 그동안 친구가 보낸 것은 서버에 쌓였다 만료로 사라지고 내용 없는 "새 메시지" 알림이 올 수 있음)
+    - (제안) 이름 바꾸기 화면: 이름 정하기 화면과 같은 모양, 제목 "Change your name"/"이름 바꾸기", 설명 "친구들에게 새 이름으로 보여요. 서버에는 보내지 않아요.", 버튼 "Save"/"저장". 차단한 사람과 서버에서 사라진 상대에게는 새 이름을 보내지 않음, 차단을 풀어도 그동안 바꾼 이름은 다음에 바꿀 때까지 안 감, 이미 만든 QR·초대 링크는 옛 이름
+    - (제안) 상대 메뉴: 대화방 위 이름을 누르면 아래 시트 "Safety number"/"안전 번호" · "Block"/"차단"(신고는 S11b)
+    - (제안) 차단: 확인 "Block Mia?"/"Mia님을 차단할까요?" + "이 사람의 메시지를 받지 않아요. 상대에게는 알리지 않아요." → 대화 목록으로, 그 방은 목록에서 숨음. 아직 안 나간 내 글도 보내지 않음("보내지 못했어요"로 남음). 이미 받은 메시지는 제 시간에 사라짐. 차단한 사람의 QR·링크를 다시 찍으면 "차단한 사람이에요. 설정에서 차단을 풀 수 있어요." 한 줄. 한계: 서버는 차단을 모르므로 차단한 사람이 보낸 것에도 내용 없는 "새 메시지" 알림이 올 수 있음
+    - (제안) 차단 목록: 이름 + 오른쪽 작은 "Unblock"/"차단 해제"(확인 없이 바로), 비었으면 "차단한 사람이 없어요." 차단 중 버린 메시지는 풀어도 돌아오지 않음
+    - (제안) 안전 번호 화면: 제목 + 상대 이름 + 5자리 12묶음(4묶음 × 3줄) + "Mia님 휴대폰에도 같은 숫자가 보이면 중간에 끼어든 사람이 없어요."
+    - (제안) 알림 안내 화면(글만): "알림은 이름·내용 없이 '새 메시지'로만 와요." / "알림을 켜고 끄는 것은 휴대폰 설정에서 해요."(설정 바로 열기 버튼은 S11b)
+    - (제안) 사용법 화면: 다섯 문단(친구 연결, 사라지는 시간·수락, 안 읽은 메시지도 사라짐, 계정 없음·분실하면 친구 목록도 사라짐, 다른 기기 카메라는 막을 수 없음) — 문구는 `app/lib/src/l10n/app_ko.arb` 의 `howTo*`
+    - 처리방침 열기 실패 한 줄 "페이지를 열지 못했어요."
+    - 웹 `web/contact/privacy.html`·`support.html`: (초안) 표시. **문구 최종 확인**, 지원 메일 주소(지금 `support@example.com` 자리표시자)를 바꾸기, Android ML Kit 통계 문단을 둘지(3절 ML Kit 항목과 함께 결정)
+  - 앱 잠금·신고·알림 설정 열기(S11b)
   - 사라지기 직전 말풍선 흐림 규칙(마지막 10%)
   - 앱 아이콘(S12)
   - 화면을 세로로만 씀(S0 검정 9번: 디자인이 세로뿐이라 iPhone·Android 세로 고정, iPad는 OS 규칙상 회전 가능)
@@ -137,4 +150,5 @@
 GitHub Actions가 결제 문제로 멈춘 동안(2026-12-21~) 로컬에서 할 수 없는 확인을 모아 둔다. CI가 돌아오면 해당 PR(또는 그 뒤 main)의 CI 결과로 확인한다.
 - ☐ PR #8(S5 친구 연결) Android/iOS 빌드 미확인: 매니페스트(앱 링크 `contactLinkHost`·miecontact·CAMERA·ML Kit 통계 통로 빼기)·`build.gradle.kts`(dart-defines 해석, 호스트 소문자 — 넓은 검정 4번)·앱 링크 경로 `android:path="/contact/i/"`(넓은 검정 5번), iOS entitlements·Info.plist·InfoPlist.strings·pbxproj 변경. CI `android-build`(합쳐진 매니페스트 검사 포함)·`ios-build` 초록인지.
 - ☐ PR #7(S9a 캡처 막기) Android/iOS 빌드 미확인. Android 빌드(android-build)는 한 번도 못 돌았고, iOS 빌드는 cbdebb5 에서 통과했으나 넓은 검정 고침(dd948f4)으로 `ScreenGuard.swift` 가 바뀌었고 S5(PR #8)와 합치며 Info.plist·pbxproj·매니페스트가 함께 바뀌어 iOS 빌드(ios-build)도 다시 확인 필요.
+- ☐ S11a(설정·안전) PR Android/iOS 빌드 미확인 — 네이티브 파일은 바꾸지 않았지만 새 플러그인 `url_launcher` 6.3.3·`package_info_plus` 10.2.2 의 네이티브 코드가 빌드에 들어감. CI `android-build`·`ios-build` 초록인지.
 - ☐ PR #12(S10b 앱 알림) Android/iOS 빌드 미확인 — firebase-messaging BoM 35.3.0(26.0.3)·`androidx.core:core-ktx:1.16.0`, resValue(AGP 9.1 `buildFeatures.resValues`)·일부 속성이면 빌드 실패, `res/raw/keep.xml`, cct 제거 매니페스트 검사(새 CI 단계 "알림 매니페스트·자원 검사"·"가짜 Firebase 속성으로 빌드"), `PushService.kt`·`PushChannel.kt`·`MainActivity.kt`(권한 결과 넘김), `Push.swift`·`AppDelegate.swift`·`Runner.entitlements`(aps-environment)·pbxproj(Push.swift·Localizable.strings). CI `android-build`·`ios-build` 초록인지, Kotlin/Swift 경고(토큰 API deprecated 외) 없는지.

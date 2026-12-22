@@ -1,6 +1,6 @@
 # web/ — 정적 웹 페이지
 
-초대 안내·처리방침·지원 페이지와 앱 링크 확인 파일을 두는 곳이다. 초대 페이지(`contact/i/`)와 `.well-known` 두 파일은 S5에서 만들었다. 처리방침·지원은 S11.
+초대 안내·처리방침·지원 페이지와 앱 링크 확인 파일을 두는 곳이다. 초대 페이지(`contact/i/`)와 `.well-known` 두 파일은 S5에서, 처리방침·지원(`contact/privacy.html`·`support.html`·`page.css`, 영·한 한 페이지, 스크립트 없음)은 S11a에서 만들었다. 처리방침의 "서버가 저장하는 것" 표는 PROTOCOL 3.3과 같아야 한다(`web/test/pages.test.mjs`가 검사).
 
 - `contact/i/index.html`·`style.css`·`invite.js`(화면)·`card-name.js`(카드에서 이름만 꺼내는 순수 함수).
 - 카드는 주소의 `#` 뒤에서만 읽는다(브라우저가 어느 서버에도 보내지 않음). 서명은 검사하지 않는다(표시용).

@@ -233,7 +233,7 @@ abstract interface class ChatService {
   /// 되감기 막기 시계라서, 화면과 엔진이 만료를 다르게 보는 일이 없다(제안).
   Clock get clock;
 
-  /// 대화 목록(정렬: 살아 있는 메시지가 있는 방은 마지막 시각 늦은 순, 사라진 대화는 그 아래 방 만든 때 늦은 순).
+  /// 대화 목록(차단한 상대의 방은 뺌. 정렬: 살아 있는 메시지가 있는 방은 마지막 시각 늦은 순, 사라진 대화는 그 아래 방 만든 때 늦은 순).
   Future<List<ChatSummary>> chats();
 
   /// 방 하나의 요약(방 머리·더 보낼 수 없음·방 시간, S6b). 방이 없으면 null.
@@ -341,6 +341,8 @@ class StorageChatService implements ChatService {
   Future<List<ChatSummary>> chats() async {
     final out = <ChatSummary>[];
     for (final r in await _s.rooms.list()) {
+      // 차단한 상대의 방은 목록에서 숨긴다(S11a).
+      if (await _s.contacts.isBlocked(r.contactId)) continue;
       final c = await _summary(r);
       if (c != null) out.add(c);
     }

@@ -10,6 +10,7 @@ import 'package:contact/src/data/repos/identity_repo.dart';
 import 'package:contact/src/data/repos/settings_repo.dart';
 import 'package:contact/src/features/pairing/pairing_service.dart';
 import 'package:contact/src/features/room/chat_service.dart';
+import 'package:contact/src/features/safety/safety_service.dart';
 import 'package:contact/src/net/fake_api_client.dart';
 import 'package:contact/src/net/push_registrar.dart';
 import 'package:contact/src/platform/push.dart';
@@ -45,6 +46,9 @@ class _Backend implements PairingBackend {
 
   @override
   ChatService? get chat => null;
+
+  @override
+  SafetyService? get safety => null;
 
   @override
   void setForeground(bool foreground) {}

@@ -261,6 +261,9 @@ typedef BackendFactory =
 /// 알림 등록기가 쓸 저장소를 만드는 함수(S10b). 실제: 기기 DB settings.
 typedef PushStoreFactory = PushStateStore Function(AppSession session);
 
+/// "모두 지우기"(S11a)에서 서버 기기 지우기를 기다리는 가장 긴 시간. 요청 하나 한도(15초)에 여유를 둔다.
+const Duration deleteServerTimeout = Duration(seconds: 20);
+
 /// 시작 상태 기계.
 class AppController extends ChangeNotifier with WidgetsBindingObserver {
   AppController({
@@ -557,6 +560,73 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
     await _boot(cfg);
   }
 
+  /// 설정의 "모두 지우기"(S11a, 확인 대화상자를 거친 뒤). 준비 상태에서만, 지우는 중이면 아무것도 안 함.
+  ///
+  /// 순서(docs/stages/S11.md): ① 시작 화면으로 ② 실시간·가져오기·보내기·알림 등록 멈춤(그사이 다른 요청이
+  /// `unknown_device` 를 받아 지운 기기를 **다시 등록하지 않게** 먼저 멈춘다) ③ `DELETE /v1/devices/me`
+  /// ④ 서버 클라이언트·DB 닫기 ⑤ 기기 안 전부 지우기 ⑥ 떠 있는 알림 지우기 ⑦ 다시 부팅 → 이름 화면.
+  /// ③이 실패해도(연결 없음·서버 오류) ⑤는 한다(제안 — 서버 기기는 90일 미사용 청소로 지워짐).
+  /// ⑤가 실패하면 시작 실패 화면(저장 오류)으로 — 거기서 "처음부터 다시"로 다시 지울 수 있다.
+  /// 쌓인 화면(설정 등)은 부르는 쪽이 먼저 닫는다.
+  Future<void> deleteEverything() async {
+    final cfg = config.config;
+    final s = _session;
+    final api = _api;
+    if (cfg == null ||
+        _phase is! Ready ||
+        _wiping ||
+        s == null ||
+        api == null) {
+      return;
+    }
+    _wiping = true;
+    _wipeFailed = false;
+    _set(const Booting());
+    await _stopBackend();
+    try {
+      await _withDeviceAuth(
+        s,
+        (auth) => api.deleteMe(auth),
+      ).timeout(deleteServerTimeout);
+    } catch (_) {
+      // 서버에 닿지 못함: 기기 안은 그래도 지운다(내용은 남기지 않음).
+    }
+    _api = null;
+    _time = null;
+    try {
+      api.close();
+    } catch (_) {}
+    _session = null;
+    await _closeQuietly(s);
+    if (_disposed) return;
+    try {
+      await _wipe();
+    } catch (_) {
+      _wiping = false;
+      _set(const BootFailed(BootFailureKind.storage));
+      return;
+    }
+    _wiping = false;
+    _clearNotifications();
+    if (_disposed) return;
+    await _boot(cfg);
+  }
+
+  // 받기·보내기·실시간 연결·알림 등록기를 멈춘다(모두 지우기·끝내기).
+  Future<void> _stopBackend() async {
+    final sub = _roomChangesSub;
+    _roomChangesSub = null;
+    try {
+      await sub?.cancel();
+    } catch (_) {}
+    _pushRegistrar = null;
+    final backend = _backend;
+    _backend = null;
+    try {
+      await backend?.close();
+    } catch (_) {}
+  }
+
   /// 화면 2 "시작하기". [rawName] 은 입력 그대로(여기서 정리한다).
   ///
   /// 순서: ① 신분 열쇠·배달 토큰 만들기(등록 전에 꺼졌던 경우는 있는 것을 다시 씀)
@@ -696,16 +766,7 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
     WidgetsBinding.instance.removeObserver(this);
     _retryAfterTimer?.cancel();
     _retryAfterTimer = null;
-    final sub = _roomChangesSub;
-    _roomChangesSub = null;
-    try {
-      await sub?.cancel();
-    } catch (_) {}
-    final backend = _backend;
-    _backend = null;
-    try {
-      await backend?.close();
-    } catch (_) {}
+    await _stopBackend();
     final api = _api;
     _api = null;
     try {

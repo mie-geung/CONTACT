@@ -20,6 +20,7 @@ import '../../ui/widgets/back_button_plain.dart';
 import '../../ui/widgets/remaining_ring.dart';
 import '../pairing/pairing_scope.dart';
 import '../timer/timer_request_line.dart';
+import '../safety/contact_menu_sheet.dart';
 import '../timer/timer_sheet.dart';
 import '../timer/timer_state.dart' show ttlKey;
 import 'chat_service.dart';
@@ -385,23 +386,27 @@ class _RoomScreenState extends State<RoomScreen> with WidgetsBindingObserver {
                 children: [
                   const BackButtonPlain(),
                   Expanded(
-                    child: Column(
-                      children: [
-                        Text(
-                          name ?? '',
-                          key: const Key('room.name'),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: AppText.heading,
-                        ),
-                        Text(
-                          ttlKnown ? l10n.roomDisappears(key) : '',
-                          key: const Key('room.ttl'),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: AppText.caption,
-                        ),
-                      ],
+                    // 이름을 누르면 상대 메뉴(안전 번호·차단, S11a).
+                    child: ContactMenuTarget(
+                      roomId: widget.roomId,
+                      child: Column(
+                        children: [
+                          Text(
+                            name ?? '',
+                            key: const Key('room.name'),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: AppText.heading,
+                          ),
+                          Text(
+                            ttlKnown ? l10n.roomDisappears(key) : '',
+                            key: const Key('room.ttl'),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: AppText.caption,
+                          ),
+                        ],
+                      ),
                     ),
                   ),
                   _ringButton(

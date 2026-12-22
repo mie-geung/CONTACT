@@ -401,6 +401,182 @@
   "@timerCancel": {
     "description": "보낸 요청 줄의 흰 작은 버튼."
   },
+  "codeBlocked": "You blocked this person. Unblock in Settings.",
+  "@codeBlocked": {
+    "description": "(제안) 차단한 사람의 QR·초대 링크를 다시 찍거나 열었을 때 한 줄(S11a)."
+  },
+  "settingsTitle": "Settings",
+  "@settingsTitle": {
+    "description": "설정 화면 큰 제목(디자인 화면 11). 대화 목록 톱니의 화면 읽기 이름으로도 씀."
+  },
+  "settingsSectionYou": "You",
+  "@settingsSectionYou": {
+    "description": "설정 첫 묶음 제목(디자인)."
+  },
+  "settingsSectionSafety": "Safety",
+  "@settingsSectionSafety": {
+    "description": "설정 둘째 묶음 제목(디자인)."
+  },
+  "settingsSectionHelp": "Help",
+  "@settingsSectionHelp": {
+    "description": "설정 셋째 묶음 제목(디자인)."
+  },
+  "settingsName": "Name",
+  "@settingsName": {
+    "description": "설정 행: 내 이름(디자인)."
+  },
+  "settingsDefaultTimer": "Default timer",
+  "@settingsDefaultTimer": {
+    "description": "설정 행: 새 대화 기본 시간(디자인)."
+  },
+  "settingsBlocked": "Blocked",
+  "@settingsBlocked": {
+    "description": "설정 행: 차단한 사람(디자인)."
+  },
+  "settingsBlockedCount": "{count}",
+  "@settingsBlockedCount": {
+    "description": "설정 행 '차단한 사람' 오른쪽 값(디자인 영어 '0', 한국어 '0명').",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "settingsNotifications": "Notifications",
+  "@settingsNotifications": {
+    "description": "설정 행: 알림(디자인)."
+  },
+  "settingsHideContent": "Hide content",
+  "@settingsHideContent": {
+    "description": "설정 행 '알림' 오른쪽 값(디자인, 늘 같음 — 알림에는 내용이 없음)."
+  },
+  "settingsHowTo": "How to use CONTACT",
+  "@settingsHowTo": {
+    "description": "설정 행·사용법 화면 제목(디자인)."
+  },
+  "settingsPrivacy": "Privacy Policy",
+  "@settingsPrivacy": {
+    "description": "설정 행: 처리방침 웹 페이지 열기(디자인)."
+  },
+  "settingsDeleteAll": "Delete everything",
+  "@settingsDeleteAll": {
+    "description": "(제안) 설정 맨 아래 묶음의 한 행(S11a)."
+  },
+  "settingsFooter": "CONTACT {version} · geung",
+  "@settingsFooter": {
+    "description": "설정 맨 아래 작은 회색 글자(디자인). version = 앱 판(예: 1.0.0).",
+    "placeholders": {
+      "version": {
+        "type": "String"
+      }
+    }
+  },
+  "settingsFooterNoVersion": "CONTACT · geung",
+  "@settingsFooterNoVersion": {
+    "description": "판을 읽지 못했을 때 설정 맨 아래 글자."
+  },
+  "pageOpenFailed": "Couldn't open the page.",
+  "@pageOpenFailed": {
+    "description": "(제안) 처리방침 웹 페이지를 열지 못했을 때 한 줄."
+  },
+  "deleteAllTitle": "Delete everything?",
+  "@deleteAllTitle": {
+    "description": "(제안) 모두 지우기 확인 대화상자 제목."
+  },
+  "deleteAllBody": "Your name, friends and chats on this phone are deleted, and this phone is removed from the server. This can't be undone.",
+  "@deleteAllBody": {
+    "description": "(제안) 모두 지우기 확인 대화상자 설명."
+  },
+  "deleteAllConfirm": "Delete",
+  "@deleteAllConfirm": {
+    "description": "(제안) 모두 지우기 확인 대화상자의 지우기 버튼."
+  },
+  "nameEditTitle": "Change your name",
+  "@nameEditTitle": {
+    "description": "(제안) 이름 바꾸기 화면 제목."
+  },
+  "nameEditNote": "Your friends will see the new name. It isn't sent to the server.",
+  "@nameEditNote": {
+    "description": "(제안) 이름 바꾸기 화면 회색 설명."
+  },
+  "nameEditSave": "Save",
+  "@nameEditSave": {
+    "description": "(제안) 이름 바꾸기 화면 강조 버튼."
+  },
+  "saveFailedLine": "Couldn't save. Try again.",
+  "@saveFailedLine": {
+    "description": "(제안) 이름 바꾸기·차단·차단 해제를 저장하지 못했을 때 한 줄."
+  },
+  "blockedEmpty": "No one is blocked.",
+  "@blockedEmpty": {
+    "description": "(제안) 차단 목록이 비었을 때 회색 한 줄."
+  },
+  "unblock": "Unblock",
+  "@unblock": {
+    "description": "(제안) 차단 목록 줄 오른쪽 작은 버튼."
+  },
+  "contactMenuHint": "Safety number and block",
+  "@contactMenuHint": {
+    "description": "(제안) 방 머리 이름을 누르면 여는 메뉴(화면 읽기 안내)."
+  },
+  "contactMenuSafetyNumber": "Safety number",
+  "@contactMenuSafetyNumber": {
+    "description": "(제안) 상대 메뉴 한 줄·안전 번호 화면 제목."
+  },
+  "contactMenuBlock": "Block",
+  "@contactMenuBlock": {
+    "description": "(제안) 상대 메뉴 한 줄·차단 확인 버튼."
+  },
+  "blockTitle": "Block {name}?",
+  "@blockTitle": {
+    "description": "(제안) 차단 확인 대화상자 제목.",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "blockBody": "You won't get their messages. They won't be told.",
+  "@blockBody": {
+    "description": "(제안) 차단 확인 대화상자 설명."
+  },
+  "safetyNumberNote": "If {name}'s phone shows the same numbers, no one is in between.",
+  "@safetyNumberNote": {
+    "description": "(제안) 안전 번호 화면 아래 회색 설명.",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "safetyNumberFailed": "Couldn't show the safety number.",
+  "@safetyNumberFailed": {
+    "description": "(제안) 안전 번호를 계산하지 못했을 때 한 줄."
+  },
+  "notificationsNoContent": "Notifications only say \"New message\". They never show a name or what was said.",
+  "@notificationsNoContent": {
+    "description": "(제안) 알림 안내 화면 첫 문단."
+  },
+  "notificationsOsSettings": "To turn notifications on or off, use your phone's Settings.",
+  "@notificationsOsSettings": {
+    "description": "(제안) 알림 안내 화면 둘째 문단(설정 열기 버튼은 S11b)."
+  },
+  "howToConnect": "Tap + to add a friend with your QR code or an invite link.",
+  "@howToConnect": {
+    "description": "(제안) 사용법 1."
+  },
+  "howToTimer": "Each chat has one disappearing time: 1 hour, 24 hours or 7 days. Tap the ring at the top of a chat to ask for a change. It changes when your friend accepts.",
+  "@howToTimer": {
+    "description": "(제안) 사용법 2."
+  },
+  "howToUnread": "When the time is up, messages disappear quietly, even if they weren't read.",
+  "@howToUnread": {
+    "description": "(제안) 사용법 3(확정 사항: 안 읽은 메시지도 조용히 사라짐)."
+  },
+  "howToNoAccount": "There's no account. If you lose your phone or delete the app, your friends list is gone too, and you connect again.",
+  "@howToNoAccount": {
+    "description": "(제안) 사용법 4(확정 사항: 분실 = 친구 목록 사라짐)."
+  },
   "defaultTimerTitle": "Default time for new chats",
   "@defaultTimerTitle": {
     "description": "새 대화 기본 시간 화면 제목(설정 행 이름과 같음, 화면은 제안)."

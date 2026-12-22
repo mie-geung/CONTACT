@@ -517,7 +517,9 @@ class EnvelopeReceiver {
     try {
       MessageDraft Function(String roomId)? message;
       ReceiveExtra? deleteTargets;
+      ReceiveExtra? rename;
       var deleted = false;
+      var renamed = false;
       var revived = false;
       var timerChanged = false;
       String? lostReq;
@@ -578,6 +580,13 @@ class EnvelopeReceiver {
             sortAt: sortAt,
           );
         }
+      } else if (payload is ProfilePayload) {
+        // 상대 이름 바꿈(S11a, PROTOCOL 8장): 같은 트랜잭션에서. 방에 표시 줄 없음. 차단한 상대면 extra 가
+        // 불리지 않아 바뀌지 않는다. 이름 규칙은 payload 해석이 이미 검사했다.
+        rename = (txn, ctx) async {
+          await _s.contacts.setName(ctx.contactId, payload.name, ex: txn);
+          renamed = true;
+        };
       } else if (payload is DeletePayload) {
         // 보낸 사람 자신의 메시지(그 방에서 from_me = 0)만. 남의 메시지·없는 ID 는 무시(묘비 없음).
         deleteTargets = (txn, ctx) async {
@@ -608,6 +617,8 @@ class EnvelopeReceiver {
         }
         final d = deleteTargets;
         if (d != null) await d(txn, ctx);
+        final rn = rename;
+        if (rn != null) await rn(txn, ctx);
         final ts = timerStep;
         if (ts != null && rid != null) {
           final room = await _s.rooms.get(rid, ex: txn);
@@ -642,7 +653,11 @@ class EnvelopeReceiver {
       }
       final rid = saved.roomId;
       final changed =
-          saved.messageId != null || deleted || revived || timerChanged;
+          saved.messageId != null ||
+          deleted ||
+          renamed ||
+          revived ||
+          timerChanged;
       return _Result(
         _Outcome.saved,
         rid == null || !changed

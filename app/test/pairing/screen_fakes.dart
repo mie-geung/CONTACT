@@ -11,6 +11,7 @@ import 'package:contact/src/crypto/identity.dart';
 import 'package:contact/src/crypto/primitives.dart';
 import 'package:contact/src/features/pairing/pairing_scope.dart';
 import 'package:contact/src/features/room/chat_service.dart';
+import 'package:contact/src/features/safety/safety_service.dart';
 import 'package:contact/src/features/pairing/pairing_service.dart';
 import 'package:contact/src/features/pairing/plugins.dart';
 import 'package:contact/src/l10n/app_localizations.dart';
@@ -90,6 +91,10 @@ class FakeBackend implements PairingBackend {
   // --- 대화(S6a): 화면 시험은 아직 쓰지 않음(S6b 가 가짜를 넣음).
   @override
   ChatService? chat;
+
+  /// 안전·설정(S11a). 시험이 넣으면 대화 목록 톱니·방 머리 메뉴가 생긴다.
+  @override
+  SafetyService? safety;
 
   @override
   Future<String> myName() async => name;

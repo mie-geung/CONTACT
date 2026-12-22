@@ -23,6 +23,7 @@ enum _Line {
   hint,
   invalid,
   own,
+  blocked,
   denied,
   unavailable,
   linkUsed,
@@ -58,6 +59,9 @@ class _ScanScreenState extends State<ScanScreen> {
         case CardOwn():
           _settled = text;
           setState(() => _line = _Line.own);
+        case CardBlockedFriend():
+          _settled = text;
+          setState(() => _line = _Line.blocked);
         case CardKnownFriend(:final roomId):
           await openRoom(context, roomId, replace: true);
           return;
@@ -109,6 +113,7 @@ class _ScanScreenState extends State<ScanScreen> {
       _Line.hint => l10n.scanHint,
       _Line.invalid => l10n.codeInvalid,
       _Line.own => l10n.codeOwn,
+      _Line.blocked => l10n.codeBlocked,
       _Line.denied => l10n.cameraDenied,
       _Line.unavailable => l10n.cameraUnavailable,
       _Line.linkUsed => l10n.linkUsed,

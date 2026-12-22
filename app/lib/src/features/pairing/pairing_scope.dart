@@ -62,6 +62,8 @@ Future<void> openPendingLink(BuildContext context, PendingLink link) async {
       showNoticeLine(context, l10n.codeInvalid);
     case CardOwn():
       showNoticeLine(context, l10n.codeOwn);
+    case CardBlockedFriend():
+      showNoticeLine(context, l10n.codeBlocked);
     case CardKnownFriend(:final roomId):
       await openRoom(context, roomId);
     case CardFresh(:final card):
