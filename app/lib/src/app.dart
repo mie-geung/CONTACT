@@ -5,6 +5,8 @@
 //
 // 앱 링크(S5): [LinkRouter] 가 들어온 링크를 메모리에 하나 들고 있다. 이름 화면이면 I2(초대 칩이 붙은 이름
 // 화면), 준비가 끝나면 대화 목록 위에 I3 을 연다. 시작 실패면 버린다.
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
@@ -19,6 +21,8 @@ import 'features/pairing/link_router.dart';
 import 'features/pairing/pairing_scope.dart';
 import 'features/pairing/pairing_service.dart';
 import 'features/pairing/plugins.dart';
+import 'features/room/screenshot_reporter.dart';
+import 'features/room/visible_room.dart';
 import 'features/settings/settings_scope.dart';
 import 'l10n/app_localizations.dart';
 import 'platform/screen_guard.dart';
@@ -70,9 +74,20 @@ class _ContactAppState extends State<ContactApp> {
 
   LinkRouter? _router;
 
+  // 캡처 알림(S9b): 맨 위 화면이 어느 방인지 따라가고, 캡처되면 그 방 상대에게 알린다.
+  final VisibleRoom _visible = VisibleRoom();
+  late ScreenshotReporter _reporter = _newReporter();
+
+  ScreenshotReporter _newReporter() => ScreenshotReporter(
+    guard: _guard,
+    visible: _visible,
+    chat: () => _scope?.chat,
+  );
+
   @override
   void initState() {
     super.initState();
+    _reporter.start();
     final plugins = widget.plugins;
     if (plugins != null) {
       final r = _router = LinkRouter(
@@ -82,6 +97,16 @@ class _ContactAppState extends State<ContactApp> {
       r.start();
     }
     widget.controller.start();
+  }
+
+  @override
+  void didUpdateWidget(ContactApp oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // 감시가 바뀌면 캡처 알림도 새 감시를 듣는다(가림 [CaptureCover] 처럼 — S9b 넓은 검정 5번).
+    if (!identical(oldWidget.screenGuard, widget.screenGuard)) {
+      unawaited(_reporter.dispose());
+      _reporter = _newReporter()..start();
+    }
   }
 
   PairingScope? _scope;
@@ -116,6 +141,7 @@ class _ContactAppState extends State<ContactApp> {
   @override
   void dispose() {
     _router?.dispose();
+    unawaited(_reporter.dispose());
     // 최고 시각 저장 멈춤·관찰 해제·만료 엔진 끄기·DB 닫기.
     widget.controller.dispose();
     super.dispose();
@@ -136,15 +162,19 @@ class _ContactAppState extends State<ContactApp> {
         supportedLocales: AppLocalizations.supportedLocales,
         // 녹화·미러링 중에는 어느 화면이든 앱 전체를 가린다(S9a). 가림은 맨 바깥에 둔다.
         // 친구 연결 기능은 Navigator 바깥(builder)에 둔다. 그래야 대화 목록 위에 쌓는 화면(친구 연결·방)도 찾는다(S5).
+        navigatorObservers: [_visible],
         builder: (context, child) => CaptureCover(
           guard: _guard,
-          child: ListenableBuilder(
-            listenable: widget.controller,
-            builder: (context, _) => Provider<PairingScope?>.value(
-              value: _scopeOf(widget.controller.backend),
-              child: Provider<SettingsScope?>.value(
-                value: _settingsOf(widget.controller.backend),
-                child: child,
+          child: VisibleRoomScope(
+            visible: _visible,
+            child: ListenableBuilder(
+              listenable: widget.controller,
+              builder: (context, _) => Provider<PairingScope?>.value(
+                value: _scopeOf(widget.controller.backend),
+                child: Provider<SettingsScope?>.value(
+                  value: _settingsOf(widget.controller.backend),
+                  child: child,
+                ),
               ),
             ),
           ),

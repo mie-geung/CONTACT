@@ -494,6 +494,11 @@ class AppLocalizationsEn extends AppLocalizations {
   String get photoUnsupported => 'This photo can\'t be sent.';
 
   @override
+  String screenshotLine(String name) {
+    return '$name took a screenshot';
+  }
+
+  @override
   String roomPeerRenamed(String from, String to) {
     return '$from changed their name to $to';
   }

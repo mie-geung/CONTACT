@@ -133,6 +133,18 @@ class FakeChatService implements ChatService {
     return _timer('cancel');
   }
 
+  /// 캡처 알림 보낸 기록(S9b): 방 ID.
+  final List<String> screenshots = [];
+
+  /// 캡처 알림 결과(S9b).
+  SendResult screenshotResult = SendResult.queued;
+
+  @override
+  Future<SendResult> sendScreenshot(String roomId) async {
+    screenshots.add(roomId);
+    return screenshotResult;
+  }
+
   @override
   Future<SendResult> sendText(String roomId, String text) async {
     sent.add(text);

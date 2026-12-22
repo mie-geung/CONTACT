@@ -481,6 +481,11 @@ class AppLocalizationsKo extends AppLocalizations {
   String get photoUnsupported => '이 사진은 보낼 수 없어요';
 
   @override
+  String screenshotLine(String name) {
+    return '$name님이 화면을 캡처했어요';
+  }
+
+  @override
   String roomPeerRenamed(String from, String to) {
     return '$from 님이 이름을 $to(으)로 바꿨어요';
   }

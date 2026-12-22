@@ -22,6 +22,7 @@ import '../../ui/widgets/remaining_ring.dart';
 import '../room/chat_service.dart';
 import '../room/room_controller.dart';
 import '../room/time_label.dart';
+import '../room/visible_room.dart';
 import 'photo_send_screen.dart' show PhotoCloseButton;
 import 'photo_service.dart';
 
@@ -42,7 +43,12 @@ class PhotoViewScreen extends StatefulWidget {
   State<PhotoViewScreen> createState() => _PhotoViewScreenState();
 }
 
-class _PhotoViewScreenState extends State<PhotoViewScreen> {
+class _PhotoViewScreenState extends State<PhotoViewScreen>
+    with VisibleRoomRegistration<PhotoViewScreen> {
+  // 캡처 알림(S9b): 사진 보기가 맨 위여도 그 방이 "보이는 방".
+  @override
+  String get visibleRoomId => widget.room.roomId;
+
   late final DeadlineTimer _timer = DeadlineTimer(widget.room.clock);
   Uint8List? _bytes;
   ImageProvider? _image;

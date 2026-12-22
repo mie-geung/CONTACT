@@ -19,8 +19,22 @@ import '../../expiry/expiry_engine.dart' show DeadlineTimer;
 import '../../data/renamed.dart';
 import 'chat_service.dart';
 
-/// 방에 보이는 종류(글, S7 사진 — 말풍선. S11a 상대 이름 바뀜 — 가운데 작은 한 줄 (제안)).
-const Set<String> _shown = {'text', 'photo', renamedKind};
+/// 방에 보이는 종류(글, S7 사진 — 말풍선. S9b 캡처 알림 한 줄. S11a 상대 이름 바뀜 — 가운데 작은 한 줄 (제안)).
+const Set<String> _shown = {'text', 'photo', 'screenshot', renamedKind};
+
+/// 이어진 캡처 알림 줄 가운데 가리는 것(가장 최근 하나만 보임)의 행 ID.
+///
+/// (제안, S9b 넓은 검정 1번) 받는 쪽 도배 막기: 캡처 알림 줄이 다른 보이는 메시지 없이 잇달아 있으면 가장 최근
+/// 하나만 그린다. 고친 앱이 캡처 알림을 쏟아 보내도 방에는 한 줄뿐이다. [shown] 은 보이는 종류만, 오래된 것 → 최신.
+Set<String> collapsedScreenshotIds(List<ChatMessage> shown) {
+  final hidden = <String>{};
+  for (var i = 0; i + 1 < shown.length; i++) {
+    if (shown[i].kind == 'screenshot' && shown[i + 1].kind == 'screenshot') {
+      hidden.add(shown[i].id);
+    }
+  }
+  return hidden;
+}
 
 /// 1분마다 링·흐림을 다시 그린다.
 const int redrawEveryMs = 60 * 1000;
@@ -133,9 +147,16 @@ class RoomController extends ChangeNotifier {
   /// 3번). 참조는 [hasStale] 를 본 화면이 그린 뒤 [recompute] 로 버린다.
   List<ChatMessage> get messages {
     final now = clock.now().millisecondsSinceEpoch;
-    return [
+    final shown = [
       for (final m in _alive)
         if (_shown.contains(m.kind) && m.expiresAt > now) m,
+    ];
+    // 이어진 캡처 알림 줄은 가장 최근 하나만(제안).
+    final hidden = collapsedScreenshotIds(shown);
+    if (hidden.isEmpty) return shown;
+    return [
+      for (final m in shown)
+        if (!hidden.contains(m.id)) m,
     ];
   }
 
@@ -206,9 +227,15 @@ class RoomController extends ChangeNotifier {
   bool failLineFor(ChatMessage m) => showsFailLine(m, _nowMs);
 
   // 가장 먼저 사라질 살아 있는 메시지(머리 링).
+  // 화면에 그리지 않는(이어진 캡처 줄 가운데 가린) 것은 빼고 본다.
   ChatMessage? get _earliest {
+    final hidden = collapsedScreenshotIds([
+      for (final m in _alive)
+        if (_shown.contains(m.kind)) m,
+    ]);
     ChatMessage? e;
     for (final m in _alive) {
+      if (hidden.contains(m.id)) continue;
       if (e == null || m.expiresAt < e.expiresAt) e = m;
     }
     return e;

@@ -44,6 +44,9 @@ class ChatRow extends StatelessWidget {
       preview = l10n.chatsCleared;
     } else if (c.lastKind == 'photo') {
       preview = l10n.previewPhoto;
+    } else if (c.lastKind == 'screenshot') {
+      // 마지막이 캡처 알림 줄이면 같은 글(S9b, 제안).
+      preview = l10n.screenshotLine(c.name);
     } else if (c.lastKind == 'text') {
       preview = c.preview ?? '';
     } else if (c.lastKind == renamedKind) {

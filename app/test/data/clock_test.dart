@@ -116,4 +116,19 @@ void main() {
     device.set(_at(base + 4 * hourMs));
     expect(clock.nowMs(), base + 4 * hourMs); // 기기 시계가 더 늦으면 그대로 따라감
   });
+
+  // 경과 시간(S9b 넓은 검정 2번): 짧은 간격 재기에 쓰는 시계는 뒤로 가거나 멈추지 않는다.
+  test('elapsed_stopwatch_moves_forward', () async {
+    final e = StopwatchElapsed();
+    final a = e.elapsed;
+    await Future<void>.delayed(const Duration(milliseconds: 5));
+    expect(e.elapsed, greaterThan(a));
+  });
+
+  test('fake_elapsed_only_forward', () {
+    final e = FakeElapsed();
+    e.advance(const Duration(seconds: 3));
+    expect(e.elapsed, const Duration(seconds: 3));
+    expect(() => e.advance(const Duration(seconds: -1)), throwsArgumentError);
+  });
 }

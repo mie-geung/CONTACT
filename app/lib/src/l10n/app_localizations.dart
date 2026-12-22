@@ -860,6 +860,12 @@ abstract class AppLocalizations {
   /// **'This photo can\'t be sent.'**
   String get photoUnsupported;
 
+  /// 대화방 가운데 작은 회색 한 줄(카메라 아이콘과 함께): 상대가 이 방에서 화면을 캡처함(S9b). 대화 목록 미리보기에도 씀. (제안: 디자인 '민지가' 대신 '님이')
+  ///
+  /// In en, this message translates to:
+  /// **'{name} took a screenshot'**
+  String screenshotLine(String name);
+
   /// (제안) 대화방 가운데 작은 회색 한 줄: 상대가 이름을 바꿈(사칭 막기). 다른 메시지처럼 시간이 지나면 사라짐.
   ///
   /// In en, this message translates to:
