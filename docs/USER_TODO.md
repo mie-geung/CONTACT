@@ -92,6 +92,6 @@ Mac·실기기가 없어 개발 중에는 iOS·Android 를 빌드만 확인했�
 
 ## 6. CI 로 확인할 것
 GitHub Actions 가 결제 문제로 멈췄던 동안(2026-12-21~22) 빌드하지 못한 PR 들의 Android/iOS 네이티브 변경은, 저장소를 공개로 바꾼 뒤 S12 PR 의 CI(`android-build`·`ios-build` 가 main 전체 + S12 를 빌드)로 함께 확인한다.
-- ☐ PR #8(S5 친구 연결)·#7(S9a 캡처 막기)·#15(S11a 설정)·#14(S7 사진)·#12(S10b 알림) 의 Android/iOS 빌드 — S12 PR CI 결과로 확인.
+- ☑ PR #8(S5 친구 연결)·#7(S9a 캡처 막기)·#15(S11a 설정)·#14(S7 사진)·#12(S10b 알림) 의 Android/iOS 빌드: S12 PR #18 의 1bb32de 에서 `android-build`(디버그·가짜 Firebase 속성·릴리스 APK·값 없는 릴리스 실패 확인)·`ios-build`(디버그·릴리스 no-codesign) 모두 초록 — main 의 모든 네이티브 변경이 함께 빌드됨. 실기기 동작은 3절.
 - ☑ PR #17(S11b) Android/iOS 빌드: 37b986a 에서 `android-build`·`ios-build` 초록.
 - ☑ (S11b 넓은 검정 13번) 릴리스 빌드에 `CONTACT_SUPPORT_EMAIL` 검사 — S12 에서 빌드 단계 검사로 넣음(Android Gradle·iOS 빌드 단계·CI "값 없는 릴리스 빌드는 실패").
