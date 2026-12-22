@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"syscall"
@@ -393,5 +394,32 @@ func TestRegisterDevice(t *testing.T) {
 func TestDay(t *testing.T) {
 	if Day(time.Unix(0, 0)) != 0 || Day(time.Unix(86399, 0)) != 0 || Day(time.Unix(86400, 0)) != 1 || Day(time.Unix(-1, 0)) != -1 {
 		t.Fatal("Day 계산")
+	}
+}
+
+// S12 보안 점검 1번: 청소가 무엇을 지워도 로그에 아무것도 남기지 않는다(만료 시각 = 보낸 때 + 방 시간이라
+// 개수만 남겨도 "언제 누가 보냈는지"의 흔적이 약속한 시간 뒤까지 남음).
+func TestCleanerLogsNothingOnSuccess(t *testing.T) {
+	s := openTest(t)
+	ctx := context.Background()
+	fc := clock.NewFake(t0)
+	var buf bytes.Buffer
+	c := &Cleaner{Store: s, Clock: fc, Log: slog.New(slog.NewTextHandler(&buf, nil))}
+	to := addDevice(t, s, Day(t0))
+	now := t0.UnixMilli()
+	s.InsertEnvelope(ctx, to, rnd(16), []byte("a"), now, now+3_600_000, 10, 0, false)
+	if err := s.insertInvite(ctx, rnd(16), to, now+3_600_000); err != nil {
+		t.Fatal(err)
+	}
+	addDevice(t, s, Day(t0)-91)
+	c.runOnce(ctx)
+	fc.Advance(time.Hour)
+	c.runOnce(ctx)
+	var n int64
+	if err := s.r.QueryRowContext(ctx, `SELECT COUNT(*) FROM envelopes`).Scan(&n); err != nil || n != 0 {
+		t.Fatalf("봉투가 지워지지 않음 n=%d err=%v", n, err)
+	}
+	if buf.Len() != 0 {
+		t.Fatalf("청소 로그가 남음: %q", buf.String())
 	}
 }

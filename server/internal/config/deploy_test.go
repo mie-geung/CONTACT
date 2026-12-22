@@ -116,3 +116,24 @@ func TestDeployServiceHardening(t *testing.T) {
 		t.Errorf("SystemCallFilter = %q", f)
 	}
 }
+
+// TestDeployCloudflaredNotDebug: cloudflared 예시가 요청마다 IP·헤더를 남기는 debug 로그를 켜지 않는다(S12 보안 점검).
+func TestDeployCloudflaredNotDebug(t *testing.T) {
+	cf, err := os.ReadFile(filepath.Join(deployDir, "cloudflared-config.example.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(cf)
+	if !strings.Contains(s, "\nloglevel: info\n") {
+		t.Fatal("cloudflared 예시에 loglevel: info 가 없음")
+	}
+	for _, line := range strings.Split(s, "\n") {
+		l := strings.TrimSpace(line)
+		if strings.HasPrefix(l, "#") {
+			continue
+		}
+		if strings.Contains(l, "debug") || strings.Contains(l, "trace") {
+			t.Fatalf("debug/trace 로그 설정: %q", l)
+		}
+	}
+}

@@ -2,6 +2,9 @@
 # <TUNNEL_ID> 와 contact.example.com 은 자기 값으로 바꾼다.
 tunnel: <TUNNEL_ID>
 credentials-file: /etc/cloudflared/<TUNNEL_ID>.json
+# 로그 수준(S12 보안 점검): info 에서는 요청마다 줄을 남기지 않는다. debug 로 바꾸면 요청 주소·헤더
+# (CF-Connecting-IP = 접속한 사람의 IP 포함)가 로그에 남으므로 쓰지 않는다.
+loglevel: info
 
 ingress:
   # 서버 config.json 의 "addr"(127.0.0.1:8080)와 같은 주소여야 한다.

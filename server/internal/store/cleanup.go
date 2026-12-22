@@ -123,7 +123,7 @@ func (c *Cleaner) runOnce(ctx context.Context) {
 	if ctx.Err() != nil {
 		return
 	}
-	res, err := c.CleanupOnce(ctx, c.Clock.Now())
+	_, err := c.CleanupOnce(ctx, c.Clock.Now())
 	if c.Log == nil {
 		return
 	}
@@ -133,8 +133,7 @@ func (c *Cleaner) runOnce(ctx context.Context) {
 		}
 		return
 	}
-	if res.Envelopes > 0 || res.Devices > 0 || res.Blobs > 0 || res.Invites > 0 {
-		// 개수만 남긴다(ID·내용 없음).
-		c.Log.Info("청소", "envelopes", res.Envelopes, "blobs", res.Blobs, "invites", res.Invites, "devices", res.Devices)
-	}
+	// 성공한 청소는 로그에 남기지 않는다(S12 보안 점검 1번). 개수뿐이라도 "언제 몇 개가 만료됐는지"가
+	// 로그(journald)에 남으면, 만료 시각 − 방 시간(1시간·24시간·7일)으로 "언제 누군가 메시지·사진·초대를
+	// 보냈는지"를 약속한 시간이 지난 뒤에도 알 수 있다. 오류 종류만 남긴다.
 }
