@@ -145,13 +145,17 @@ class _SafetyNumberScreenState extends State<SafetyNumberScreen> {
 
   Widget _grid(BuildContext context, List<String> g, double maxWidth) {
     // 지금 글자 크기로 5자리 한 묶음의 폭을 잰다(고정폭 숫자라 묶음마다 같음).
+    // 실제로 그리는 글꼴(테마의 Inter)로 재야 한다 — 스타일만 넘기면 기기 기본 글꼴(Roboto 등, Inter 보다 좁음)로
+    // 재서 360dp 보통 글자에서도 한 줄 4묶음을 골라 넘친다(S11a 최종 검정).
+    final style = DefaultTextStyle.of(context).style.merge(_digits);
     final painter = TextPainter(
-      text: TextSpan(text: g.first, style: _digits),
+      text: TextSpan(text: g.first, style: style),
       textDirection: TextDirection.ltr,
       textScaler: MediaQuery.textScalerOf(context),
       maxLines: 1,
     )..layout();
-    final w = painter.width;
+    // 소수 반올림으로 1px 모자라 넘치지 않게 올려 잡는다.
+    final w = painter.width.ceilToDouble();
     painter.dispose();
     final perRow = perRowFor(w, maxWidth);
     final rows = g.length ~/ perRow;
@@ -163,7 +167,7 @@ class _SafetyNumberScreenState extends State<SafetyNumberScreen> {
         child: Text(
           g[i],
           key: Key('safety.group.$i'),
-          style: _digits,
+          style: style,
           maxLines: 1,
           softWrap: false,
         ),
