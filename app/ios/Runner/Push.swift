@@ -12,6 +12,8 @@
 //   registerForRemoteNotifications() 를 부르고(Apple 권장 — 토큰은 바뀔 수 있음) AppDelegate 가 넘겨주는
 //   성공/실패를 기다린다. 10초 넘거나 실패면 null. 동시에 여러 번 불리면 같은 기다림을 함께 쓴다.
 // - clearAll: 떠 있는 알림을 모두 지우고 배지를 0으로.
+// - deleteToken: APNs 등록을 푼다("모두 지우기", S11a). Apple 은 다시 등록할 때 같은 토큰을 줄 수 있다(한계 —
+//   서버에서는 기기 지우기와 함께 토큰도 지워짐).
 //
 // 환경(kind) 판별: 디버그/릴리스가 아니라 **서명 프로필**로 정한다(개발 프로필로 서명한 릴리스 빌드도
 // sandbox 토큰을 받기 때문). 앱 묶음의 embedded.mobileprovision 안 평문 plist 의 Entitlements → aps-environment:
@@ -69,6 +71,11 @@ final class Push: NSObject, UNUserNotificationCenterDelegate {
         self.token(result)
       case "clearAll":
         self.clearAll(result)
+      case "deleteToken":
+        // 기다리던 토큰 요청은 실패로 끝낸다(등록을 푸는 중이므로).
+        self.finishToken(nil)
+        UIApplication.shared.unregisterForRemoteNotifications()
+        result(nil)
       default:
         result(FlutterMethodNotImplemented)
       }

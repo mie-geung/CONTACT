@@ -112,13 +112,30 @@ class PushRegistrar {
   bool _askAgain = false;
   Future<bool> Function()? _askLatest;
   bool _askDone = false;
+  bool _stopped = false;
 
   /// 권한을 이미 물었음을 알고 있는지(메모리, DB 를 다시 읽지 않으려고).
   bool get askDone => _askDone;
 
+  /// 멈췄는지([stop]).
+  bool get stopped => _stopped;
+
+  /// 멈춘다(모두 지우기·앱 끝, S11a 넓은 검정 2번). 이 뒤로는 [sync]·[askIfNeeded] 가 아무것도 하지 않고,
+  /// 도는 중인 차례도 다음 걸음(토큰 받은 뒤·서명 정보 만든 뒤)에서 서버에 보내지 않고 멈춘다.
+  /// 돌려주는 Future 는 도는 차례가 끝날 때 끝난다(네이티브 `token()` 이 오래 걸리면 오래 걸릴 수 있으므로
+  /// 부르는 쪽은 기다리지 않아도 된다 — 서버 클라이언트는 따로 닫는다).
+  Future<void> stop() {
+    _stopped = true;
+    _again = false;
+    _askAgain = false;
+    final running = _running;
+    return running == null ? Future<void>.value() : running.catchError((_) {});
+  }
+
   /// 토큰을 확인하고 필요하면 서버에 넣거나 지운다. 실패는 조용히 넘긴다.
   /// 도는 중에 또 불리면 같은 일을 함께 기다리고, 끝난 뒤 한 번 더 확인한다(그사이 권한이 바뀌었을 수 있음).
   Future<void> sync() {
+    if (_stopped) return Future<void>.value();
     final running = _running;
     if (running != null) {
       _again = true;
@@ -151,7 +168,7 @@ class PushRegistrar {
         } catch (_) {
           // 네트워크·서버·저장 실패: 다음에 앞으로 올 때 다시(내용은 남기지 않음).
         }
-      } while (_again);
+      } while (_again && !_stopped);
     } finally {
       _running = null;
     }
@@ -168,11 +185,14 @@ class PushRegistrar {
   }
 
   Future<void> _once() async {
+    if (_stopped) return;
     final granted = await _push.permissionStatus();
+    if (_stopped) return;
     if (!granted) {
       // 권한을 껐다: 전에 넣은 것이 있을 때만 지운다(토큰은 묻지도 않음).
       if (await _store.read(SettingKeys.pushLastHash) == null) return;
       await _withAuth((auth) async {
+        if (_stopped) return;
         await _api.clearPush(auth);
         await _store.remove(SettingKeys.pushLastHash);
         await _store.remove(SettingKeys.pushLastOkMs);
@@ -183,7 +203,8 @@ class PushRegistrar {
     if (!await _asked()) return;
     final token = await _push.token();
     // 허락된 채 지금 못 받음: 서버의 마지막 토큰을 그대로 두고 다음에 다시(위 3번 설명).
-    if (token == null) return;
+    // 토큰을 기다리는 사이 멈췄으면(모두 지우기) 보내지 않는다.
+    if (token == null || _stopped) return;
     await _withAuth((auth) async {
       final device = auth.deviceId;
       final hash = await pushTokenHash(token);
@@ -201,7 +222,7 @@ class PushRegistrar {
           lastOk == null ||
           lastOk > now || // 기기 시계가 뒤로 감
           now - lastOk >= pushResendAfter.inMilliseconds;
-      if (!due) return;
+      if (!due || _stopped) return;
       await _api.setPush(auth, token.kind, token.token);
       // PUT 안에서 재등록이 일어났을 수 있으므로 등록 수는 PUT 뒤에 읽는다.
       _lastDevice = device;
@@ -220,6 +241,7 @@ class PushRegistrar {
   /// 판단이 도는 중에 또 불리면(예: 막 방이 생김) 끝난 뒤 가장 새 [shouldAsk] 로 한 번 더 판단한다
   /// — 앞 판단이 방이 생기기 직전 값을 읽었어도 첫 친구 연결 "직후" 묻기가 미뤄지지 않게.
   Future<void> askIfNeeded(Future<bool> Function() shouldAsk) {
+    if (_stopped) return Future<void>.value();
     final running = _asking;
     if (running != null) {
       _askAgain = true;

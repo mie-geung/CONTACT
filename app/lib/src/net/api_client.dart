@@ -272,7 +272,9 @@ abstract interface class ApiClient {
   /// 커졌으면 서버가 기기를 잊었다가 다시 등록된 것이라 알림 토큰을 다시 넣어야 한다.
   int registrationCount(String deviceId);
 
-  /// 연결을 닫는다(앱이 끝날 때). 그 뒤로는 쓰지 않는다.
+  /// 연결을 닫는다(앱이 끝날 때·모두 지우기). **진행 중인 요청도 바로 끊고**, 그 뒤의 요청은 보내지 않고
+  /// [ApiErrorKind.network] 로 실패한다. 닫힌 클라이언트는 `unknown_device` 를 받아도 **재등록하지 않는다**
+  /// (S11a 넓은 검정 1·2번 — 지운 기기가 서버에 되살아나지 않게).
   void close();
 }
 
@@ -369,11 +371,26 @@ class HttpApiClient implements ApiClient {
   final Map<String, int> _reregisterNotBefore = {};
   final Map<String, Duration> _reregisterBackoff = {};
 
+  // 닫혔는지와, 지금 진행 중인 요청들의 "끊기" 신호(닫을 때 모두 당긴다).
+  bool _closed = false;
+  final Set<Completer<void>> _inflight = {};
+
   /// 서버 시각 정보.
   ServerTime get time => _time;
 
+  /// 닫혔는지(시험용).
+  bool get closed => _closed;
+
   @override
-  void close() => _client.close();
+  void close() {
+    if (_closed) return;
+    _closed = true;
+    for (final a in List.of(_inflight)) {
+      if (!a.isCompleted) a.complete();
+    }
+    _inflight.clear();
+    _client.close();
+  }
 
   @override
   Future<RegisterResult> register(DeviceAuth auth) async {
@@ -632,6 +649,8 @@ class HttpApiClient implements ApiClient {
         continue;
       }
       if (err.kind == ApiErrorKind.unknownDevice && !register && reregister) {
+        // 닫힌 클라이언트(모두 지우는 중·앱 끝)는 다시 등록하지 않는다.
+        if (_closed) throw err;
         if (reregistered) {
           // 재등록했는데도 모르는 기기라고 함 → 한동안 쉰다.
           _noteReregisterFailure(auth.deviceId);
@@ -731,8 +750,11 @@ class HttpApiClient implements ApiClient {
     int? maxBytes,
     Duration? timeoutOverride,
   }) async {
+    // 닫힌 뒤에는 보내지 않는다(모두 지우기 뒤의 늦은 가져오기·알림 등록 등).
+    if (_closed) throw const ApiException(ApiErrorKind.network);
     final timeout = timeoutOverride ?? this.timeout;
     final abort = Completer<void>();
+    _inflight.add(abort);
     final req = http.AbortableRequest(
       method,
       Uri.parse('$_origin$requestUri'),
@@ -774,6 +796,8 @@ class HttpApiClient implements ApiClient {
         rethrow;
       }
       timer.cancel();
+      // 응답이 오는 사이에 닫혔다: 결과를 쓰지 않는다(재등록·저장으로 이어지지 않게).
+      if (_closed) throw const ApiException(ApiErrorKind.network);
       if (now != null) {
         try {
           await _time.observe(serverNow: now, rttMs: rttMs);
@@ -792,6 +816,7 @@ class HttpApiClient implements ApiClient {
       throw const ApiException(ApiErrorKind.network);
     } finally {
       timer.cancel();
+      _inflight.remove(abort);
       if (!abort.isCompleted) abort.complete();
     }
   }

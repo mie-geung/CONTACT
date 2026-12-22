@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<title>CONTACT Privacy Policy</title>
+<link rel="stylesheet" href="page.css">
+</head>
+<body>
+<main>
+<p class="logo">CONTACT</p>
+
+<section lang="en" id="en">
+<h1>Privacy Policy</h1>
+<p class="draft">(Draft) Last updated: December 2026</p>
+<p class="lang"><a href="#ko">한국어</a></p>
+
+<p>CONTACT is a one-to-one messaging app where messages disappear after a set time. There is no sign-up, no phone number, no email and no password. This page explains what leaves your phone and what our server keeps.</p>
+
+<h2>Messages and photos</h2>
+<ul>
+<li>Messages and photos are end-to-end encrypted on your phone. Our server can't read them, and it doesn't store who sent them.</li>
+<li>Each chat has a disappearing time (1 hour, 24 hours or 7 days). When the time is up, messages and photos are deleted from the server and from both phones, even if they weren't read.</li>
+<li>When your friend's phone receives a message, it is deleted from the server right away.</li>
+</ul>
+
+<h2>What the server stores</h2>
+<p>Only the following. Nothing else.</p>
+<table>
+<tr><th>Table</th><th>Columns</th><th>Kept until</th></tr>
+<tr><td><code>devices</code></td><td>id, sign_pub, delivery_hash, push_kind, push_token, last_seen_day, next_seq</td><td>You use “Delete everything”, or 90 days without use</td></tr>
+<tr><td><code>envelopes</code></td><td>seq, rseq, id, to_id, body (encrypted), server_ts, expires_at</td><td>Received, or the disappearing time is up</td></tr>
+<tr><td><code>blobs</code></td><td>id, to_id, size, expires_at (+ the encrypted photo file)</td><td>Received, or the disappearing time is up</td></tr>
+<tr><td><code>invites</code></td><td>id, owner_id, expires_at</td><td>Used once, or 24 hours</td></tr>
+</table>
+<ul>
+<li><code>id</code> is a random-looking number made from a key on your phone. <code>last_seen_day</code> is just a date, overwritten each day you use the app.</li>
+<li>The server does <strong>not</strong> store your name, phone number, contacts, who talks to whom, IP addresses or access logs.</li>
+<li>To stop abuse, the server counts requests in memory using a scrambled form of your IP address. This is never written to disk and is gone when the server restarts.</li>
+</ul>
+
+<h2>Your name</h2>
+<p>Your name is stored only on your phone and sent, end-to-end encrypted, only to friends you connect with. It passes through our server on the way, but the server can't read it and doesn't keep it.</p>
+
+<h2>Other companies involved</h2>
+<ul>
+<li><strong>Cloudflare</strong> sits in front of our server to provide HTTPS. Like any network service, it can see your IP address when your phone connects.</li>
+<li><strong>Apple</strong> (iPhone) and <strong>Google</strong> (Android) deliver notifications. A notification only says “New message” — no name and no content. They see a notification token for your phone.</li>
+<li>On Android, scanning a QR code uses Google ML Kit on your phone. Google says ML Kit may send diagnostic and usage statistics (not the camera image or the code). <span class="draft">(Being checked)</span> We have set the app to turn this sending off as far as it can, and we are still confirming on real phones that nothing is sent.</li>
+</ul>
+
+<!-- S11b(신고) 기능이 앱에 들어가기 전에 이 페이지를 공개하면 이 절(영·한)을 뺀다. docs/USER_TODO.md 1절 참고. -->
+<h2>Reporting</h2>
+<p class="draft">(Coming in a later version — not in the app yet)</p>
+<p>If you report someone, the app opens your email app with only the messages you chose. That is the only way readable message text ever leaves the app, and only when you send it yourself.</p>
+
+<h2>On your phone</h2>
+<ul>
+<li>Data on your phone is encrypted and excluded from iCloud and Google backups. If you lose your phone or delete the app, your chats and friends list are gone.</li>
+<li>Screenshots are blocked on Android. On iPhone, screen recording is hidden, and if you take a screenshot of a chat or a photo in it, your friend sees a small line saying so (the line disappears with the chat's timer; it doesn't include what was on the screen). A photo taken with another device's camera can't be blocked.</li>
+</ul>
+
+<h2>Deleting everything</h2>
+<p>In Settings, “Delete everything” deletes your name, friends and chats on your phone and removes your phone from the server. If the server can't be reached, your phone is still wiped, and the server removes the device after 90 days without use.</p>
+
+<h2>Contact</h2>
+<p>support@example.com</p>
+</section>
+
+<hr>
+
+<section lang="ko" id="ko">
+<h1>개인정보 처리방침</h1>
+<p class="draft">(초안) 마지막 수정: 2026년 12월</p>
+<p class="lang"><a href="#en">English</a></p>
+
+<p>CONTACT는 정한 시간이 지나면 메시지가 사라지는 1:1 메시지 앱이에요. 가입, 전화번호, 이메일, 비밀번호가 없어요. 이 페이지는 무엇이 휴대폰 밖으로 나가고 서버가 무엇을 가지고 있는지 알려 드려요.</p>
+
+<h2>메시지와 사진</h2>
+<ul>
+<li>메시지와 사진은 휴대폰에서 종단간 암호화돼요. 서버는 내용을 읽을 수 없고, 누가 보냈는지도 저장하지 않아요.</li>
+<li>대화마다 사라지는 시간(1시간, 24시간, 7일)이 있어요. 시간이 지나면 읽지 않았어도 서버와 두 휴대폰에서 지워져요.</li>
+<li>친구 휴대폰이 메시지를 받으면 서버에서 바로 지워져요.</li>
+</ul>
+
+<h2>서버가 저장하는 것</h2>
+<p>아래가 전부예요.</p>
+<table>
+<tr><th>표</th><th>열</th><th>보관 기간</th></tr>
+<tr><td><code>devices</code></td><td>id, sign_pub, delivery_hash, push_kind, push_token, last_seen_day, next_seq</td><td>“모두 지우기”를 하거나 90일 동안 쓰지 않을 때까지</td></tr>
+<tr><td><code>envelopes</code></td><td>seq, rseq, id, to_id, body(암호화됨), server_ts, expires_at</td><td>받거나 사라지는 시간이 될 때까지</td></tr>
+<tr><td><code>blobs</code></td><td>id, to_id, size, expires_at (+ 암호화된 사진 파일)</td><td>받거나 사라지는 시간이 될 때까지</td></tr>
+<tr><td><code>invites</code></td><td>id, owner_id, expires_at</td><td>한 번 쓰이거나 24시간</td></tr>
+</table>
+<ul>
+<li><code>id</code>는 휴대폰 안의 열쇠로 만든 무작위처럼 보이는 번호예요. <code>last_seen_day</code>는 날짜 하나이고, 앱을 쓴 날마다 덮어써요.</li>
+<li>서버는 이름, 전화번호, 연락처, 누가 누구와 이야기하는지, IP 주소, 접속 기록을 <strong>저장하지 않아요</strong>.</li>
+<li>남용을 막으려고 서버는 IP 주소를 알아볼 수 없게 바꾼 값으로 메모리에서만 요청 수를 세요. 디스크에 쓰지 않고, 서버가 다시 켜지면 사라져요.</li>
+</ul>
+
+<h2>내 이름</h2>
+<p>이름은 내 휴대폰에만 저장되고, 연결한 친구에게만 종단간 암호화해서 보내요. 가는 길에 서버를 거치지만 서버는 읽을 수 없고 남기지도 않아요.</p>
+
+<h2>함께 쓰는 회사</h2>
+<ul>
+<li><strong>Cloudflare</strong>가 HTTPS를 위해 서버 앞에 있어요. 다른 인터넷 서비스처럼, 휴대폰이 연결할 때 IP 주소를 볼 수 있어요.</li>
+<li><strong>Apple</strong>(iPhone)과 <strong>Google</strong>(Android)이 알림을 전해요. 알림은 이름·내용 없이 “새 메시지”만 말해요. 두 회사는 휴대폰의 알림 토큰을 봐요.</li>
+<li>Android에서 QR 코드를 찍을 때 휴대폰 안의 Google ML Kit를 써요. Google은 ML Kit가 진단·사용 통계(카메라 화면이나 코드 내용은 아님)를 보낼 수 있다고 밝혀요. <span class="draft">(확인 중)</span> 앱이 할 수 있는 만큼 보내기를 끄도록 설정했고, 실제로 아무것도 보내지 않는지 실제 휴대폰에서 확인하고 있어요.</li>
+</ul>
+
+<h2>신고</h2>
+<p class="draft">(다음 판에 들어올 기능 — 아직 앱에 없어요)</p>
+<p>신고하면 앱이 메일 앱을 열고, 내가 고른 메시지만 담아요. 읽을 수 있는 메시지 글이 앱 밖으로 나가는 유일한 길이고, 내가 직접 보낼 때만이에요.</p>
+
+<h2>내 휴대폰</h2>
+<ul>
+<li>휴대폰 안의 데이터는 암호화되고 iCloud·Google 백업에서 빠져요. 휴대폰을 잃거나 앱을 지우면 대화와 친구 목록도 사라져요.</li>
+<li>Android에서는 화면 캡처를 막아요. iPhone에서는 화면 녹화를 가리고, 대화방이나 그 방의 사진을 캡처하면 상대 방에 "캡처했어요" 작은 한 줄이 보여요(이 줄도 대화 시간이 지나면 사라지고, 화면 내용은 담기지 않아요). 다른 기기 카메라로 찍는 것은 막을 수 없어요.</li>
+</ul>
+
+<h2>모두 지우기</h2>
+<p>설정의 “모두 지우기”는 휴대폰 안의 이름·친구·대화를 지우고 서버에서도 이 기기를 지워요. 서버에 닿지 못해도 휴대폰은 지워지고, 서버는 90일 동안 쓰지 않은 기기를 지워요.</p>
+
+<h2>문의</h2>
+<p>support@example.com</p>
+</section>
+</main>
+</body>
+</html>

@@ -224,7 +224,9 @@ class EnvelopeSender implements OutboxFlusher {
         }
         return;
       }
-      if (m.status == 'sending') {
+      // 서버가 받았으면 실제로 간 것이다. 보내는 중에 차단해 "보내지 못함"(failed)으로 바뀐 글도 "보냄"으로 고친다
+      // (S11a 넓은 검정 11번 — 실제로는 배달됐는데 안 갔다고 믿지 않게).
+      if (m.status == 'sending' || m.status == 'failed') {
         await _s.messages.setStatus(m.id, 'sent', ex: txn);
         changed = true;
       }

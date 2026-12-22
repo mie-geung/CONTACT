@@ -356,6 +356,37 @@ void main() {
     expect(calls, 2);
   });
 
+  test('closed_client_never_reregisters (S11a 넓은 검정 1·2번)', () async {
+    final auth = await newAuth();
+    final log = <String>[];
+    final gate = Completer<void>();
+    final env = Env(
+      client: MockClient((req) async {
+        log.add('${req.method} ${req.url.path}');
+        if (req.url.path == '/v1/devices') {
+          return _json(201, {'device_id': auth.deviceId});
+        }
+        // 서버가 이미 기기를 지운 뒤 늦게 온 응답.
+        await gate.future;
+        return _json(401, {'error': 'unknown_device'});
+      }),
+    );
+    // 가져오기 중(응답 기다림)에 클라이언트를 닫는다(모두 지우기).
+    final f = env.api.ack(auth, ['AAAAAAAAAAAAAAAAAAAAAA']);
+    await pumpEventQueue();
+    env.api.close();
+    gate.complete();
+    await expectLater(f, throwsApi(ApiErrorKind.network));
+    expect(log, ['POST /v1/envelopes/ack'], reason: '재등록(POST /v1/devices) 없음');
+    // 닫힌 뒤의 요청은 보내지도 않는다.
+    await expectLater(env.api.fetchPage(auth), throwsApi(ApiErrorKind.network));
+    await expectLater(
+      env.api.setPush(auth, 'fcm', 'tok'),
+      throwsApi(ApiErrorKind.network),
+    );
+    expect(log, hasLength(1));
+  });
+
   test('unknown_device_reregisters_once', () async {
     final env = Env();
     final auth = await newAuth();

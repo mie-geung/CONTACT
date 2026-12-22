@@ -443,18 +443,22 @@ class MessageRepo {
     await _s.fileTrash.retry();
   }
 
-  /// 방의 msg_id 로 행 ID 를 찾는다(상대의 `delete`, 중복 확인).
+  /// 방의 msg_id 로 행 ID 를 찾는다(상대의 `delete`, 중복 확인). [kinds] 를 주면 그 종류만.
   Future<String?> idByMsgId(
     String roomId,
     String msgId, {
     required bool fromMe,
+    List<String>? kinds,
     DatabaseExecutor? ex,
   }) async {
+    final k = kinds;
     final rows = await (ex ?? _s.db).query(
       'messages',
       columns: ['id'],
-      where: 'room_id = ? AND msg_id = ? AND from_me = ?',
-      whereArgs: [roomId, msgId, fromMe ? 1 : 0],
+      where:
+          'room_id = ? AND msg_id = ? AND from_me = ?'
+          '${k == null ? '' : ' AND kind IN (${List.filled(k.length, '?').join(', ')})'}',
+      whereArgs: [roomId, msgId, fromMe ? 1 : 0, ...?k],
     );
     return rows.isEmpty ? null : rows.first['id'] as String;
   }

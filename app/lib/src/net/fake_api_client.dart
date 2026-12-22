@@ -497,8 +497,16 @@ class FakeApiClient implements ApiClient {
     return RegisterResult(deviceId: auth.deviceId, created: created);
   }
 
+  /// 기기 지우기 요청 수(S11a 모두 지우기 시험).
+  int deleteCalls = 0;
+
+  /// 다음 기기 지우기 요청들이 차례로 던질 오류. 비면 정상.
+  final List<Object> deleteFailures = [];
+
   @override
   Future<void> deleteMe(DeviceAuth auth) async {
+    deleteCalls++;
+    if (deleteFailures.isNotEmpty) throw deleteFailures.removeAt(0);
     _known.remove(auth.deviceId);
   }
 

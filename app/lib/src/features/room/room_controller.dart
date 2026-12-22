@@ -16,10 +16,11 @@ import 'package:flutter/foundation.dart';
 
 import '../../core/clock.dart';
 import '../../expiry/expiry_engine.dart' show DeadlineTimer;
+import '../../data/renamed.dart';
 import 'chat_service.dart';
 
-/// 방에 보이는 종류(글, S7 사진, S9b 캡처 알림 한 줄).
-const Set<String> _shown = {'text', 'photo', 'screenshot'};
+/// 방에 보이는 종류(글, S7 사진 — 말풍선. S9b 캡처 알림 한 줄. S11a 상대 이름 바뀜 — 가운데 작은 한 줄 (제안)).
+const Set<String> _shown = {'text', 'photo', 'screenshot', renamedKind};
 
 /// 이어진 캡처 알림 줄 가운데 가리는 것(가장 최근 하나만 보임)의 행 ID.
 ///
