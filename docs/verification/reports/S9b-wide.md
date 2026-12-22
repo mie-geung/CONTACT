@@ -86,3 +86,19 @@
 - S11 앱 잠금: 잠금 화면을 Navigator 길이 아닌 덮개로 그리면, 잠금 화면에서 찍어도 아래 방이 "보이는 방"이 되어 알림이 간다. 덮개가 떠 있는 동안은 reporter 가 보내지 않게(또는 잠금 화면을 PageRoute 로) 할 것.
 - S10/S11 에서 알림을 눌러 방을 여는 길을 만들면 `openRoom` 을 쓰거나, 새 길도 `VisibleRoomRegistration` 을 쓰는지 확인할 것(문제 4 시험이 지켜 줌).
 - 실기기(iPhone)에서 확인할 것은 `docs/device_checklist.md` S9b 네 줄 + 문제 3 의 한 줄. 이 PR 은 네이티브 파일을 바꾸지 않아 Android/iOS 빌드 영향 없음.
+
+## 처리 결과 (②' 고침, 커밋 035369e)
+
+| 번호 | 처리 | 무엇을 | 시험 |
+|---|---|---|---|
+| 1 | 고침 (제안) | 받는 쪽 방에서 캡처 줄이 다른 보이는 메시지 없이 잇달아 있으면 가장 최근 하나만 그린다(`room_controller.dart` `collapsedScreenshotIds`, 머리 링도 가린 줄을 뺌). 행 저장 규칙은 그대로(만료 때 sweep). PROTOCOL 8장 "받는 쪽 화면", USER_TODO 1 (제안) 목록에 적음. 대화 목록 첫 만료는 가린 줄도 세는 한계를 PROTOCOL 에 적음 | `screenshot_lines_in_a_row_collapse_to_one`(200줄 → 1줄), `screenshot_lines_split_by_message_stay_apart` |
+| 2 | 고침 | 10초 묶기를 주입 가능한 경과 시간 `Elapsed`(`core/clock.dart`, 실제는 `StopwatchElapsed` — OS 단조 시계, 시험은 `FakeElapsed`)로 잰다. "시계가 뒤로 가면 다시 보냄" 죽은 분기는 없앰. S9.md·PROTOCOL 8장 고침 | `screenshot_throttle_ignores_device_clock_changes`(W4: 하루 앞 → 되돌림 → 11초 뒤 다시 보냄, 시계를 앞으로 옮겨도 10초 안이면 묶임), `screenshot_throttle_10s`(경과 시간으로), `elapsed_stopwatch_moves_forward`, `fake_elapsed_only_forward` |
+| 3 | 고침 | `VisibleRoom.suspend/resume` + 등록 도우미 `whileVisibleRoomSuspended` — 방 화면이 `picker.pick()` 을 기다리는 동안 보이는 방에서 뺀다(오류·취소에도 되돌림). `device_checklist.md` S9b 에 한 줄(시계 바꾸기 한 줄도) | `screenshot_not_sent_while_photo_picker_open`, `screenshot_picker_error_restores_visible_room` |
+| 4 | 고침 | W1·W2·W3·W6 을 시험으로. ContactApp 시험은 생명주기를 `resumed` 로 먼저 맞춤 | `visible_room_after_push_replacement`, `visible_room_remove_route_and_push_and_remove_until`, `visible_room_when_room_is_first_route`, `contact_app_reports_only_in_room` |
+| 5 | 고침 | `ContactApp.didUpdateWidget` 에서 감시가 바뀌면 reporter 를 버리고 새 감시로 다시 만듦 | `contact_app_reporter_follows_new_guard` |
+| 6 | 보류: 사용자 결정 필요 | 디자인 값(#ADADAD) 그대로 두고 USER_TODO 1 에 "(물음) 캡처 알림 글 색" 으로 올림 | — |
+| 다음 단계 주의 | 명세에 넣음 | `docs/stages/S11.md` S11b 세부 할 일에 "잠금 덮개가 떠 있는 동안 캡처 알림을 보내지 않음(덮개가 Navigator 길이 아니면 아래 방이 보이는 방이 됨)" 요구와 시험 `app_lock_cover_blocks_screenshot_notice` | — |
+
+새 시험이 고치기 전 코드에서 실제로 실패하는지 확인했다(3·5번 시험은 고침을 되돌리면 실패).
+
+로컬 검사(CI 결제 문제로 CI 대신): gen-l10n 변경 없음, dart format 변경 없음, flutter analyze 문제 없음, flutter test **680 통과**·23 건너뜀(e2e), 서버 gofmt 없음·go vet 통과·go test -race 전부 통과·빌드 통과, e2e(실제 Go 서버 `-config app/test/e2e/server-config.json -web-dir web`, 빈 포트) **23 통과**, web `node --test web/test/*.test.mjs` 7 통과. 네이티브 파일 변경 없음.
