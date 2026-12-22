@@ -125,7 +125,7 @@
 | 4 | 낮음 | **고침** | README 4절에 진짜 위치 `/var/lib/private/contact` 설명, 확인 명령을 진짜 폴더(0700)·바로가기(lrwxrwxrwx) 둘로, 9절 `df`·`du` 를 진짜 위치로, 10절 백업 제외 경로를 `/var/lib/private/contact` 로(바로가기만 빼면 안 되는 까닭). USER_TODO 3절도 | `TestDeployJournaldRetention` 이 README 에 진짜 경로가 있는지 봄 |
 | 5 | 낮음 | **고침** | README 5절에 터널 열쇠 JSON 을 `/etc/cloudflared/`(0600 root)로 옮기는 명령, `cert.pem` 은 설치 뒤 비밀번호 관리자로 옮기고 Pi 에서 지우라는 안내, 10절 비밀 목록에 cert.pem. `.gitignore` 는 이미 `*.pem` 을 막음 | 문서 |
 | 6 | 낮음 | **고침** | 앱 `supportEmailPattern`·`supportEmailMaxLength`(config.dart, 공개 상수)와 Gradle·iOS 스크립트가 **글자 그대로 같은 정규식 + 254자 + 앞뒤 공백 지우기**. iOS 스크립트는 줄바꿈 섞인 값을 거절(`grep` 이 줄마다 보는 틈) | `release_check_email_rule_is_same_as_app`(세 곳 정규식 글자 비교 + 14개 주소를 스크립트와 앱에 넣어 결과가 같은지 — R2 다섯 주소 포함), CI 에서 끝 점 메일 Gradle 실패 확인 |
-| 7 | 낮음 | **고침** | `checkContactReleaseDefines` 가 `key.properties` 없을 때 `logger.warn("경고: key.properties 가 없어 디버그 키로 서명합니다 …")`. release.md 3절에 적음 | `android_release_with_debug_key_warns`, CI 릴리스 APK 단계가 경고 줄을 grep |
+| 7 | 낮음 | **고침** | `checkContactReleaseDefines` 가 `key.properties` 없을 때 `logger.warn("경고: key.properties 가 없어 디버그 키로 서명합니다 …")`. release.md 3절에 적음 | `android_release_with_debug_key_warns`, CI 릴리스 APK 단계가 검사 작업을 Gradle 로 직접 돌려 경고 줄을 확인(flutter build 는 Gradle 경고를 감춤 — 뒤 커밋) |
 | 8 | 낮음 | **고침** | device_checklist 12절과 USER_TODO 4절에 "모두 지우기 → 다시 연결 → 알림이 다시 오는지"(Android 는 새 설치 ID·새 토큰) 되살림 | 문서 |
 | 9 | 낮음 | **고침** | USER_TODO 절 번호를 할 순서대로(3 배포, 4 실기기) 바꾸고 그 번호를 가리키는 곳(release.md·THREAT_MODEL·device_checklist·배포 README·web README)을 모두 고침. 1.2 의 S12 항목에 "(S12 보안 점검에서 더함 — PLAN 6장 밖)" 출처 | 문서 |
 | 10 | 낮음 | **고침** | Android `deleteToken` 이 FCM 토큰을 지운 뒤 `FirebaseInstallations.getInstance().delete()` 로 설치 ID 도 지우고 그 뒤에 답함(실패는 조용히 넘어감, 시간 한도 그대로). `firebase-installations` 을 BoM 아래 직접 의존으로(이미 messaging 안에 있던 모듈). PROTOCOL 모두 지우기 ⑤·THREAT_MODEL 3절·push.dart 설명 고침 | `android_delete_token_also_deletes_firebase_installation`, 의존성 목록 시험 갱신. 실제 동작은 CI 빌드 + 실기기(점검표 12절) |
@@ -139,3 +139,5 @@
 | 18 | 낮음 | **고침** | CI "값 없는 릴리스 빌드는 실패해야 함" 단계에 ① `http://` 서버(메일 있음) → `CONTACT_SERVER(https` 오류이고 메일 오류는 없어야 함 ② 끝 점 메일 → `CONTACT_SUPPORT_EMAIL` 오류. 릴리스 APK 단계는 `set -o pipefail` + 출력 저장 | `ci_checks_release_failure_paths`, CI android-build |
 
 로컬 검사(고친 뒤): `flutter gen-l10n` 변경 없음, `dart format --set-exit-if-changed` 212파일 변경 없음, `flutter analyze` 문제 없음, `flutter test` 777 통과·27 건너뜀(e2e), e2e(실제 Go 서버 `-web-dir web`) 27 통과 — 서버 로그는 시작·종료·권한 경고뿐, `gofmt -l` 없음, `go vet` 통과, `go test -race ./...` 모두 통과, `node --test web/test/*.test.mjs` 11 통과. iOS 값 검사 스크립트는 dash(시험)와 `bash --posix`(macOS `/bin/sh` 와 같은 꼴)에서 같은 결과.
+
+뒤 커밋: 첫 고침 커밋(50f1bcf)의 CI 에서 `android-build` 가 "디버그 키 서명 경고가 없음"으로 실패했다 — 경고는 Gradle 이 찍었지만 `flutter build` 가 Gradle 의 경고 줄을 화면에 내보내지 않기 때문. CI 는 같은 값으로 `checkContactReleaseDefines` 만 `./gradlew` 로 직접 돌려 경고를 확인하게 바꿨다(나머지 작업은 모두 초록이었고, http 서버·끝 점 메일 실패 확인은 그 CI 에서 통과).

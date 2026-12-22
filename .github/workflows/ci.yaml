@@ -321,8 +321,11 @@ jobs:
           flutter build apk --release \
             --dart-define=CONTACT_SERVER=https://Links.CI.example \
             --dart-define=CONTACT_SUPPORT_EMAIL=support@ci.example 2>&1 | tee /tmp/release-apk.log
-          # S12 넓은 검정 7번: key.properties 가 없으니 디버그 키 경고가 나와야 한다.
-          grep -q '디버그 키로 서명합니다' /tmp/release-apk.log || { echo "디버그 키 서명 경고가 없음"; exit 1; }
+          # S12 넓은 검정 7번: key.properties 가 없으니 디버그 키 경고가 나와야 한다. flutter build 는 Gradle 의
+          # 경고 줄을 감추므로, 같은 값으로 검사 작업만 Gradle 로 직접 돌려 출력을 본다(빠름 — 컴파일 없음).
+          defs="$(printf '%s' 'CONTACT_SERVER=https://Links.CI.example' | base64 -w0),$(printf '%s' 'CONTACT_SUPPORT_EMAIL=support@ci.example' | base64 -w0)"
+          (cd android && ./gradlew --console=plain :app:checkContactReleaseDefines -Pdart-defines="$defs") > /tmp/release-warn.log 2>&1 || { tail -40 /tmp/release-warn.log; echo "검사 작업 실패"; exit 1; }
+          grep -q '디버그 키로 서명합니다' /tmp/release-warn.log || { tail -40 /tmp/release-warn.log; echo "디버그 키 서명 경고가 없음"; exit 1; }
           files=$(find build/app/intermediates -name AndroidManifest.xml -path '*merged_manifest*' | grep -i release || true)
           if [ -z "$files" ]; then echo "합쳐진 매니페스트를 찾지 못함"; exit 1; fi
           for f in $files; do
