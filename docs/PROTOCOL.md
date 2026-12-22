@@ -464,9 +464,13 @@ I는 R에게서 무엇이든 한 통 받기 전까지 모든 봉투를 type 0x02
 | `timer_accept` | `req`, `to`, `ep`=새 판 | 10장 |
 | `timer_decline` | `req` | 10장 |
 | `timer_cancel` | `req` | 10장 |
-| `screenshot` | 없음 | "○○님이 화면을 캡처했어요" 작은 줄(이 줄도 ttl 뒤 사라짐) |
+| `screenshot` | 없음 | "○○님이 화면을 캡처했어요" 작은 줄(이 줄도 ttl 뒤 사라짐). 아래 "캡처 알림" |
 | `profile` | `name` | 상대 이름 바꿈. 방에 표시 줄 없음 |
 
+- 캡처 알림 `screenshot` (S9b, (제안)):
+  - 보내는 조건: iOS 가 캡처를 알렸을 때(Android 는 FLAG_SECURE 로 캡처가 막혀 보내지 않음) 앱이 앞에 있고 맨 위 화면(PageRoute — 시트·메뉴·대화 상자는 건너뜀)이 **방 화면 또는 그 방의 사진 보기**일 때만 그 방 상대에게. 같은 방에 10초(앱 Clock) 안 여러 번은 한 번. 상대가 서버에서 사라진 방(`peer_gone`)·차단한 상대에게는 보내지 않는다.
+  - 봉투·outbox ttl = 지금 방 시간, `ep` = 지금 판. 보낸 쪽은 **메시지 행을 만들지 않는다**(방에 줄 없음 — 디자인은 받은 쪽만 보임). outbox 다시 보내기는 11장 그대로(메시지 행이 없는 항목).
+  - 받는 쪽: 만료 = min(`server_ts − offset + ttl`, 처리한 때 + ttl), 순서 = min(`server_ts − offset`, 처리한 때) — `text` 와 같음. 같은 `id` 는 한 번만. 저장은 13장 "내용 없는 표시 줄". 차단한 상대 것은 버림(7장 5).
 - 읽음 표시(`read`)는 v1에 없다(PLAN 0장).
 - 이름 규칙: NFC 정규화, 앞뒤 공백 제거, 제어 문자·줄바꿈·방향 바꿈 문자(U+061C, U+200E, U+200F, U+202A–U+202E, U+2066–U+2069) 제거, 1~30 코드 포인트, UTF-8 120바이트 이하.
   - 보이는 글자가 하나 이상이어야 한다 (S2 넓은 검정 6번, (제안)): 유니코드 Default_Ignorable_Code_Point·White_Space 글자와 U+3164·U+115F·U+1160·U+FFA0(한글 채움)·U+2800(점자 빈칸)**만으로** 된 이름은 빈 이름처럼 보여 사칭에 쓰이므로 받지 않는다. 이런 글자가 보이는 글자와 섞인 것(이모지의 ZWJ·변형 선택자, 페르시아어 ZWNJ 등)은 그대로 받는다.
@@ -577,6 +581,7 @@ I는 R에게서 무엇이든 한 통 받기 전까지 모든 봉투를 type 0x02
   - `messages.seq`(넣은 순서 번호, 색인 `messages_seq`): outbox 와 같은 방식. 방 안 정렬은 `sort_at, created, seq, id`(같은 ms 에 들어온 둘의 순서를 지킴). 옮길 때 `created, server_ts, id` 순(한 가져오기에서 같은 ms 에 저장된 받은 글은 서버가 받은 순서로, S6a 넓은 검정 9번). 번호는 임시 표의 자동 번호로 매긴다(행마다 세면 행 수의 제곱만큼 걸림).
   - `messages.send_started`(내가 보낸 것을 마지막으로 보내기 시작한 때, 내 시계 ms; 받은 것은 NULL): 11장 보내기 4. 옮길 때 보낸 행은 `created`.
   - `rooms.peer_gone`(0·1): 보내기 404 → 1, 그 상대의 새 hello·그 상대 세션에서 온 봉투 → 0(11장 보내기 4).
+- 캡처 알림 행(S9b, (제안)): 받은 `screenshot` 은 `messages` 행 `kind = 'screenshot'`, `from_me = 0`, `status = 'received'`, `body`·`photo_key` 둘 다 NULL, `ttl`·`sort_at`·`expires_at` 은 받은 글과 같은 규칙. 칸 열쇠를 만들지 않고(위 "내용 없는 표시 줄") 만료 시각에 화면에서 거르고 sweep 이 지운다. 새 열·DB 판 올림 없음. 대화 목록 미리보기·방 링에도 보통 메시지처럼 들어간다.
 - 방 시간 바꾸기 요청(S8): `rooms.pending_req`·`pending_to`·`pending_expires_at`, `pending_from_me` = 0(받은 요청)·1(내 요청)·2(숨은 내 요청 — 10장). 만료가 지나면 읽을 때 없는 것으로 보고 sweep 이 비운다.
 - 새 대화 기본 시간(S8, (제안)): settings `default_ttl`(3600·86400·604800, 없거나 이상하면 86400). 카드·초대 링크를 만들 때마다 읽어 카드 ttl·opk `card_ttl`에 넣는다. 이미 있는 방·이미 만든 카드는 그대로.
 - 알림 등록 상태 (S10b, (제안)): settings 에 `push_last_hash`(SHA-256(kind ‖ 0x00 ‖ token) 의 b64u — **토큰 원문은 저장하지 않음**), `push_last_ok_ms`(마지막 성공, 기기 시계 ms), `push_asked`("1" = 권한을 OS 창으로 물음). 비밀이 아닌 작은 값이라 settings 표의 다른 값처럼 평문이다. "처음부터 다시"·새 시작이면 DB 와 함께 사라진다.

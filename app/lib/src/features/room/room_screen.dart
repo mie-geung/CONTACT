@@ -9,6 +9,7 @@
 // 아래: 입력 줄(입력 칸 + 보내기 원). 상대가 서버에서 사라졌으면 입력 줄 대신 "더 보낼 수 없어요" 한 줄.
 // 사진(S7): 입력 줄 왼쪽 + → 고르기 → 준비(EXIF 제거·줄이기) → 화면 6(보내기). 사진 말풍선을 누르면 화면 7(보기).
 // 고른 사진을 읽을 수 없으면 입력 줄 위 한 줄. 사진 기능([PairingScope.photos]·사진 플러그인)이 없으면 + 를 숨긴다.
+// 상대가 이 방에서 캡처하면 목록 사이에 작은 한 줄(S9b, ScreenshotLine). 이 화면이 맨 위인 동안 "보이는 방"으로 등록.
 // 머리 링을 누르면 시간 바꾸기 시트(S8, (제안) 여는 위치), 입력 줄 바로 위에 시간 바꾸기 요청 작은 한 줄(S8).
 // 대화 기능([PairingScope.chat])이 없으면(친구 연결 화면 시험의 가짜) 머리와 빈 방 두 줄만 보인다.
 
@@ -35,8 +36,10 @@ import 'delete_menu.dart';
 import 'message_bubble.dart';
 import 'photo_bubble.dart';
 import 'room_controller.dart';
+import 'screenshot_line.dart';
 import 'system_line.dart';
 import 'time_label.dart';
+import 'visible_room.dart';
 
 export '../timer/timer_state.dart' show ttlKey;
 
@@ -52,7 +55,12 @@ class RoomScreen extends StatefulWidget {
   State<RoomScreen> createState() => _RoomScreenState();
 }
 
-class _RoomScreenState extends State<RoomScreen> with WidgetsBindingObserver {
+class _RoomScreenState extends State<RoomScreen>
+    with WidgetsBindingObserver, VisibleRoomRegistration<RoomScreen> {
+  // 캡처 알림(S9b): 이 화면이 맨 위면 이 방이 "보이는 방".
+  @override
+  String get visibleRoomId => widget.roomId;
+
   RoomController? _c;
 
   // 대화 기능이 없을 때(시험의 가짜 백엔드) 쓰는 방 이름·시간.
@@ -687,7 +695,12 @@ class _RoomScreenState extends State<RoomScreen> with WidgetsBindingObserver {
                 SizedBox(
                   height: prev!.fromMe == m.fromMe ? AppSpace.s8 : AppSpace.s12,
                 ),
-              if (m.kind == 'photo')
+              if (m.kind == 'screenshot')
+                ScreenshotLine(
+                  l10n.screenshotLine(c.room?.name ?? ''),
+                  key: ValueKey('room.msg.${m.id}'),
+                )
+              else if (m.kind == 'photo')
                 PhotoBubble(
                   key: ValueKey('room.msg.${m.id}'),
                   messageId: m.id,

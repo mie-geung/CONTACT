@@ -359,4 +359,9 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get photoUnsupported => 'This photo can\'t be sent.';
+
+  @override
+  String screenshotLine(String name) {
+    return '$name took a screenshot';
+  }
 }

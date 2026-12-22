@@ -284,6 +284,10 @@ abstract interface class ChatService {
 
   /// 내 요청 취소.
   Future<TimerResult> cancelTimer(String roomId);
+
+  /// 이 방에서 화면을 캡처했다고 상대에게 알린다(S9b, `screenshot`). 내 방에는 줄을 만들지 않는다.
+  /// 더 보낼 수 없는 방은 [SendResult.recipientGone], 방이 없거나 차단한 상대·저장 실패는 [SendResult.unavailable].
+  Future<SendResult> sendScreenshot(String roomId);
 }
 
 /// 실제 구현.
@@ -809,6 +813,61 @@ class StorageChatService implements ChatService {
     _emit(ChatChange(roomId: roomId));
     _send();
     return TimerResult.queued;
+  }
+
+  // ------------------------------------------------------------ 캡처 알림(S9b)
+
+  @override
+  Future<SendResult> sendScreenshot(String roomId) async {
+    final Room? room;
+    final Contact? contact;
+    try {
+      room = await _s.rooms.get(roomId);
+      contact = room == null ? null : await _s.contacts.get(room.contactId);
+    } catch (_) {
+      return SendResult.unavailable;
+    }
+    if (room == null || contact == null) return SendResult.unavailable;
+    _wipeToken(contact);
+    if (room.peerGone) return SendResult.recipientGone;
+    // 차단한 상대에게는 아무것도 보내지 않는다(S11 차단 열).
+    if (contact.blocked) return SendResult.unavailable;
+    final now = _s.nowMs();
+    final payload = ScreenshotPayload(
+      id: _newId(),
+      at: now,
+      ttl: room.ttl,
+      ep: room.ep,
+    );
+    var refused = SendResult.unavailable;
+    final ok = await _encryptAndSave(
+      room.contactId,
+      payload,
+      SendRequest(
+        roomId: roomId,
+        msgId: payload.id,
+        ttl: room.ttl,
+        expiresAt: now + room.ttl * 1000,
+        // 메시지 행 없음: 보낸 쪽 방에는 줄이 없다(디자인은 받은 쪽만 보임, 제안).
+        // 저장 트랜잭션 안에서 다시 확인한다(그사이 404·차단이 들어왔으면 아무것도 저장하지 않음).
+        extra: (txn) async {
+          final cur = await _s.rooms.get(roomId, ex: txn);
+          if (cur == null) {
+            throw const StorageException('screenshot_raced');
+          }
+          if (cur.peerGone) {
+            refused = SendResult.recipientGone;
+            throw const StorageException('screenshot_raced');
+          }
+          if (await _s.contacts.isBlocked(cur.contactId, ex: txn)) {
+            throw const StorageException('screenshot_raced');
+          }
+        },
+      ),
+    );
+    if (!ok) return refused;
+    _send();
+    return SendResult.queued;
   }
 
   // 동시 요청에서 진 내 요청 [req] 에 취소 신호를 보낸다(받기 저장이 이미 상대 요청으로 바꿔 두었으므로 상태는

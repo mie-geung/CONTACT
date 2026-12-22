@@ -17,7 +17,7 @@
 //      그 hello 였을 수 있기 때문이다(S5 최종 검정 F2).
 //   6. 그 밖의 실패는 버리고 ack. 저장 실패(DB 오류)는 ack 하지 않는다(다음에 다시).
 // 종류별 저장(S6a): `text` 는 메시지 행(ttl·sort_at 포함), `photo`(S7)는 메타·열쇠·파일 이름을 가진 메시지 행(blob 은
-// 가져오기가 끝난 뒤 PhotoService 가 내려받음), `delete` 는 보낸 사람 자신의 메시지만 같은 트랜잭션에서
+// 가져오기가 끝난 뒤 PhotoService 가 내려받음), `screenshot`(S9b)은 내용 없는 표시 줄 행, `delete` 는 보낸 사람 자신의 메시지만 같은 트랜잭션에서
 // 지움(남의 것·없는 ID 는 무시, 흔적 없음). `timer_*`(S8)는 같은 트랜잭션에서 방 시간 상태 기계를 한 걸음
 // 진행(요청 줄 만료 = 메시지와 같은 규칙). 동시 요청에서 내 요청이 지면 [RoomChange.lostTimerReq] 로 알려, 받기
 // 저장이 끝난 뒤(상대 잠금 밖에서) 대화 엔진이 취소 신호를 보내게 한다. 차단한 상대는 세션 상태·처리한 ID 만. 그 밖 종류는 상태·처리한 ID 만.
@@ -562,7 +562,9 @@ class EnvelopeReceiver {
       } else if (payload is TimerCancelPayload) {
         timerStep = (r) => receiveCancel(r, req: payload.req, nowMs: now);
       }
-      if (payload is TextPayload || payload is PhotoPayload) {
+      if (payload is TextPayload ||
+          payload is PhotoPayload ||
+          payload is ScreenshotPayload) {
         final ttlMs = payload.ttl * 1000;
         // 만료 = min(server_ts − offset + ttl, 처리한 때 + ttl). 보낸 쪽 시계(`at`)는 쓰지 않는다.
         final local = _localMs(e);
@@ -576,7 +578,20 @@ class EnvelopeReceiver {
             await _s.messages.idByMsgId(room.id, payload.id, fromMe: false) !=
                 null;
         if (exp > now && !dup) {
-          message = payload is PhotoPayload
+          message = payload is ScreenshotPayload
+              // 캡처 알림(S9b): 내용 없는 표시 줄(body·photo_key 없음 → 칸 열쇠 없음, 만료 때 sweep 이 지움).
+              ? (roomId) => MessageDraft(
+                  roomId: roomId,
+                  msgId: payload.id,
+                  fromMe: false,
+                  kind: 'screenshot',
+                  expiresAt: exp,
+                  status: 'received',
+                  serverTs: e.serverTs,
+                  ttl: payload.ttl,
+                  sortAt: sortAt,
+                )
+              : payload is PhotoPayload
               // 사진(S7): 메타는 body, 열쇠는 photo_key, 파일 이름만 정해 둔다(파일은 내려받은 뒤 생김).
               ? (roomId) => MessageDraft(
                   roomId: roomId,

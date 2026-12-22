@@ -87,5 +87,6 @@
   "photoSend": "보내기",
   "photoClose": "닫기",
   "photoViewNotice": "저장하거나 공유할 수 없어요",
-  "photoUnsupported": "이 사진은 보낼 수 없어요"
+  "photoUnsupported": "이 사진은 보낼 수 없어요",
+  "screenshotLine": "{name}님이 화면을 캡처했어요"
 }

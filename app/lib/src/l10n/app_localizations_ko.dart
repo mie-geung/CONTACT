@@ -351,4 +351,9 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get photoUnsupported => '이 사진은 보낼 수 없어요';
+
+  @override
+  String screenshotLine(String name) {
+    return '$name님이 화면을 캡처했어요';
+  }
 }
