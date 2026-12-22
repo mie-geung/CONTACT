@@ -1,5 +1,6 @@
 import java.net.URI
 import java.util.Base64
+import java.util.Properties
 
 plugins {
     id("com.android.application")
@@ -69,7 +70,7 @@ val firebaseEnabled: Boolean = run {
 val uploadKey: Map<String, String>? = run {
     val f = rootProject.file("key.properties")
     if (!f.exists()) return@run null
-    val props = java.util.Properties()
+    val props = Properties()
     f.inputStream().use { props.load(it) }
     val names = listOf("storeFile", "storePassword", "keyAlias", "keyPassword")
     val missing = names.filter { props.getProperty(it).isNullOrBlank() }
