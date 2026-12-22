@@ -480,6 +480,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get appLockReason => 'Use your face, fingerprint or phone passcode.';
 
   @override
+  String get appLockHint => 'Confirm it\'s you';
+
+  @override
   String get appLockUnlock => 'Unlock';
 
   @override
@@ -499,7 +502,10 @@ class AppLocalizationsEn extends AppLocalizations {
   String get reportSend => 'Email';
 
   @override
-  String get reportNoMailApp => 'Couldn\'t find an email app.';
+  String get reportMailFailed => 'Couldn\'t open an email app.';
+
+  @override
+  String get reportTooLong => 'Too long for one email. Pick fewer messages.';
 
   @override
   String get reportMailSubject => 'CONTACT report';

@@ -169,9 +169,14 @@ class FakeBackend implements PairingBackend {
 
   bool closed = false;
 
+  /// 있으면 [close] 가 이것이 끝날 때까지 기다린다(모두 지우기 중인 순간을 붙잡아 시험).
+  Completer<void>? closeGate;
+
   @override
   Future<void> close() async {
     closed = true;
+    final gate = closeGate;
+    if (gate != null) await gate.future;
     await _changes.close();
   }
 }

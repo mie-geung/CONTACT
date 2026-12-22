@@ -6,6 +6,7 @@ import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:contact/src/app.dart';
+import 'package:contact/src/app_state.dart';
 import 'package:contact/src/core/clock.dart';
 import 'package:contact/src/crypto/identity.dart';
 import 'package:contact/src/crypto/primitives.dart';
@@ -531,6 +532,91 @@ void main() {
       guard.emit(const ScreenshotTaken());
       await Harness.settle(tester);
       expect(h.chat.screenshots, ['r']);
+    });
+
+    // S11b 넓은 검정 7번: 실제 앱에서 잠긴 동안 Android 뒤로 버튼이 덮개 아래 방을 닫지 않는다
+    // (잠금 관찰자가 MaterialApp 보다 먼저 불림).
+    testWidgets('app_lock_back_button_keeps_room', (tester) async {
+      final ah = await appHarness(tester);
+      final safety = FakeSafety();
+      safety.appLock.on = true;
+      h.backend.safety = safety;
+      final auth = FakeAppLockAuth()..answers.addAll([true, false, true]);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pumpWidget(
+        ContactApp(
+          controller: ah.controller,
+          clock: ah.session.clock,
+          locale: const Locale('en'),
+          plugins: h.plugins.plugins,
+          screenGuard: guard,
+          appLockAuth: auth,
+        ),
+      );
+      await Harness.settle(tester);
+      await tester.tap(find.text('Mia'));
+      await Harness.settle(tester);
+      for (final st in [
+        AppLifecycleState.inactive,
+        AppLifecycleState.hidden,
+        AppLifecycleState.paused,
+        AppLifecycleState.hidden,
+        AppLifecycleState.inactive,
+        AppLifecycleState.resumed,
+      ]) {
+        tester.binding.handleAppLifecycleStateChanged(st);
+        await Harness.settle(tester);
+      }
+      expect(find.byKey(const Key('appLockCover')), findsOneWidget);
+      expect(await tester.binding.handlePopRoute(), isTrue);
+      await Harness.settle(tester);
+      await tester.tap(find.byKey(const Key('appLockCover.unlock')));
+      await Harness.settle(tester);
+      expect(find.byKey(const Key('appLockCover')), findsNothing);
+      expect(find.byType(RoomScreen), findsOneWidget, reason: '보던 방이 그대로');
+    });
+
+    // S11b 넓은 검정 8번: 모두 지우기 중(시작 화면)에는 뒤로 갔다 와도 잠금 덮개·인증이 없다.
+    testWidgets('app_lock_not_during_delete_everything', (tester) async {
+      final ah = await appHarness(tester);
+      final safety = FakeSafety();
+      safety.appLock.on = true;
+      h.backend.safety = safety;
+      final auth = FakeAppLockAuth();
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pumpWidget(
+        ContactApp(
+          controller: ah.controller,
+          clock: ah.session.clock,
+          locale: const Locale('en'),
+          plugins: h.plugins.plugins,
+          screenGuard: guard,
+          appLockAuth: auth,
+        ),
+      );
+      await Harness.settle(tester);
+      expect(auth.calls, 1);
+      expect(find.byType(ChatsScreen), findsOneWidget);
+      // 지우기를 백엔드 닫기에서 붙잡는다(아직 백엔드가 남아 있는 순간).
+      final gate = h.backend.closeGate = Completer<void>();
+      unawaited(ah.controller.deleteEverything());
+      await Harness.settle(tester);
+      expect(ah.controller.phase, isA<Booting>());
+      for (final st in [
+        AppLifecycleState.inactive,
+        AppLifecycleState.hidden,
+        AppLifecycleState.paused,
+        AppLifecycleState.hidden,
+        AppLifecycleState.inactive,
+        AppLifecycleState.resumed,
+      ]) {
+        tester.binding.handleAppLifecycleStateChanged(st);
+        await Harness.settle(tester);
+        expect(find.byKey(const Key('appLockCover')), findsNothing);
+      }
+      expect(auth.calls, 1, reason: '시작 화면에서는 묻지 않음');
+      gate.complete();
+      await Harness.settle(tester);
     });
 
     testWidgets('contact_app_reporter_follows_new_guard', (tester) async {

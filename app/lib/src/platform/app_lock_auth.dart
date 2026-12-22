@@ -17,6 +17,7 @@ class AppLockTexts {
   const AppLockTexts({
     required this.reason,
     required this.androidTitle,
+    required this.androidHint,
     required this.androidCancel,
   });
 
@@ -25,6 +26,9 @@ class AppLockTexts {
 
   /// Android 인증 창 제목.
   final String androidTitle;
+
+  /// Android 인증 창 부제(제목 아래 한 줄). 넘기지 않으면 플러그인이 번역 안 된 영어 "Verify identity" 를 넣는다.
+  final String androidHint;
 
   /// Android 인증 창 취소 버튼(생체만 쓸 때만 보임).
   final String androidCancel;
@@ -63,6 +67,7 @@ class LocalAuthAppLock implements AppLockAuth {
         authMessages: <AuthMessages>[
           AndroidAuthMessages(
             signInTitle: texts.androidTitle,
+            signInHint: texts.androidHint,
             cancelButton: texts.androidCancel,
           ),
         ],

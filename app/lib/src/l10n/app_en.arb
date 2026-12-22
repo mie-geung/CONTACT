@@ -601,6 +601,10 @@
   "@appLockReason": {
     "description": "(제안, S11b) 인증 창 안 설명(iOS·Android)."
   },
+  "appLockHint": "Confirm it's you",
+  "@appLockHint": {
+    "description": "(제안, S11b 넓은 검정 2번) Android 인증 창 부제(제목 아래 한 줄)."
+  },
   "appLockUnlock": "Unlock",
   "@appLockUnlock": {
     "description": "(제안, S11b) 잠금 덮개의 강조 버튼(자동 인증이 실패·취소됐을 때)."
@@ -625,9 +629,13 @@
   "@reportSend": {
     "description": "(제안, S11b) 신고 화면 강조 버튼: 메일 앱 열기."
   },
-  "reportNoMailApp": "Couldn't find an email app.",
-  "@reportNoMailApp": {
-    "description": "(제안, S11b) 신고: 메일 앱을 열지 못함."
+  "reportMailFailed": "Couldn't open an email app.",
+  "@reportMailFailed": {
+    "description": "(제안, S11b) 신고: 메일 앱을 열지 못함(앱이 없거나 여는 데 실패 — 까닭은 알 수 없음)."
+  },
+  "reportTooLong": "Too long for one email. Pick fewer messages.",
+  "@reportTooLong": {
+    "description": "(제안, S11b 넓은 검정 1번) 신고 화면 버튼 위 회색 한 줄: 고른 글이 메일 한 통에 너무 김(버튼 꺼짐)."
   },
   "reportMailSubject": "CONTACT report",
   "@reportMailSubject": {

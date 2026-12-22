@@ -468,6 +468,9 @@ class AppLocalizationsKo extends AppLocalizations {
   String get appLockReason => '얼굴·지문 또는 휴대폰 암호로 풀어요.';
 
   @override
+  String get appLockHint => '본인 확인';
+
+  @override
   String get appLockUnlock => '잠금 풀기';
 
   @override
@@ -486,7 +489,10 @@ class AppLocalizationsKo extends AppLocalizations {
   String get reportSend => '메일 쓰기';
 
   @override
-  String get reportNoMailApp => '메일 앱을 찾지 못했어요.';
+  String get reportMailFailed => '메일 앱을 열지 못했어요.';
+
+  @override
+  String get reportTooLong => '메일 한 통에 담기에 너무 길어요. 조금만 골라 주세요.';
 
   @override
   String get reportMailSubject => 'CONTACT 신고';

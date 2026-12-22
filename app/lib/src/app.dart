@@ -97,7 +97,13 @@ class _ContactAppState extends State<ContactApp> {
     auth: widget.appLockAuth ?? LocalAuthAppLock(),
   );
 
-  void _syncLock() => _lock.attach(widget.controller.backend?.safety?.appLock);
+  // 앱 잠금은 준비(Ready)된 동안만 붙인다. 시작 화면·이름 정하기·모두 지우기 중(시작 화면)에는 덮개도 인증도
+  // 없다(S11b 넓은 검정 8번 — 지우는 동안 백엔드가 남아 있어도 붙이지 않음).
+  void _syncLock() => _lock.attach(
+    widget.controller.phase is Ready
+        ? widget.controller.backend?.safety?.appLock
+        : null,
+  );
 
   @override
   void initState() {

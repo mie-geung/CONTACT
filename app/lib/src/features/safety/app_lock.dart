@@ -13,6 +13,13 @@
 // - 인증 창이 떠 있는 동안의 생명주기 변화는 무시한다(iOS Face ID 창은 inactive 를, Android 기기 암호 화면은
 //   paused 를 만든다 — 무시하지 않으면 인증 → 잠금 → 인증이 되풀이된다).
 // 푸는 때: 잠긴 채 `resumed` 가 되면 인증을 한 번 자동으로 띄운다. 실패·취소면 "잠금 풀기" 버튼(누르면 다시).
+//   실패한 뒤 진짜로 뒤로 갔다(hidden·paused) 돌아오면 다시 한 번 자동으로 띄운다(S11b 넓은 검정 5번).
+// - 인증이 성공했는데 그 순간 앱이 앞에 있지 않으면(홈으로 넘김) 바로 풀지 않는다. [resumeGrace] 안에 `resumed`
+//   가 오면 그때 풀고(Android 기기 암호 화면·iOS Face ID 창에서 돌아오는 길), 오지 않으면 잠긴 채 두어 다음에
+//   돌아올 때 다시 묻는다(넓은 검정 4번).
+// - 인증이 실패하면 기기에 화면 잠금이 있는지 다시 본다. 없으면 덮개에 회색 한 줄 "화면 잠금을 먼저 설정해
+//   주세요"를 보인다(넓은 검정 3번). 화면 잠금을 설정하고 돌아오면 자동 인증이 다시 떠서 풀 수 있다.
+// - 덮개가 가리는 동안 Android 뒤로 버튼·뒤로 몸짓은 덮개가 받아 버린다(아래 화면이 닫히지 않게, 7번).
 //
 // 잠긴 동안에도 실시간·가져오기·만료·알림 지우기는 그대로 돈다(화면만 가림).
 // 아무것도 로그에 찍지 않는다.
@@ -20,6 +27,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show PredictiveBackEvent;
 
 import '../../data/repos/settings_repo.dart';
 import '../../data/storage.dart';
@@ -83,6 +91,7 @@ class AppLockController extends ChangeNotifier with WidgetsBindingObserver {
   AppLockController({
     required AppLockAuth auth,
     AppLifecycleState? Function()? lifecycle,
+    this.resumeGrace = const Duration(seconds: 2),
   }) : _auth = auth,
        _lifecycle =
            lifecycle ?? (() => WidgetsBinding.instance.lifecycleState) {
@@ -91,6 +100,15 @@ class AppLockController extends ChangeNotifier with WidgetsBindingObserver {
 
   final AppLockAuth _auth;
   final AppLifecycleState? Function() _lifecycle;
+
+  /// 인증이 성공했을 때 앱이 아직 앞에 있지 않으면, 이 시간 안에 `resumed` 가 와야 푼다(넓은 검정 4번).
+  final Duration resumeGrace;
+
+  // 인증은 성공했지만 앞으로 오기를 기다리는 중(이 동안에도 잠겨 있음).
+  Timer? _grant;
+
+  // 잠긴 채 인증이 실패했고, 확인해 보니 기기에 화면 잠금이 없음.
+  bool _unavailable = false;
 
   /// 인증 창에 넘길 글. 덮개 위젯이 언어에 맞춰 채운다. 글이 오기 전에 자동 인증할 때가 되었으면 그때 띄운다.
   AppLockTexts Function()? get texts => _texts;
@@ -134,7 +152,11 @@ class AppLockController extends ChangeNotifier with WidgetsBindingObserver {
       _store != null && (!_loaded || _locked || _inactiveCover);
 
   /// 덮개에 "잠금 풀기" 버튼을 보일지.
-  bool get showUnlockButton => _loaded && _locked && !_authenticating;
+  bool get showUnlockButton =>
+      _loaded && _locked && !_authenticating && _grant == null;
+
+  /// 덮개의 버튼 아래에 "화면 잠금을 먼저 설정해 주세요" 한 줄을 보일지(인증이 실패했고 화면 잠금이 없음).
+  bool get showUnavailableHint => showUnlockButton && _unavailable;
 
   /// 이 기기에서 인증할 수 있는지(설정 행).
   Future<bool> canAuthenticate() => _auth.canAuthenticate();
@@ -151,6 +173,8 @@ class AppLockController extends ChangeNotifier with WidgetsBindingObserver {
     _inactiveCover = false;
     _autoPrompted = false;
     _autoWaiting = false;
+    _unavailable = false;
+    _cancelGrant();
     _notify();
     if (store != null) unawaited(_load(store, gen));
   }
@@ -184,9 +208,10 @@ class AppLockController extends ChangeNotifier with WidgetsBindingObserver {
         }
       case AppLifecycleState.hidden:
       case AppLifecycleState.paused:
+        // 이미 잠겨 있어도(실패한 뒤) 돌아오면 다시 한 번 자동으로 묻는다.
+        _autoPrompted = false;
         if (!_locked) {
           _locked = true;
-          _autoPrompted = false;
           _inactiveCover = false;
           _notify();
         }
@@ -194,6 +219,12 @@ class AppLockController extends ChangeNotifier with WidgetsBindingObserver {
         if (_inactiveCover) {
           _inactiveCover = false;
           _notify();
+        }
+        if (_locked && _grant != null) {
+          // 앞으로 오기 전에 성공한 인증 — 지금 푼다.
+          _cancelGrant();
+          _setUnlocked();
+          return;
         }
         if (_locked) _autoUnlock();
       case AppLifecycleState.detached:
@@ -214,16 +245,61 @@ class AppLockController extends ChangeNotifier with WidgetsBindingObserver {
   /// 인증해서 잠금을 푼다("잠금 풀기" 버튼). 한 번에 하나만.
   Future<bool> unlock() async {
     if (!_locked) return true;
-    if (_authenticating) return false;
+    if (_authenticating || _grant != null) return false;
+    final gen = _generation;
     final ok = await _runAuth();
-    if (_disposed) return false;
+    if (_disposed || gen != _generation) return false;
     if (ok && _locked) {
-      _locked = false;
-      _inactiveCover = false;
+      final now = _lifecycle();
+      if (now == null || now == AppLifecycleState.resumed) {
+        _setUnlocked();
+        return true;
+      }
+      // 성공했지만 앱이 앞에 있지 않다: 잠긴 채 [resumeGrace] 동안 `resumed` 를 기다린다.
+      _grant = Timer(resumeGrace, () {
+        _grant = null;
+        // 오지 않았다 — 다음에 돌아오면 다시 묻는다.
+        _autoPrompted = false;
+        _notify();
+      });
+      _notify();
+      return ok;
+    }
+    if (!ok && _locked) {
+      // 왜 안 풀리는지 알 수 있게: 화면 잠금이 없으면 덮개에 한 줄.
+      bool can;
+      try {
+        can = await _auth.canAuthenticate();
+      } catch (_) {
+        can = false;
+      }
+      if (_disposed || gen != _generation) return false;
+      _unavailable = !can;
     }
     _notify();
     return ok;
   }
+
+  void _setUnlocked() {
+    _locked = false;
+    _inactiveCover = false;
+    _unavailable = false;
+    _notify();
+  }
+
+  void _cancelGrant() {
+    _grant?.cancel();
+    _grant = null;
+  }
+
+  // 덮개가 가리는 동안 Android 뒤로 버튼을 받아 버린다(아래 Navigator 가 방·시트를 닫지 않게).
+  // 이 관찰자는 MaterialApp 보다 먼저 등록되므로(ContactApp 상태가 만들 때) 먼저 불린다.
+  @override
+  Future<bool> didPopRoute() async => covering;
+
+  // Android 14+ 뒤로 몸짓(predictive back)도 같은 이유로 받아 버린다.
+  @override
+  bool handleStartBackGesture(PredictiveBackEvent backEvent) => covering;
 
   Future<bool> _runAuth() async {
     final t = texts?.call();
@@ -274,6 +350,7 @@ class AppLockController extends ChangeNotifier with WidgetsBindingObserver {
   @override
   void dispose() {
     _disposed = true;
+    _cancelGrant();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
@@ -326,6 +403,7 @@ class _AppLockCoverState extends State<AppLockCover> {
     widget.controller.texts = () => AppLockTexts(
       reason: l10n.appLockReason,
       androidTitle: l10n.appLockTitle,
+      androidHint: l10n.appLockHint,
       androidCancel: l10n.cancel,
     );
   }
@@ -376,10 +454,31 @@ class _AppLockCoverState extends State<AppLockCover> {
                           AppSpace.screenH,
                           AppSpace.s24,
                         ),
-                        child: PrimaryButton(
-                          key: const Key('appLockCover.unlock'),
-                          label: AppLocalizations.of(context).appLockUnlock,
-                          onPressed: () => unawaited(c.unlock()),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            PrimaryButton(
+                              key: const Key('appLockCover.unlock'),
+                              label: AppLocalizations.of(context).appLockUnlock,
+                              onPressed: () => unawaited(c.unlock()),
+                            ),
+                            if (c.showUnavailableHint)
+                              Padding(
+                                padding: const EdgeInsets.only(
+                                  top: AppSpace.s12,
+                                ),
+                                child: Text(
+                                  AppLocalizations.of(
+                                    context,
+                                  ).appLockUnavailable,
+                                  key: const Key('appLockCover.unavailable'),
+                                  textAlign: TextAlign.center,
+                                  style: AppText.sub.copyWith(
+                                    color: AppColors.gray2,
+                                  ),
+                                ),
+                              ),
+                          ],
                         ),
                       ),
                     )

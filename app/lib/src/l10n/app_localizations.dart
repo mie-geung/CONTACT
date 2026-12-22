@@ -848,6 +848,12 @@ abstract class AppLocalizations {
   /// **'Use your face, fingerprint or phone passcode.'**
   String get appLockReason;
 
+  /// (제안, S11b 넓은 검정 2번) Android 인증 창 부제(제목 아래 한 줄).
+  ///
+  /// In en, this message translates to:
+  /// **'Confirm it\'s you'**
+  String get appLockHint;
+
   /// (제안, S11b) 잠금 덮개의 강조 버튼(자동 인증이 실패·취소됐을 때).
   ///
   /// In en, this message translates to:
@@ -884,11 +890,17 @@ abstract class AppLocalizations {
   /// **'Email'**
   String get reportSend;
 
-  /// (제안, S11b) 신고: 메일 앱을 열지 못함.
+  /// (제안, S11b) 신고: 메일 앱을 열지 못함(앱이 없거나 여는 데 실패 — 까닭은 알 수 없음).
   ///
   /// In en, this message translates to:
-  /// **'Couldn\'t find an email app.'**
-  String get reportNoMailApp;
+  /// **'Couldn\'t open an email app.'**
+  String get reportMailFailed;
+
+  /// (제안, S11b 넓은 검정 1번) 신고 화면 버튼 위 회색 한 줄: 고른 글이 메일 한 통에 너무 김(버튼 꺼짐).
+  ///
+  /// In en, this message translates to:
+  /// **'Too long for one email. Pick fewer messages.'**
+  String get reportTooLong;
 
   /// (제안, S11b) 신고 메일 제목.
   ///
