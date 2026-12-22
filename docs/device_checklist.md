@@ -1,7 +1,7 @@
 # 실기기 확인 목록
 
 개발 환경에는 Mac·실기기가 없어 CI 에서는 빌드만 확인한다. 아래는 사용자가 실제 휴대폰에서 확인할 항목이다
-(USER_TODO 4절). S12 에서 완성했다. 각 항목 옆에 확인한 기기·OS 판·날짜를 적는다. ☐ 아직 · ☑ 됨 · ☒ 안 됨.
+(USER_TODO 2.3절 iPhone·3.3절 Android — iPhone 먼저 출시). S12 에서 완성했다. 각 항목 옆에 확인한 기기·OS 판·날짜를 적는다. ☐ 아직 · ☑ 됨 · ☒ 안 됨.
 
 **준비**: Android 휴대폰 2대 이상(가능하면 Android 9 이상 하나 + 7~8 하나, 13 이상 하나)과 iPhone 1대 이상(Face ID 기기, 가능하면 Touch ID 기기도).
 iPhone 끼리·Android 끼리·iPhone↔Android 를 모두 한 번씩 연결해 본다. 서버는 라즈베리파이(`server/deploy/README.md`)에 올린 것을 쓴다.
@@ -38,7 +38,7 @@ iPhone 끼리·Android 끼리·iPhone↔Android 를 모두 한 번씩 연결해 
 - ☐ 같은 초대 링크를 C 가 다시 누르면 "이 링크는 이미 쓰였거나 만료됐어요".
 - ☐ 내 QR 을 내가 찍으면 "내 코드예요". 이미 친구인 사람의 코드를 찍으면 그 방으로 간다.
 - ☐ 카메라 권한을 거부하면 "설정에서 카메라를 허용해 주세요" 한 줄.
-- ☐ (Android, USER_TODO 4절) QR 을 몇 번 찍은 뒤 `firebaselogging.googleapis.com`·`firebaselogging-pa.googleapis.com` 으로 나가는 연결이 없는지(PCAPdroid 앱이나 공유기·Pi-hole 로그).
+- ☐ (Android, USER_TODO 3.3절) QR 을 몇 번 찍은 뒤 `firebaselogging.googleapis.com`·`firebaselogging-pa.googleapis.com` 으로 나가는 연결이 없는지(PCAPdroid 앱이나 공유기·Pi-hole 로그).
 - ☐ 안전 번호(대화방 위 이름 → 안전 번호): 두 기기에 같은 숫자.
 
 ## 3. 대화(글)
