@@ -104,4 +104,13 @@ void main() {
       '1.0.0+1',
     );
   });
+
+  test('ci_ok_passes_only_success_or_skipped', () {
+    // 러너를 못 잡은 작업(abandoned)도 실패로 봐야 한다(S12 — iOS 빌드가 돌지 않았는데 ci-ok 가 초록이 된 일).
+    final ci = File('../.github/workflows/ci.yaml').readAsStringSync();
+    expect(
+      ci,
+      contains(r'if [ "$r" != "success" ] && [ "$r" != "skipped" ]; then'),
+    );
+  });
 }

@@ -19,6 +19,7 @@
 | 6 | 낮음 | `server/internal/api/router.go` (`recoverPanicLog`) | panic 때 호출 스택을 남긴다. Go 스택에는 함수 인자 낱말(포인터·길이 같은 16진 숫자)이 찍힌다 — 요청 내용 문자열은 찍히지 않지만 0 은 아니다. panic 은 버그일 때만 난다. | **보류**: 버그를 고치려면 스택이 필요하고, 내용·ID·IP 는 들어가지 않음 |
 | 7 | 정보 | `govulncheck` | 이 작업 환경은 취약점 DB(vuln.go.dev)에 접속이 막혀 로컬에서 돌리지 못했다. | CI `server` 작업의 "취약점 검사 (govulncheck)" 결과로 확인(이 PR 의 CI) |
 | 8 | 낮음 | 설정 화면 | 앱 안에 오픈소스 라이선스를 볼 곳이 없다. BSD·MIT 계열 패키지(Flutter 자체 포함)는 배포물에 저작권 고지를 함께 두라고 하며, 보통 `showLicensePage` 로 채운다. 디자인에 없는 화면이라 넣지 않았다. | **보류(사용자 결정)**: USER_TODO 1절 — (제안) 설정 "도움" 묶음에 "Open-source licenses"/"오픈소스 라이선스" 한 행(Flutter 기본 라이선스 화면) |
+| 9 | 낮음 | `.github/workflows/ci.yaml` (`ci-ok`) | 브랜치 보호용 `ci-ok` 가 앞 작업 결과 중 `failure`·`cancelled` 만 실패로 봤다. 이 PR 의 첫 CI 에서 macOS 러너를 잡지 못한 iOS 빌드가 `abandoned` 로 끝났는데 `ci-ok` 는 초록이었다(iOS 를 한 번도 빌드하지 않고 통과). | **고침**: `success`·`skipped` 가 아니면 모두 실패. 시험 `ci_ok_passes_only_success_or_skipped` |
 
 새로 찾은 높음 문제는 없다.
 
