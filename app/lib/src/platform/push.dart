@@ -10,8 +10,8 @@
 //   "unavailable" 은 창을 띄우지 못했다는 뜻(화면이 없음·이미 묻는 중·오류) — 다음에 다시 묻는다.
 // - token → {"kind": "apns"|"apns_sandbox"|"fcm", "token": 문자열} 또는 null(알림을 쓸 수 없음).
 // - clearAll → 화면에 떠 있는 이 앱의 알림을 모두 지운다.
-// - deleteToken → 이 기기의 알림 토큰을 버린다("모두 지우기", S11a). Android 는 FCM 토큰을 지워 다음에 새 토큰을
-//   받고, iOS 는 APNs 등록을 푼다(Apple 은 다시 등록할 때 같은 토큰을 줄 수도 있음 — 한계).
+// - deleteToken → 이 기기의 알림 토큰을 버린다("모두 지우기", S11a). Android 는 FCM 토큰과
+//   Firebase 설치 ID 를 지워(S12) 다음에 새 토큰을 받고, iOS 는 APNs 등록을 푼다(Apple 은 다시 등록할 때 같은 토큰을 줄 수도 있음 — 한계).
 // - openSettings → bool: 휴대폰 설정의 이 앱 알림 화면을 연다(S11b, 알림 안내 화면의 "설정 열기"). 열었으면 true.
 //   Android 8+ 는 앱 알림 설정, 7.x 는 앱 정보 화면. iOS 16+ 는 앱 알림 설정, 그 아래는 앱 설정 화면.
 //

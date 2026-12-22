@@ -1,5 +1,6 @@
 import java.net.URI
 import java.util.Base64
+import java.util.Properties
 
 plugins {
     id("com.android.application")
@@ -64,6 +65,60 @@ val firebaseEnabled: Boolean = run {
     missing.isEmpty()
 }
 
+// 업로드 키(S12): app/android/key.properties 의 네 값(storeFile·storePassword·keyAlias·keyPassword).
+// 파일이 없으면 null(디버그 키로 서명). 파일은 있는데 값이 빠졌으면 빌드 실패(빠진 이름만 알림, 값은 적지 않음).
+val uploadKey: Map<String, String>? = run {
+    val f = rootProject.file("key.properties")
+    if (!f.exists()) return@run null
+    val props = Properties()
+    f.inputStream().use { props.load(it) }
+    val names = listOf("storeFile", "storePassword", "keyAlias", "keyPassword")
+    val missing = names.filter { props.getProperty(it).isNullOrBlank() }
+    if (missing.isNotEmpty()) {
+        throw GradleException("key.properties 에 값이 없습니다: " + missing.joinToString(", "))
+    }
+    names.associateWith { props.getProperty(it).trim() }
+}
+
+// 릴리스 빌드 값 검사(S12, docs/release.md 2절). iOS 는 app/tool/check_release_defines.sh 가 같은 규칙으로 검사한다.
+// 릴리스(assembleRelease·bundleRelease)에 꼭 넣어야 하는 --dart-define 이 없으면 빌드를 실패시킨다:
+// - CONTACT_SERVER: https:// 로 시작(없거나 http 면 앱이 "설정 오류" 화면으로 멈춤)
+// - CONTACT_SUPPORT_EMAIL: 메일 주소 모양(없으면 신고 기능이 소리 없이 숨음 — 스토어 심사 1.2).
+//   앱(lib/src/config.dart 의 supportEmailPattern·254자)과 글자 그대로 같은 규칙(S12 넓은 검정 6번 — 앱이 거절할
+//   주소가 빌드를 통과하면 신고가 소리 없이 숨으므로). 바꾸면 세 곳을 함께 바꾼다(test/release_test.dart 가 확인).
+// 서버 주소의 정밀한 모양 검사는 앱이 한다("설정 오류" 화면으로 크게 알림). 오류에는 빠진 이름만 적고 값은 적지 않는다.
+val missingReleaseDefines: List<String> = buildList {
+    val server = dartDefines["CONTACT_SERVER"]?.trim().orEmpty()
+    if (!Regex("^https://[^/\\s]+").containsMatchIn(server)) add("CONTACT_SERVER(https://…)")
+    val email = dartDefines["CONTACT_SUPPORT_EMAIL"]?.trim().orEmpty()
+    val emailPattern = Regex("""^[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}$""")
+    if (email.length > 254 || !emailPattern.matches(email)) add("CONTACT_SUPPORT_EMAIL")
+}
+
+val checkContactReleaseDefines = tasks.register("checkContactReleaseDefines") {
+    val missing = missingReleaseDefines
+    val signingWithDebugKey = uploadKey == null
+    doLast {
+        if (missing.isNotEmpty()) {
+            throw GradleException(
+                "릴리스 빌드에 꼭 넣어야 하는 값이 없거나 모양이 틀립니다: " + missing.joinToString(", ") +
+                    " (docs/release.md 2절, --dart-define=이름=값)",
+            )
+        }
+        // S12 넓은 검정 7번: 업로드 키를 깜빡하면 빌드는 성공하지만 Play 가 거절한다 — 빌드 출력에 크게 알린다.
+        if (signingWithDebugKey) {
+            logger.warn(
+                "경고: key.properties 가 없어 디버그 키로 서명합니다 — 시험용일 뿐 Play 에 올릴 수 없습니다(docs/release.md 3절).",
+            )
+        }
+    }
+}
+
+// 릴리스 변형의 첫 작업(preReleaseBuild)이 이 검사를 기다린다 → 값이 없으면 컴파일 전에 바로 실패.
+tasks.matching { it.name == "preReleaseBuild" }.configureEach {
+    dependsOn(checkContactReleaseDefines)
+}
+
 android {
     namespace = "app.mie.contact"
     compileSdk = flutter.compileSdkVersion
@@ -103,11 +158,25 @@ android {
         }
     }
 
+    // 릴리스 서명(S12, docs/release.md 3절): app/android/key.properties 가 있으면 그 업로드 키로 서명한다.
+    // key.properties·키 파일(.jks)은 저장소에 넣지 않는다(.gitignore). 없으면 디버그 키로 서명한다 —
+    // CI·내 컴퓨터에서 릴리스 빌드를 시험하는 용도일 뿐, 스토어에 올릴 수 없다(Play 가 디버그 서명을 거절).
+    signingConfigs {
+        val key = uploadKey
+        if (key != null) {
+            create("upload") {
+                storeFile = file(key.getValue("storeFile"))
+                storePassword = key.getValue("storePassword")
+                keyAlias = key.getValue("keyAlias")
+                keyPassword = key.getValue("keyPassword")
+            }
+        }
+    }
+
     buildTypes {
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig =
+                if (uploadKey != null) signingConfigs.getByName("upload") else signingConfigs.getByName("debug")
         }
     }
 }
@@ -127,6 +196,8 @@ dependencies {
     // firebase-messaging 26.0.3, minSdk 24). firebase-analytics 등 다른 Firebase 모듈은 넣지 않는다.
     implementation(platform("com.google.firebase:firebase-bom:35.3.0"))
     implementation("com.google.firebase:firebase-messaging")
+    // "모두 지우기"에서 Firebase 설치 ID 를 지우려고 직접 부른다(S12). firebase-messaging 이 이미 안에 쓰는 모듈이라 새 통신은 없다.
+    implementation("com.google.firebase:firebase-installations")
     // NotificationCompat·NotificationManagerCompat·ActivityCompat(PushService·PushChannel).
     // share_plus 가 이미 쓰는 판과 같게 둔다(1.18 부터는 compileSdk 36.1 이 필요한데 Flutter 기본은 36).
     implementation("androidx.core:core-ktx:1.16.0")

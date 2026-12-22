@@ -6,6 +6,8 @@
 
 검정 방법: 이번 PR이 건드린 부분(A..)을 고르고, 그 부분의 질문을 모두 확인한다. 건드리지 않은 부분도 이번 변경이 영향을 주면 확인한다. 결과는 PR 댓글 형식으로 '확인한 관점 수 / 해당 없음 / 문제' 와 문제 목록(관점 ID, 심각도, 파일:줄, 고칠 방법)을 남긴다.
 
+검사 명령(로컬에서 CI 와 같게, S12): 앱 `cd app && flutter gen-l10n && dart format --set-exit-if-changed lib test integration_test && flutter analyze && flutter test`, 서버 `cd server && gofmt -l . && go vet ./... && go test -race ./...`, e2e 는 CI 워크플로의 e2e 단계 그대로(실제 Go 서버를 `-web-dir web` 과 함께 켜고 `flutter test test/e2e --dart-define=CONTACT_E2E_SERVER=…`), 웹은 저장소 루트에서 **`node --test web/test/*.test.mjs`** — Node 22 는 폴더 인자(`node --test web/test/`)를 모듈 하나로 읽어 실패하므로 꼭 파일 무늬로 준다.
+
 ## 살펴볼 부분
 
 - **A01** 서버 기기 등록·삭제 API

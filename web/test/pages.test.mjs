@@ -66,3 +66,22 @@ test('pages_no_external_resources', () => {
     }
   }
 });
+
+test('privacy_page_admits_timing_and_firebase_id', () => {
+  // S12 넓은 검정 3·11번: IP·시각 맞추기로 연락 관계를 짐작할 수 있음, 알림 시각, Firebase 설치 ID 를 밝힌다.
+  const [en, ko] = read('privacy.html').split('<section lang="ko"');
+  assert.match(en, /guess who is messaging whom/);
+  assert.match(en, /when a notification is sent/);
+  assert.match(en, /installation ID/);
+  assert.match(ko, /누가 누구와 이야기하는지 짐작/);
+  assert.match(ko, /알림이 언제 갔는지/);
+  assert.match(ko, /설치 ID/);
+  assert.doesNotMatch(en, /can't[^.]*see who sent/);
+});
+
+test('support_page_explains_reporting', () => {
+  // S12 넓은 검정 12번: 지원 페이지에 신고하는 법(심사 1.2).
+  const [en, ko] = read('support.html').split('<section lang="ko"');
+  assert.match(en, /How do I report someone\?/);
+  assert.match(ko, /신고는 어떻게 하나요\?/);
+});
