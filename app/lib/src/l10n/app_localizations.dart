@@ -122,12 +122,6 @@ abstract class AppLocalizations {
   /// **'Send invite link'**
   String get sendInviteLink;
 
-  /// 지금 하지 않고 넘어가는 글자 버튼.
-  ///
-  /// In en, this message translates to:
-  /// **'Later'**
-  String get later;
-
   /// 확인 버튼.
   ///
   /// In en, this message translates to:

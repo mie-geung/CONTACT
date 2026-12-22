@@ -200,11 +200,14 @@ func TestWSCoalesce(t *testing.T) {
 	e.register(bob)
 	ts := e.startHTTP(t, nil)
 	c := e.openWS(t, ts, bob)
+	// 시간은 첫 보내기 **전**부터 잰다. 묶음 시간은 첫 알림 때 시작하므로, 보내기 10번이 느린
+	// CI(-race)에서 오래 걸려도 두 번째 알림은 이 시각에서 묶음 시간(500ms)보다 일찍 올 수 없다.
+	// (전에는 보내기가 끝난 뒤부터 재서, 보내기에 300ms 넘게 걸리면 맞는 동작인데도 실패했다.)
+	start := time.Now()
 	for i := 0; i < 10; i++ {
 		e.send(bob, 3600, []byte("x"))
 	}
 	// 첫 알림은 바로, 나머지 9개는 묶음 시간 뒤 한 번.
-	start := time.Now()
 	readMsg(t, c, 5*time.Second)
 	readMsg(t, c, 5*time.Second)
 	if d := time.Since(start); d < 400*time.Millisecond {

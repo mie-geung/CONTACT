@@ -21,9 +21,6 @@ class AppLocalizationsKo extends AppLocalizations {
   String get sendInviteLink => '초대 링크 보내기';
 
   @override
-  String get later => '나중에';
-
-  @override
   String get ok => '확인';
 
   @override

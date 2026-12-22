@@ -16,10 +16,6 @@
   "@sendInviteLink": {
     "description": "친구 연결 화면의 글자 버튼."
   },
-  "later": "Later",
-  "@later": {
-    "description": "지금 하지 않고 넘어가는 글자 버튼."
-  },
   "ok": "OK",
   "@ok": {
     "description": "확인 버튼."
