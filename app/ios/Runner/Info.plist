@@ -50,6 +50,10 @@
 	<string>Face ID is used only to unlock CONNECT when you turn on App lock.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>Photos you pick are sent only to your friend and disappear after the chat's time. The app doesn't read your other photos.</string>
+	<!-- 수출 규정(암호): 공개 표준 알고리즘만 쓰고 프랑스에는 처음에 배포하지 않으므로 서류가 필요 없는 경우 = false.
+	     프랑스를 출시 나라에 넣을 때는 true 로 바꾸고 프랑스 암호 신고를 올린다(docs/release.md 4.1절). -->
+	<key>ITSAppUsesNonExemptEncryption</key>
+	<false/>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>UIApplicationSceneManifest</key>
@@ -82,13 +86,6 @@
 	<key>UISupportedInterfaceOrientations</key>
 	<array>
 		<string>UIInterfaceOrientationPortrait</string>
-	</array>
-	<key>UISupportedInterfaceOrientations~ipad</key>
-	<array>
-		<string>UIInterfaceOrientationPortrait</string>
-		<string>UIInterfaceOrientationPortraitUpsideDown</string>
-		<string>UIInterfaceOrientationLandscapeLeft</string>
-		<string>UIInterfaceOrientationLandscapeRight</string>
 	</array>
 </dict>
 </plist>

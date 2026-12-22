@@ -29,6 +29,25 @@ void main() {
     ]);
   });
 
+  test('1.0 은 iPhone 전용(iPad 칸 없음) — 사용자가 맡겨 정함 2026-12-22', () {
+    final proj = File(
+      'ios/Runner.xcodeproj/project.pbxproj',
+    ).readAsStringSync();
+    // Runner 의 Debug·Release·Profile 세 설정 모두 iPhone(1)만.
+    expect('TARGETED_DEVICE_FAMILY = 1;'.allMatches(proj).length, 3);
+    expect(proj, isNot(contains('TARGETED_DEVICE_FAMILY = "1,2"')));
+    final plist = File('ios/Runner/Info.plist').readAsStringSync();
+    expect(plist, isNot(contains('UISupportedInterfaceOrientations~ipad')));
+  });
+
+  test('수출 규정 답: 서류가 필요 없는 경우(false) — 프랑스 배포 전까지', () {
+    final plist = File('ios/Runner/Info.plist').readAsStringSync();
+    expect(
+      plist,
+      contains('<key>ITSAppUsesNonExemptEncryption</key>\n\t<false/>'),
+    );
+  });
+
   test('Android 어두운 모드에서도 창 바탕은 밝은 테마·흰색', () {
     final xml = File(
       'android/app/src/main/res/values-night/styles.xml',

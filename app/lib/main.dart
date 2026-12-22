@@ -32,7 +32,7 @@ void main() {
   });
 
   // (제안) 디자인이 세로 화면뿐이라 세로로만 쓴다(S0 검정 9번). iPhone 은 Info.plist 에서도
-  // 세로만 허용한다. iPad 는 화면 나누기(멀티태스킹) 때문에 OS 가 이 요청을 무시할 수 있다.
+  // 세로만 허용한다. 1.0 은 iPhone 전용이라 iPad 에서는 iPhone 호환 모드로 세로로 돈다.
   SystemChrome.setPreferredOrientations(appOrientations);
 
   // 사진 고르기(S7)가 지난번에 남긴 임시 파일을 지운다(최선 노력, 기다리지 않음).

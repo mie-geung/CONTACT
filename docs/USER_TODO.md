@@ -5,6 +5,14 @@ S12(출시 준비)에서 다시 묶었다 — 단계별로 흩어져 있던 (제
 2026-12-22: **iPhone 먼저, Android 나중**(사용자 결정, DAY 방식)에 맞춰 2절(iPhone)·3절(Android 때)로 다시 나눴다. 옛 항목은 하나도 빼지 않고 옮겼다.
 저장소가 **공개**이므로 이 파일·이슈·PR 에 실제 메일 주소·도메인·Apple Team ID·열쇠를 적지 않는다(필요한 곳은 `<지원 메일>`·`<서버 주소>`·`<Apple Team ID>` 같은 자리표시자). 진짜 값은 사용자가 빌드할 때(`--dart-define`)나 라즈베리파이에 올린 파일에만 넣는다 — 저장소 밖에 둔다.
 
+## 사용자 할 일 — 지금 할 것 (iPhone, 이 순서대로)
+1. ☐ **Apple 번들 ID 등록**: Apple Developer → Identifiers 에 `app.mie.connect` 등록, Push Notifications·Associated Domains 켜기, APNs 키(.p8) 만들기(2.1절). 거절되면 거기서 멈추고 문구를 알려 준다.
+2. ☐ **라즈베리파이 설치**: `server/deploy/PI_GUIDE.md` 를 처음부터 따라 한다(웹은 Pi 가 직접 내보냄 — 6절에서 `<지원 메일>`·`<Apple Team ID>` 를 Pi 복사본에만 채움). 그 전에 Cloudflare Bot Fight Mode 가 켜져 있는지 본다(1.1절 23번).
+3. ☐ **TestFlight 확인**: 빌드가 올라오면 iPhone 에서 `docs/device_checklist.md` 의 iPhone 항목을 해 본다(2.3·2.4절).
+4. ☐ **"제출해"라고 말하기**: 확인이 끝났을 때만. 그 전에 App Store Connect 에서 수출 규정·나라·가격(1.1절 18·20·21번 — 추천안으로 정해 둠)이 맞는지 보고, DSA(19번, 제안 "거래자 아님")는 직접 고른다.
+
+그 밖에 남은 결정: 1.1절 4번(봉투 크기, 출시 전), 23번(Bot Fight Mode), Figma 로 확인할 화면 문구(1.1절 5~11·15·16번, 1.3절).
+
 | 순서 | 절 | 무엇 | 자세한 안내 |
 |---|---|---|---|
 | 0 | 0 | 정해진 것(2026-12-22) | 이 파일 |
@@ -27,13 +35,8 @@ S12(출시 준비)에서 다시 묶었다 — 단계별로 흩어져 있던 (제
 정하기 전까지는 괄호 안의 지금 상태로 둔다. 답은 번호로 알려 주면 된다.
 
 1. ☑ **앱 이름**: **CONNECT**, 스토어 이름 "CONNECT: Make it easy", 홈 화면 이름 "CONNECT", 번들 ID `app.mie.connect`(사용자 결정 2026-12-22). 바꾼 곳·그대로 둔 내부 식별자는 `docs/release.md` 9절.
-2. ☑ **지원·신고 메일 주소** — **정해짐 — 값은 저장소 밖에서 넣기**(0절 1번, MIE/DAY 공개 연락 주소). 릴리스 빌드에 `--dart-define=CONTACT_SUPPORT_EMAIL=<지원 메일>`(없으면 **빌드가 실패**함, S12), 웹 `web/contact/privacy.html`·`support.html` 의 `support@example.com` 자리는 Pi 에 올린 복사본에서 바꾼다(`server/deploy/PI_GUIDE.md` 6절). 저장소 파일에는 적지 않는다.
-3. ☐ **웹 페이지 호스팅** — **(제안) B 를 권함**: 라즈베리파이 서버가 `-web-dir` 로 같은 서브도메인에서 직접 내보낸다. B. 서버가 직접(지금 기본, 웹 주소 = `<서버 주소>`) / A. 따로 GitHub Pages(사용자 사이트 저장소 `<사용자>.github.io` 에 복사, `web/README.md` A). 경로는 어느 쪽이든 `/contact` 고정. 권하는 까닭(코드로 확인함):
-   - 앱 링크 확인 파일(`/.well-known/apple-app-site-association`·`assetlinks.json`)은 **그 호스트의 맨 위(루트)** 에 있어야 한다. B 는 서버 하나가 `/contact/…`·`/.well-known/…` 를 함께 내주므로 저절로 맞는다. A 는 GitHub "사용자 사이트" 저장소(루트가 되는 곳)를 따로 공개로 만들거나, 다른 서브도메인을 Pages 에 붙이고 Cloudflare DNS 에 기록을 하나 더 만들어야 한다.
-   - 앱 설정이 가장 적다: `CONTACT_WEB_BASE` 를 비우면 `<서버 주소>/contact`(`app/lib/src/config.dart`), Android 앱 링크 호스트는 `CONTACT_SERVER` 에서 저절로(`build.gradle.kts`), iOS `CONTACT_LINK_HOST` 만 `<서버 주소>` 로. 초대 링크·QR 은 `<webBase>/i/#…` 로 글자 그대로 비교하므로(`app/lib/src/crypto/card.dart`) 값 하나만 맞으면 된다.
-   - 터널·서브도메인이 **하나**로 끝난다(다른 서버의 DNS 를 덜 건드림). 서버가 CSP 헤더(`frame-ancestors` 포함)를 붙인다(A 의 메타 CSP 는 못 함).
-   - **진짜 메일 주소·Team ID 를 공개 저장소에 올리지 않고** Pi 의 복사본에만 넣을 수 있다(A 는 공개 Pages 저장소에 들어감).
-   - 한계: Pi 가 꺼지면 안내·처리방침 페이지도 안 보인다(그때는 앱도 동작하지 않음). **심사 중에는 Pi 를 켜 둔다**(처리방침·지원 URL 을 심사가 연다). 더 안전하게 하려면 (선택) 처리방침·지원 두 페이지만 DAY 처럼 GitHub Pages 에도 두고 App Store Connect URL 은 그쪽을 쓸 수 있다.
+2. ☑ **지원·신고 메일 주소** — 추천안으로 정함(2026-12-22, 사용자가 맡김) — 나중에 바꿀 수 있음. MIE/DAY 의 공개 연락 주소를 함께 쓴다. 값은 **공개 저장소에 절대 적지 않는다**: 릴리스 빌드에 `--dart-define=CONTACT_SUPPORT_EMAIL=<지원 메일>`(없으면 **빌드가 실패**함, S12), 웹 `web/contact/privacy.html`·`support.html` 의 `support@example.com` 자리는 Pi 에 올린 복사본에서 `sed` 로 바꾼다(`server/deploy/PI_GUIDE.md` 6절).
+3. ☑ **웹 페이지 호스팅** — **B(라즈베리파이 서버가 `-web-dir` 로 직접 내보냄)**, 추천안으로 정함(2026-12-22, 사용자가 맡김) — 나중에 바꿀 수 있음. 웹 주소 = `<서버 주소>/contact`, 앱 빌드에 `CONTACT_WEB_BASE` 는 비워 둔다. 까닭: 앱 링크 확인 파일(`/.well-known/…`)이 같은 호스트 맨 위에 저절로 놓이고, 터널·서브도메인이 하나로 끝나며, 진짜 메일 주소·Team ID 를 Pi 복사본에만 넣을 수 있다. 한계: Pi 가 꺼지면 안내·처리방침 페이지도 안 보인다 — **심사 중에는 Pi 를 켜 둔다**. 나중에 A(GitHub Pages)로 바꾸려면 `web/README.md` A.
 4. ☐ **봉투 크기 칸 누출을 받아들일지**(출시 전에 정해야 함 — 출시 뒤 바꾸면 옛 앱과 호환이 깨짐): 지금은 패딩 규칙(봉투 안쪽 256바이트 단위)을 그대로 두고 서버가 "가장 작은(329바이트) 봉투 = 새 연결이 아님"만 알 수 있는 것을 받아들임. 막으려면 짧은 글 봉투가 모두 두 배(585바이트 이상)로 커짐. 내용·보낸 사람은 어느 쪽이든 드러나지 않음.
 5. ☐ **이름 바뀜 한 줄**(S11a 넓은 검정 6번): 친구가 이름을 바꾸면 대화방 가운데 작은 회색 한 줄 "Mia changed their name to Mina"/"Mia 님이 이름을 Mina(으)로 바꿨어요" + 목록 미리보기 "이름이 바뀌었어요"(지금 있음). 디자인에 없는 줄이라 둘지, 빼고 "이름 흉내 가능"을 한계로 둘지.
 6. ☐ **캡처 알림 글 색**(S9b 넓은 검정 6번): 지금 시안대로 연한 회색 #ADADAD(대비 약 2.3:1). 진한 회색 #757575(약 4.6:1)로 바꿀지.
@@ -48,14 +51,14 @@ S12(출시 준비)에서 다시 묶었다 — 단계별로 흩어져 있던 (제
 15. ☐ **앱 아이콘**(S12): 디자인에 없어 지금은 Flutter 기본 아이콘. 1024×1024 그림 준비 — (제안) 흰 바탕에 CONNECT 밑줄 로고 축소형. 바꾸는 법은 `docs/release.md` 8절.
 16. ☐ **오픈소스 라이선스 화면**(S12 보안 점검 8번, 제안): 앱 안에 라이선스를 볼 곳이 없다. 설정 "도움" 묶음에 "Open-source licenses"/"오픈소스 라이선스" 한 행(Flutter 기본 화면)을 넣을지(BSD·MIT 계열 패키지의 고지 조건 때문에 넣는 것을 권함).
 17. ☐ **스토어 글·개인정보 라벨**(S12): 스토어 글은 "서버는 누가 보냈는지 **남기지 않는다**"까지만 말한다(서버를 고친 운영자·Cloudflare 는 IP·시각으로 짐작할 수 있음 — `docs/THREAT_MODEL.md` 3절, S12 넓은 검정 3번). 처리방침의 같은 (초안) 문장(Cloudflare·알림 시각·Firebase 설치 ID·`next_seq` 뜻)도 14번과 함께 확인. `docs/release.md` 6절(영어 기본 + 한국어 초안)·7절(App Store "Identifiers — App Functionality, 연결 안 됨"·Play "기기 ID — 앱 기능" 제안) 확인. 스크린샷은 캡처 막기 때문에 Figma v2 시안 이미지를 쓸지(제안).
-18. ☐ **수출 규정(암호 사용) 답**(S12 넓은 검정 2번 — 정하기 전에는 TestFlight·심사로 넘어가지 않음): 앱은 공개 표준 알고리즘(X25519·Ed25519·XChaCha20-Poly1305·HKDF·HMAC-SHA256)으로 자체 종단간 암호를 쓴다. App Store Connect 의 "암호를 쓰는가 / 면제 대상인가" 질문에 어떻게 답할지, 연간 보고·국가별 신고 같은 서류가 필요한지를 정한다(필요하면 전문가 확인). 자세한 사실과 Apple 문서는 `docs/release.md` 4.1절. 답을 정하면 `Info.plist` 에 `ITSAppUsesNonExemptEncryption` 을 그 답대로 넣어 빌드마다 묻지 않게 할 수 있다 — **지금은 답을 몰래 고르지 않으려고 넣지 않았다**. 출시 나라에 **프랑스**를 넣으면 암호 사용 신고(프랑스 정부)가 따로 필요할 수 있다 — 20번과 함께 정한다.
-19. ☐ **EU 디지털 서비스법(DSA) "거래자(trader)" 여부**(2026-12-22 더함): App Store Connect 가 EU 에 배포하려면 묻는다. 거래자라고 답하면 주소·전화번호·메일이 EU 스토어 페이지에 **공개로** 보인다. 거래자가 아니라고 답하거나, 답하지 않으면 EU 나라에는 배포되지 않는다. 어떻게 답할지(DAY 는 어떻게 했는지 포함).
-20. ☐ **출시 나라**(2026-12-22 더함): 모든 나라 / 일부(예: 한국·미국). 프랑스(18번 암호 신고)·EU(19번 DSA)를 넣을지가 함께 정해진다.
-21. ☐ **가격**(2026-12-22 더함): 무료(권함, 제안 — 앱 안 결제·광고 없음) / 유료.
-22. ☐ **iPad 지원**(2026-12-22 더함): 지금 앱은 iPhone·iPad 둘 다(`TARGETED_DEVICE_FAMILY = "1,2"`)라서 App Store 에 **iPad 스크린샷(13형)도** 내야 하고, 심사관이 iPad 로 시험할 수 있다. (제안) 그대로 두기(심사관이 iPhone+iPad 두 기기로 연결 시험을 하기 쉬움) / DAY 처럼 iPhone 전용으로 바꾸기(빌드 설정 한 줄, 정해 주면 개발 작업으로).
+18. ☑ **수출 규정(암호 사용) 답** — 추천안으로 정함(2026-12-22, 사용자가 맡김) — 나중에 바꿀 수 있음. 답: "**표준 암호 알고리즘을 쓴다(직접 만든 알고리즘 아님), 처음에는 프랑스에 배포하지 않는다**". Apple 문서상 이 경우 올릴 서류가 없으므로 `app/ios/Runner/Info.plist` 에 `ITSAppUsesNonExemptEncryption = false` 를 넣었다(빌드마다 묻지 않음). 근거·App Store Connect 에서 고를 것·프랑스를 넣을 때 할 일은 `docs/release.md` 4.1절. **제출할 때 App Store Connect 에서 이 답이 맞는지 사용자가 확인한다.**
+19. ☐ **EU 디지털 서비스법(DSA) "거래자(trader)" 여부** — (제안) **거래자 아님**(무료, 앱 안 결제·광고 없음 — 돈을 벌지 않음). 거래자라고 답하면 주소·전화번호·메일이 EU 스토어 페이지에 공개로 보인다. 답하지 않으면 EU 에 배포되지 않는다. **App Store Connect 에서 사용자가 직접 고른다**(제출할 때 확인).
+20. ☑ **출시 나라** — **프랑스를 뺀 모든 나라**, 추천안으로 정함(2026-12-22, 사용자가 맡김) — 나중에 바꿀 수 있음. 프랑스는 나중에 프랑스 암호 신고를 올리고 더할 수 있다(18번, `docs/release.md` 4.1절).
+21. ☑ **가격** — **무료**(앱 안 결제·광고 없음), 추천안으로 정함(2026-12-22, 사용자가 맡김) — 나중에 바꿀 수 있음.
+22. ☑ **iPad 지원** — **1.0 은 iPhone 전용**(`TARGETED_DEVICE_FAMILY = 1`, Runner 의 모든 설정), 추천안으로 정함(2026-12-22, 사용자가 맡김) — 나중에 바꿀 수 있음. iPad 스크린샷이 필요 없고, iPad 에서는 iPhone 호환 모드로 설치·실행된다. 나중에 iPad 를 **더하는 것은 쉽지만**, 출시 뒤 iPad 지원을 **빼는 것은 Apple 이 허락하지 않는다** — 그래서 좁게 시작한다. iPad 를 더할 때 할 일은 `docs/release.md` 4절.
 23. ☐ **Cloudflare Bot Fight Mode**(2026-12-22 더함): 도메인 **전체** 설정이라 이 서브도메인만 끌 수 없다. 켜져 있으면 앱 요청이 막힐 수 있다. 지금 켜져 있는지 확인하고, 켜져 있으면 끌지(다른 서브도메인에도 꺼짐) 정한다(`server/deploy/PI_GUIDE.md` 8.3절).
-24. ☐ **App Store 분류·연령 등급·심사 시험 방법**(2026-12-22 더함, (제안) — `docs/release.md` 4.2절): 분류 소셜 네트워킹, 연령 설문은 "사용자 간 메시지·사진 주고받기 있음, 신고·차단 있음"으로 정직하게, 심사 시험은 두 기기(iPhone+iPad) 연결 + 화면 녹화 + 심사 중 내 시험 기기 대기. 이대로 할지.
-25. ☐ **권한 안내 화면 "나중에" 버튼**(App Store 5.1.1(iv), 2026-12-22 확인 — 화면은 바꾸지 않음): 확인 결과 카메라·알림 모두 **앱이 먼저 띄우는 안내 화면이 없고** 바로 OS 권한 창이 뜬다(카메라: QR 찍기 화면에 들어갈 때, 알림: 첫 친구 연결 뒤 한 번). 그래서 "권한 창 전에 앱 화면에서 나가기 버튼" 위험은 없다. `app_en.arb` 의 `later`("Later"/"나중에") 글자는 어디에서도 쓰이지 않는 남은 글자다 — (제안) 다음 개발 때 지우기. `notNow`("Not now")는 초대 연결 확인 화면(I3) 버튼으로 권한과 상관없다. 자세히는 `docs/release.md` 4.2절. 이대로 둘지.
+24. ☑ **App Store 분류·연령 등급·심사 시험 방법** — `docs/release.md` 4.2절의 제안대로, 추천안으로 정함(2026-12-22, 사용자가 맡김) — 나중에 바꿀 수 있음: 분류 소셜 네트워킹, 연령 설문은 "사용자 간 메시지·사진 주고받기 있음, 신고·차단 있음"으로 정직하게, 심사 시험은 두 기기 연결(iPhone 두 대, 또는 iPhone 앱을 iPad 호환 모드로) + 화면 녹화 + 심사 중 내 시험 기기 대기.
+25. ☑ **권한 안내 화면 "나중에" 버튼**(App Store 5.1.1(iv)) — 확인 결과 해당 없음(카메라·알림 모두 앱이 먼저 띄우는 안내 화면 없이 바로 OS 권한 창), 추천안으로 정함(2026-12-22, 사용자가 맡김) — 나중에 바꿀 수 있음. 쓰지 않던 `later`("Later"/"나중에") 글자는 지웠다(2026-12-22). `notNow`("Not now")는 초대 연결 확인 화면(I3) 버튼으로 권한과 상관없다. 자세히는 `docs/release.md` 4.2절.
 
 ### 1.2 계획에서 정한 기술 결정 확인 (`docs/PLAN.md` 6장)
 - ☐ 읽음 표시를 v1에서 뺌
@@ -65,7 +68,7 @@ S12(출시 준비)에서 다시 묶었다 — 단계별로 흩어져 있던 (제
 - ☐ 백그라운드 청소 없음(앱을 열 때 청소) — 한계는 `docs/THREAT_MODEL.md` 3절
 - ☐ 사라지는 시간 3가지(1시간/24시간/7일), 기본 24시간
 - ☐ 사라지기 직전 말풍선 흐림(마지막 10%, 35%까지)
-- ☐ 화면은 세로로만(iPad 는 OS 규칙상 회전 가능)
+- ☐ 화면은 세로로만(1.0 은 iPhone 전용 — iPad 에서는 iPhone 호환 모드)
 - ☐ (S12 보안 점검 1·5번에서 더함 — PLAN 6장 밖) 서버 로그에 청소 건수도 남기지 않음, 로그 보관 7일(journald `MaxFileSec=1day` 와 함께, rsyslog 없음 — S12 넓은 검정 1번)
 
 ### 1.3 (제안) 화면·문구 훑어보기
@@ -96,13 +99,13 @@ Figma 에 없는 작은 화면·문구는 v2 스타일로 만들고 (제안)으�
 - ☐ 로그 보관 7일(README 7절 — `deploy/journald-contact.conf` 의 `MaxRetentionSec=7day`+`MaxFileSec=1day` 두 줄, rsyslog 가 꺼져 있는지 확인, 며칠 뒤 가장 오래된 줄이 8일 안인지), 백업 원칙 — DB·사진 폴더(진짜 위치 `/var/lib/private/contact`)·SD 카드 통째 백업 금지(README 10절). SD 카드 대신 USB SSD 가 있으면 SSD 권장(PI_GUIDE 1.3절).
 - ☐ Cloudflare 열쇠 파일(README 5절): 터널 열쇠 JSON 을 `/etc/cloudflared/`(0600 root)로 옮기고, 계정 인증서 `~/.cloudflared/cert.pem` 은 비밀번호 관리자로 옮기거나 지운다(다시 필요하면 `cloudflared tunnel login`).
 - ☐ 알림 켜기(iPhone): 비밀 파일 `/etc/contact/secrets/apns.p8`(0600) + `systemctl edit` 로 `LoadCredential` **apns 한 줄** + config.json 의 `apns_*` → 로그 "알림: APNs 켬"(README "알림 켜기", FCM 은 3.2절).
-- ☐ 웹(1.1절 3번 결정대로, (제안) B): B 면 서버에 `web/` 복사 + config.json `"web_dir"` + Pi 복사본에서 메일 자리 바꾸기(PI_GUIDE 6절). A 면 사용자 사이트 저장소에 `web/contact/` → `/contact/`, `web/.well-known/` → `/.well-known/`, 루트에 `.nojekyll`, 앱 빌드에 `CONTACT_WEB_BASE`.
+- ☐ 웹(1.1절 3번 — B 로 정함): B 면 서버에 `web/` 복사 + config.json `"web_dir"` + Pi 복사본에서 메일 자리 바꾸기(PI_GUIDE 6절). A 면 사용자 사이트 저장소에 `web/contact/` → `/contact/`, `web/.well-known/` → `/.well-known/`, 루트에 `.nojekyll`, 앱 빌드에 `CONTACT_WEB_BASE`.
 - ☐ 앱 링크(iPhone): `web/.well-known/apple-app-site-association` 의 `TEAMID` 를 `<Apple Team ID>` 로(B 면 Pi 복사본에서 — PI_GUIDE 6절). iOS `app/ios/Flutter/ContactLinks.xcconfig` 의 `CONTACT_LINK_HOST` 를 웹 주소의 호스트(`<서버 주소>`)로 — 내 Mac 에서 빌드할 때만 바꾸고 커밋하지 않는다.
 - ☐ App Store 주소가 생기면 초대 페이지 버튼("Coming soon")에 넣기(Play 주소는 3.4절).
 
 ### 2.3 실기기 확인 (iPhone, 배포한 서버가 있어야 함)
 Mac·실기기가 없어 개발 중에는 iOS·Android 를 빌드만 확인했다. **`docs/device_checklist.md` 의 iPhone 항목**(1~13절)을 TestFlight 빌드로 한다(Android 항목은 3.3절). Android 기기가 없으면 iPhone 끼리(또는 iPhone+iPad) 연결한다. 특히:
-- ☐ iPhone 캡처 막기(보안 칸 가림·녹화 가림·캡처 알림, 켠 상태에서 터치·키보드·QR·VoiceOver·iPad 화면 나누기 정상, iPhone 미러링(macOS)) — 점검표 6절.
+- ☐ iPhone 캡처 막기(보안 칸 가림·녹화 가림·캡처 알림, 켠 상태에서 터치·키보드·QR·VoiceOver 정상, iPad 에서는 iPhone 호환 모드로 정상, iPhone 미러링(macOS)) — 점검표 6절.
 - ☐ 알림(iPhone 개발·TestFlight) — 9절.
 - ☐ 앱 잠금·신고·설정 열기 — 10·11절.
 - ☐ 재설치 뒤 옛 친구가 남지 않음·백업 제외 — 12절. DB 설정(앱이 켜짐)·`-wal` 없음 — 1절.
@@ -112,9 +115,9 @@ Mac·실기기가 없어 개발 중에는 iOS·Android 를 빌드만 확인했�
 ### 2.4 TestFlight·심사·출시 (iPhone)
 - ☐ **빌드 번호는 올릴 때마다 1씩 올린다**: `app/pubspec.yaml` 의 `version: 1.0.0+1` 에서 `+` 뒤 숫자(+2, +3 …). 같은 번호는 App Store Connect 가 받지 않는다(`docs/release.md` 1절).
 - ☐ 릴리스 빌드: `docs/release.md` 2절(`CONTACT_SERVER=https://<서버 주소>`·`CONTACT_SUPPORT_EMAIL=<지원 메일>` — 빠지면 빌드 실패) → iOS ipa(4절).
-- ☐ App Store Connect 앱 만들기: 기본 언어 **영어(미국)** + 한국어 현지화(0절 3번), 분류·연령 등급(1.1절 24번, `docs/release.md` 4.2절), 가격·나라·DSA(1.1절 19~21번).
-- ☐ App Store Connect 수출 규정 질문에 1.1절 18번에서 정한 대로 답한다(`docs/release.md` 4.1절).
-- ☐ **스크린샷 크기**: iPhone 은 **1206×2622** 또는 **1179×2556**(세로)로 낸다 — 2026-12 에 받아들여진 크기. 다른 MIE 앱에서 1320×2868 은 거절됐다. 캡처 막기 때문에 기기에서 찍으면 빈 화면일 수 있어 (제안) Figma v2 시안을 이 크기로 내보낸다(1.1절 17번). iPad 를 지원하면(1.1절 22번) iPad 13형 스크린샷도 필요.
+- ☐ App Store Connect 앱 만들기: 기본 언어 **영어(미국)** + 한국어 현지화(0절 3번), 분류·연령 등급(1.1절 24번, `docs/release.md` 4.2절), 가격 무료·나라(프랑스 뺀 모든 나라)·DSA(거래자 아님 제안)(1.1절 19~21번).
+- ☐ App Store Connect 수출 규정: `Info.plist` 에 답(false)을 넣어 두어 빌드마다 묻지 않는다. 제출 전에 App Information → App Encryption Documentation 에서 1.1절 18번 답이 맞는지 확인(`docs/release.md` 4.1절).
+- ☐ **스크린샷 크기**: iPhone 은 **1206×2622** 또는 **1179×2556**(세로)로 낸다 — 2026-12 에 받아들여진 크기. 다른 MIE 앱에서 1320×2868 은 거절됐다. 캡처 막기 때문에 기기에서 찍으면 빈 화면일 수 있어 (제안) Figma v2 시안을 이 크기로 내보낸다(1.1절 17번). 1.0 은 iPhone 전용이라 iPad 스크린샷은 필요 없다(1.1절 22번).
 - ☐ TestFlight 내부 시험 → 2.3절 실기기 확인 → 스토어 글·개인정보 라벨(1.1절 17번).
 - ☐ **사용자가 TestFlight 에서 직접 확인하고 "제출해"라고 말한 뒤에만** 심사 제출(0절 4번). 심사 메모는 `docs/release.md` 4.2절 (제안).
 - ☐ 심사 통과 뒤 **수동 출시**("이 버전을 수동으로 출시" 선택 — 사용자가 출시 버튼을 누름).
