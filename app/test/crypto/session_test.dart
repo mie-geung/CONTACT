@@ -315,6 +315,31 @@ void main() {
     }
   });
 
+  // S13 넓은 검정 1번: 이름 길이(UTF-8 1~120바이트)마다 hello 봉투는 585 또는 841 칸뿐이고,
+  // 841 칸으로 넘어가는 곳은 PROTOCOL 7장에 적은 대로 이름 110바이트(ttl 7일)다.
+  test('hello_size_buckets_by_name_bytes', () async {
+    // b 바이트 이름: 4바이트 글자로 채우고 남는 1~3바이트는 한 글자로(30 코드 포인트 안).
+    String nameOf(int b) => '😀' * (b ~/ 4) + const ['', 'A', 'é', '가'][b % 4];
+    final me = await IdentityKeys.generate();
+    for (final ttl in [3600, 604800]) {
+      final f = await makeCard(ttl: ttl);
+      for (var b = 1; b <= maxNameBytes; b++) {
+        final name = nameOf(b);
+        expect(isValidName(name), isTrue, reason: 'b=$b');
+        final sent = await startSession(
+          me: me,
+          card: f.card,
+          hello: hello(ttl: ttl, name: name),
+          nowMs: t0,
+        );
+        expect([585, 841], contains(sent.body.length), reason: 'b=$b');
+        if (ttl == 604800) {
+          expect(sent.body.length, b < 110 ? 585 : 841, reason: 'b=$b');
+        }
+      }
+    }
+  });
+
   test('hello_wrong_device_id_rejected', () async {
     final s = await _start();
     final inner = await openEnvelope(s.helloBody, s.r);
